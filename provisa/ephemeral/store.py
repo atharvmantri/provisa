@@ -814,9 +814,32 @@ async def _remove(
     await temp_exec.reland(state, session, table, columns, kept)
 
 
+def _refuse_bytes(values: Sequence[dict[str, Any]]) -> None:
+    """Refuse, before anything is written, a property value of bytes: a session holds none, and
+    its script (REQ-2446) could write none, Cypher having no literal of bytes."""
+    for held in values:
+        for prop, value in held.items():
+            if _holds_bytes(value):
+                from provisa.cypher.parser import CypherParseError
+
+                raise CypherParseError(
+                    f"{prop} cannot be set to bytes: a graph session holds no bytes, which no "
+                    f"Cypher literal writes"
+                )
+
+
+def _holds_bytes(value: Any) -> bool:
+    if isinstance(value, (bytes, bytearray)):
+        return True
+    if isinstance(value, dict):
+        return any(_holds_bytes(v) for v in value.values())
+    return isinstance(value, (list, tuple)) and any(_holds_bytes(v) for v in value)
+
+
 async def write(state: Any, session: TempSession, writes: Writes) -> None:
     """Land ``writes``: each table they touch once, nodes before the labels and relationships
     that name them."""
+    _refuse_bytes([n.properties for n in writes.nodes] + [r.properties for r in writes.rels])
     g = graph(session)
     by_anchor: dict[str, list[dict[str, Any]]] = {}
     for node in writes.nodes:
@@ -925,6 +948,7 @@ async def set_properties(
     written again whole, its table's columns grown and widened as any write grows them."""
     from provisa.pgwire import temp_exec
 
+    _refuse_bytes([*nodes.values(), *rels.values(), *(model_nodes or {}).values()])
     g = graph(session)
     by_table: dict[str, dict[str, dict[str, Any]]] = {}
     rel_tables: set[str] = set()

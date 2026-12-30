@@ -14,11 +14,12 @@
       "webhook_not_found": "Webhook '{{name}}' לא נמצא",
       "written_table_not_registered": "'{{table}}' אינה טבלה רשומה של המקור '{{source_id}}'",
       "function_exists": "הפונקציה '{{name}}' כבר קיימת",
-      "agent_exists": "סוכן, שהוא גם פקודה, נקרא '{{name}}'",
       "webhook_exists": "ה-webhook '{{name}}' כבר קיים",
       "mask_constant_not_text": "מסכה קבועה על עמודה שאינה טקסט נקראת כ-NULL; ניתן לשמור רק NULL: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' היא פקודת מערכת: אי אפשר לערוך את ההגדרה שלה",
-      "system_command_not_found": "'{{name}}' אינה פקודת מערכת"
+      "system_command_not_found": "'{{name}}' אינה פקודת מערכת",
+      "agent_exists": "סוכן, שהוא גם פקודה, נקרא '{{name}}'",
+      "template_column_not_returned": "הפקודה {{name}}: התבנית {{template}} שלה זקוקה לעמודה {{column}}, שהפקודה אינה מחזירה"
     },
     "ai_models": {
       "vector_model_fields_required": "כל רשומת vector_models דורשת id, provider ו-dimensions",
@@ -218,7 +219,10 @@
       "defined_table_range_invalid": "טווח הזמן {{range}} אינו מספר שאחריו s, m, h או d, למשל 1h.",
       "defined_table_engine_reads_live": "מנוע זה קורא את {{source_type}} דרך המחבר שלו, שאין בו טבלאות מוגדרות. בחרו את הטבלה מהרשימה.",
       "defined_table_registered": "הטבלה {{table}} של מקור זה כבר רשומה.",
-      "bi_refused": "{{reason}}"
+      "bi_refused": "{{reason}}",
+      "mdm_no_rule": "יש לבחור את הטבלה שלפחות מערכת אחת ממופה אליה.",
+      "mdm_rule_stale": "הטבלה או הישות שלה השתנו מאז ההצעה: {{what}} כבר לא שם. יש להריץ את הגילוי שוב.",
+      "mdm_sql_refused": "לא ניתן לקרוא את ה-SQL: {{reason}}"
     },
     "llm": {
       "request_failed": "הבקשה למודל נכשלה: {{reason}}",
@@ -332,7 +336,9 @@
       "view_not_permitted": "אין הרשאה לצפות בארגון זה",
       "org_id_sandbox_prefix": "מזהי ארגון שמתחילים ב־{{prefix}} שמורים לארגזי חול של הדגמה.",
       "no_suspension": "אין השעיה כזו בארגון זה",
-      "suspension_target": "ציין השעיה אחת בדיוק להסרה: אסימון או אדם"
+      "suspension_target": "ציין השעיה אחת בדיוק להסרה: אסימון או אדם",
+      "token_addresses_another": "האסימון הזה הונפק עבור הסביבה {{token_env}}; שינוי בארגון דורש אסימון שהונפק עבור prod.",
+      "member_by_invitation": "ניתן לבחור כאן רק חבר בארגון שלך. יש להזמין תחילה את האדם להצטרף אליו."
     },
     "platform": {
       "control_plane_role_required": "נדרש מנהל פלטפורמה.",
@@ -627,6 +633,9 @@
       "log_not_attached": "היומן לא צורף למקור {{source}}: {{reason}}",
       "log_attached": "היומן של {{logs_source}} שייך כעת למקור {{source}}",
       "table_is_a_sources_log": "הטבלה '{{name}}' היא היומן של המקור {{source}}: כבו את היומן באותו מקור",
+      "trigger_agent_required": "טריגר {{trigger}}: טריגר של סוכן מציין את הסוכן שהוא מפעיל",
+      "trigger_table_unread": "טריגר {{trigger}}: הוא מוגדר על {{table}}, שהתפקיד שלך {{role}} אינו קורא. טריגר של סוכן פועל בשמך, ולכן הוא מוגדר על טבלה שאתה קורא",
+      "view_calls_agent": "לא נשמר: התצוגה {{view}} קוראת לסוכן {{agent}}, ותצוגה אינה קוראת לשום סוכן. שאלו את הסוכן במשפט שקורא את התצוגה.",
       "view_pivot_refused": "התצוגה (View) '{{view}}' לא נשמרה. {{reason}}"
     },
     "secrets": {
@@ -718,7 +727,8 @@
       "no_fields_to_update": "אין שדות לעדכון",
       "self_role_change": "משתמש אינו יכול לשנות את התפקיד של עצמו. פנו למנהל אחר.",
       "user_not_found": "המשתמש לא נמצא",
-      "username_taken": "המשתמש '{{username}}' כבר קיים"
+      "username_taken": "המשתמש '{{username}}' כבר קיים",
+      "account_beyond_org": "חשבון זה שייך גם לארגון אחר או מחזיק בהרשאת פלטפורמה. רק האדם עצמו או מנהל פלטפורמה יכולים לשנות אותו; ניתן להסיר אותו מהארגון שלך."
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
@@ -893,7 +903,7 @@
         "tag_wrong_kind": "מונח זה נושא תגיות ({{tags}}) שרק תכונה מעבירה לעמודות שלה; הוא {{role}}.",
         "retirement_blocked": "מונח זה היה אמור להיגרע ב-{{retire_on}} אך עדיין מחזיק נתונים. גרעו אותו עם יורש שיקבל אותם.",
         "no_data": "מושג טיוטה זה אינו מחובר לאף מונח שמחזיק נתונים.",
-        "approved_not_grounded": "מונח זה מאושר אבל אינו מגיע לנתונים, ולכן אף סוכן אינו רואה אותו.",
+        "approved_not_grounded": "מונח זה מאושר אבל אינו מגיע לנתונים, ולכן AI אינו רואה אותו.",
         "path_pending": "מעוגן · נתיב ממתין לאישור: הוא מגיע לנתונים רק דרך מונחים שעדיין לא אושרו.",
         "path_pending_approve": "מעוגן · נתיב ממתין לאישור: אישור {{approve}} מעגן אותו.",
         "antonym_value": "ההפכי שלו, {{antonym}}, מקושר ל-{{column}} = '{{antonym_value}}'. העמודה מכילה בדיוק {{values}} וללא null לאורך {{rows}} שורות, ולכן מונח זה עשוי להיות {{column}} = '{{value}}'.",
@@ -1148,7 +1158,10 @@
       "library_grounding_only": "המונח {{term}} מעוגן רק בטבלאות ספרייה ({{tables}}): אין בהן רשומות שלו, ולכן הוא אינו יכול להיות ישות. תחילה יש לעגן אותו בטבלה שמכילה את הרשומות שלו.",
       "mdm_mapping_missing_column": "{{table}} לא יכולה להיות מיפוי MDM: חסרה העמודה {{missing}}. בטבלת ה-crosswalk הקנונית של MDM יש העמודות {{columns}}.",
       "mdm_mapping_parameterized": "{{table}} לא יכולה להיות מיפוי MDM: כדי לקרוא אותה יש לציין {{parameters}}.",
-      "mdm_mapping_withdrawn": "{{table}} מסומנת כמיפוי MDM והוסרה משימוש. יש לשחזר אותה או לבטל את הסימון."
+      "mdm_mapping_withdrawn": "{{table}} מסומנת כמיפוי MDM והוסרה משימוש. יש לשחזר אותה או לבטל את הסימון.",
+      "unknown_text_type": "{{type}} אינו סוג של שם שנמצא בטקסט.",
+      "text_type_keyed": "לישות {{entity}} יש מפתח: רק המקור המוסמך שלה מוסיף לה שורות.",
+      "text_type_taken": "שמות מסוג {{type}} שנמצאו בטקסט הם כבר רשומות של הישות {{entity}}."
     },
     "channel": {
       "already_invited": "ל-{{invitee}} כבר יש הזמנה ל-#{{channel}}",
@@ -1191,18 +1204,29 @@
     "agents": {
       "database_unavailable": "מישור הבקרה אינו זמין",
       "not_found": "אין סוכן בשם {{name}}",
-      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט",
       "invalid": "הסוכן אינו תקין: {{reason}}",
       "unknown_reference": "הסוכן מציין פריט ({{kind}}) שאינו קיים: {{names}}",
       "change_not_permitted": "פעולה זו תשנה את הסוכן {{name}}: נדרש {{right}} ב-{{domains}}",
       "setting_refused": "ההגדרה {{setting}} לא נשמרה: {{reason}}",
+      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט",
+      "approval_empty": "אמרו במילים שלכם מה הוא רשאי לעשות בלי לשאול",
+      "no_question": "אין כאן שאלה כזו שממתינה לכם",
+      "question_names_no_change": "השאלה הזו אינה מבקשת שינוי",
+      "question_withheld": "מה שהשאלה הזו עוסקת בו אינו מוצג לתפקיד שלך, ולכן אי אפשר לבצע אותה מכאן",
+      "site_not_listed": "לא ניתן להטמיע את הסוכן {{name}} באתר {{site}}: הבעלים שלו קובעים באילו אתרים מותר להטמיע אותו",
+      "name_taken": "לא נשמר: {{reason}}",
       "no_page": "לסוכן {{name}} אין דף: קוראים לו כפקודה",
       "uses_itself": "לא נשמר: הסוכן היה משתמש בעצמו: {{circle}}",
-      "name_taken": "לא נשמר: {{reason}}",
       "in_use": "לא נמחק: {{reason}}",
       "call_refused": "הסוכן {{name}}: {{reason}}",
       "call_failed": "הסוכן {{name}} לא נתן תשובה: {{reason}}",
-      "called_per_row": "הסוכן {{name}} נשאל פעם אחת, ולעולם לא פעם אחת לכל שורה: קראו לו לבדו או ב-FROM, עם ערכים וללא עמודה"
+      "called_per_row": "הסוכן {{name}} נשאל פעם אחת, ולעולם לא פעם אחת לכל שורה: קראו לו לבדו או ב-FROM, עם ערכים וללא עמודה",
+      "no_widget": "לדף של {{name}} אין בלוק {{at}}",
+      "no_source": "בלוק {{at}} בדף של {{name}} אינו קורא שורות ממקור משלו",
+      "value_refused": "ערך של הדף נדחה: {{reason}}",
+      "widget_refused": "הנתונים של ווידג'ט זה נדחו: {{reason}}",
+      "plan_not_fixed": "לא ניתן לקבע את התוכנית: {{reason}}",
+      "command_outside_domains": "לא נשמר: הפקודה {{command}} נמצאת בתחום {{domain}}, שאינו אחד מתחומי הסוכן. הוסיפו את {{domain}} תחת תחומים נוספים, או הסירו את הפקודה."
     },
     "improvement_request": {
       "sign_in_required": "היכנסו כדי לבקש תיקון.",
@@ -1231,7 +1255,12 @@
       "entity_closed": "הישות {{entity}} סגורה: רק המקורות המוסמכים שלה מוסיפים לה שורות.",
       "name_never_matches": "{{name}} לעולם לא יתאים לישות {{entity}}: כללי השמות שלה או השמות שהוחרגו ממנה מונעים זאת.",
       "alias_of_no_row": "{{name}} אינו שורה בפני עצמה ב-{{entity}}, ולכן שום שם אינו יכול להיות כינוי שלו.",
-      "alias_of_other_type": "רק שם של {{entity}} יכול להיות כינוי של אחת השורות שלה."
+      "alias_of_other_type": "רק שם של {{entity}} יכול להיות כינוי של אחת השורות שלה.",
+      "type_ignored": "המערכת מתעלמת משמות מסוג {{type}}. הגדירו תחילה את הסוג להוספה או לבדיקה.",
+      "type_undecided": "מונח בשם {{type}} כבר קיים. בחרו תחילה את הישות עבור סוג זה.",
+      "term_not_offered": "אין מונח פעיל בשם {{type}} שאתם יכולים לבחור.",
+      "separate_taken": "מונח בשם {{name}} כבר קיים.",
+      "bad_choice": "בחרו מונח קיים, או מונח נפרד, עבור סוג של שם שנמצא בטקסט."
     }
   }
 }

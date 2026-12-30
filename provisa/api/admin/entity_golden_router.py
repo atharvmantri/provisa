@@ -31,7 +31,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import APIRouter, Request
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import (
@@ -88,6 +88,13 @@ async def _entity(conn: "Connection", name: str) -> dict:
 
 @router.get("/{name}/golden")
 async def golden_records(request: Request, name: str) -> dict:
+    """The materialized views an entity's records were adopted as, and ``built``: whether it has
+    records to adopt, as adopting asks it: the stored ones, which outlive a restart."""
+    listed = await adopted(request, name)
+    return {**listed, "built": await _records_stand(name)}
+
+
+async def adopted(request: Request, name: str) -> dict:
     """The materialized views made from entity ``name``: each with its domain, who made it, when
     and its refresh interval. One in a domain the caller cannot reach is counted, never named.
     ``domains``: those the caller may adopt them in."""
@@ -191,19 +198,35 @@ def _interval(value: Any) -> int:
 
 
 async def _require_free(conn: "Connection", name: str, domain_id: str) -> None:
-    """Refuse a name a table of the domain, or any view (views share one store schema), holds: an
-    adoption makes a view and never takes another's place."""
+    """Refuse a name a table of the domain is stored or served under, or any view is stored under
+    (views share one store schema): an adoption makes a view and never takes another's place. A
+    view another domain serves under the name, as an entity's hub is, holds it there alone, where
+    GraphQL names are prefixed with their domain. Where they are not, the two would be served in
+    GraphQL under one name, which no build allows (REQ-194), so any domain's table holds it."""
+    from provisa.api.app_schema_build import org_domain_prefix
+
+    anywhere = (
+        []
+        if org_domain_prefix()
+        else [registered_tables.c.table_name == name, registered_tables.c.alias == name]
+    )
     held = (
         await conn.execute_core(
             select(registered_tables.c.id)
             .where(
                 or_(
-                    registered_tables.c.table_name == name,
-                    registered_tables.c.alias == name,
-                ),
-                or_(
-                    registered_tables.c.domain_id == domain_id,
-                    registered_tables.c.source_id == DERIVED_SOURCE_ID,
+                    *anywhere,
+                    and_(
+                        registered_tables.c.domain_id == domain_id,
+                        registered_tables.c.alias == name,
+                    ),
+                    and_(
+                        registered_tables.c.table_name == name,
+                        or_(
+                            registered_tables.c.domain_id == domain_id,
+                            registered_tables.c.source_id == DERIVED_SOURCE_ID,
+                        ),
+                    ),
                 ),
             )
             .limit(1)
@@ -215,20 +238,24 @@ async def _require_free(conn: "Connection", name: str, domain_id: str) -> None:
         )
 
 
-async def _require_built(entity: dict) -> None:
-    """The record view reads the entity's hub and values table, which its first refresh builds:
-    each a registered view (REQ-2281, amended 2026-12-01) whose stored table stands."""
+async def _records_stand(name: str) -> bool:
+    """Whether entity ``name`` has records to adopt: its hub and values views each registered
+    (REQ-2281, amended 2026-12-01), each one's stored table standing, whichever process built it."""
     from provisa.api._entity_tables import entity_store
     from provisa.api.app import state
     from provisa.entities.served import HUB, VALUES, hub_table, served_ids, values_table
 
-    name = entity["name"]
     registered = served_ids(state.tables)
+    if (HUB, name) not in registered or (VALUES, name) not in registered:
+        return False
     store = entity_store(state, f"records of {name}")
-    built = (HUB, name) in registered and (VALUES, name) in registered
-    for view in (hub_table(name), values_table(name)) if built else ():
-        built = built and await store.exists(view)
-    if not built:
+    return await store.exists(hub_table(name)) and await store.exists(values_table(name))
+
+
+async def _require_built(entity: dict) -> None:
+    """The record view reads the entity's hub and values table, which its first refresh builds:
+    each a registered view (REQ-2281, amended 2026-12-01) whose stored table stands."""
+    if not await _records_stand(entity["name"]):
         raise ApiError(
             409,
             "entity.not_built",

@@ -303,8 +303,10 @@ _WHERE = "UNWIND $rows AS row MATCH (n:Trips) WHERE n.id = row.k "
             "ENGINE",
             [{"m": 1}],
         ),
-        # A list key is read through a lambda, which a direct read is not admitted with.
-        ("AND 2 IN row.l RETURN n.id AS v", "ENGINE", [{"v": 1}, {"v": 2}]),
+        # A list key is read through a lambda, which a direct read is not admitted with. Ordered:
+        # the rows' order is the statement's to ask for, not the plan's (a hot table is joined
+        # as its inlined rows).
+        ("AND 2 IN row.l RETURN n.id AS v ORDER BY v", "ENGINE", [{"v": 1}, {"v": 2}]),
     ],
 )
 def test_a_postgresql_read_over_the_clients_maps_is_sent_to_it(server, rest, route, answer):

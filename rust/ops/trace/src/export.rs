@@ -481,12 +481,17 @@ impl Sending {
         let body = self.target.body(message).map_err(why)?;
         let deadline = Instant::now() + self.target.timeout;
         let mut tried = 0;
+        let mut last: Option<String> = None;
         loop {
             let refused = match timeout_at(deadline, self.attempt(body.clone())).await {
                 Ok(Ok(())) => return Ok(()),
                 Ok(Err(refused)) => refused,
-                // The deadline is the export's: there is no time left to try in.
-                Err(_) => return Err(format!("no answer within {:?}", self.target.timeout)),
+                // The deadline is the export's: there is no time left to try in. What an earlier
+                // try was refused for is still the reason; this one was only cut short.
+                Err(_) => {
+                    let late = format!("no answer within {:?}", self.target.timeout);
+                    return Err(last.map_or(late.clone(), |why| format!("{why}; tried again: {late}")));
+                }
             };
             let wait = refused
                 .wait
@@ -497,6 +502,7 @@ impl Sending {
             {
                 return Err(refused.why);
             }
+            last = Some(refused.why);
             tokio::select! {
                 _ = sleep(wait) => {}
                 // Shutting down: what it was waiting to try is tried once more, and no more.

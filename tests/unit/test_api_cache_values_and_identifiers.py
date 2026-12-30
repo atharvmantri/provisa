@@ -161,28 +161,23 @@ def _no_parse(monkeypatch):
 
 
 async def test_a_joins_key_read_goes_through_the_pipeline_with_its_names_quoted(monkeypatch):
-    """REQ-1986: the keys a join gives a parameter are read through the one pipeline as the role
-    (the parent lookup hydration made on the tenant plane is gone): the binder's read, each
-    governed relation in it named again as its registered table, every name an identifier.
+    """REQ-1986: the keys a join gives a parameter are read through the one pipeline as a step of
+    the governed statement (the parent lookup hydration made on the tenant plane is gone): the
+    binder's read, each governed relation in it kept, over its registered table by the name the
+    governed statement reads it by, every name an identifier.
     REQ-913: the binder's read is a tree and the registered table is built as one; nothing is
     parsed, and the binder's own tree is left as it was."""
     import sqlglot
 
     from provisa.api.data import materialization
     from provisa.compiler.nf_extractor import JoinKey
-    from provisa.pgwire import _pipeline
 
-    governed: list[tuple[str, str]] = []
+    read: list[str] = []
 
-    async def _govern(sql, role_id, **_kwargs):
-        governed.append((sql, role_id))
-        return "plan"
+    async def _read(tree):
+        read.append(tree.sql(dialect="postgres"))
+        return [1, 2]
 
-    async def _execute(_plan):
-        return SimpleNamespace(column_names=["key"], rows=[(1,), (2,)])
-
-    monkeypatch.setattr(_pipeline, "_govern_and_route", _govern)
-    monkeypatch.setattr(_pipeline, "_execute_plan", _execute)
     parent = SimpleNamespace(
         table_name='pa"rent',
         schema_name="s;x",
@@ -200,14 +195,12 @@ async def test_a_joins_key_read_goes_through_the_pipeline_with_its_names_quoted(
     join = JoinKey(query, "parent.join")
     _no_parse(monkeypatch)
 
-    keys = await materialization._join_keys(join, ctx, "analyst")
+    keys = await materialization._join_keys(join, ctx, _read)
 
     assert keys == [1, 2]
-    assert governed == [
-        (
-            'SELECT DISTINCT "p"."jo""in" AS "key" FROM "s_x"."pa""rent" AS "p" WHERE p."jo""in" > 3',
-            "analyst",
-        )
+    assert read == [
+        'SELECT DISTINCT "p"."jo""in" AS "key" FROM (SELECT "p"."jo""in" AS "jo""in" '
+        'FROM "s_x"."pa""rent" AS "p") AS p WHERE p."jo""in" > 3'
     ]
     assert join.query.sql(dialect="postgres") == written
 

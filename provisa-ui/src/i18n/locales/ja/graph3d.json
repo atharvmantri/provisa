@@ -161,6 +161,7 @@
     "grounding_grounded": "紐付け済み",
     "grounding_grounded_pending": "紐付け済み、下書き経由",
     "section_source": "ソース",
+    "section_sourceOf": "{{entity}} のソース",
     "section_reference": "このエンティティを参照",
     "section_referenceMany": "エンティティを参照",
     "section_other": "その他",

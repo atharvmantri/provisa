@@ -46,8 +46,8 @@ from provisa._encoders import bind, http_graphql
 from provisa.api import kept_reads
 from provisa.api.http_graphql import (
     LENGTH,
-    SQL_ANSWER_HEADERS,
     Begun,
+    answer_headers,
     begun,
     held_at,
     hit_headers,
@@ -79,9 +79,19 @@ class ObservedStatement(Begun):
 
     #: Each statement's plan and result, as they ran.
     ran: list[tuple[Any, Any]] = field(default_factory=list)
+    #: The media type of its answer, as its Content-Type names it.
+    media: bytes = b"application/json"
 
     def answered(self, plan: Any, result: Any) -> None:
         self.ran.append((plan, result))
+
+    def counted_as(self, plan: Any) -> str:
+        """The transport the metrics of a request of the read name (``request_facts``)."""
+        return self.transport
+
+    def timed_as(self) -> str:
+        """The transport whose time limit is the request's."""
+        return f"{self.transport}_http"
 
     def hit_keeper(self, org: http_graphql.Org) -> Callable[..., bool]:
         return org.keep_encoded
@@ -107,6 +117,7 @@ class ObservedStatement(Begun):
         from provisa.core.request_context import require_current_org
         from provisa.core.statement_warnings import raised
         from provisa.mv.load_window import has_windowed_views
+        from provisa.pgwire.served_plan import tables_read
 
         serving = serving_for(self)
         plan, result = self.ran[0]
@@ -135,18 +146,23 @@ class ObservedStatement(Begun):
         length = str(len(response.body)).encode()
         given = [(k.lower(), v) for k, v in response.raw_headers]
         if self.hit is None:
-            headers = [(k, length if v == LENGTH else v) for k, v in SQL_ANSWER_HEADERS]
+            headers = [(k, length if v == LENGTH else v) for k, v in answer_headers(self.media)]
         else:
             # How old the answer is, it said as it was found.
-            headers = hit_headers(dict(given).get(b"x-provisa-cache-age", b""), length)
+            age = dict(given).get(b"x-provisa-cache-age", b"")
+            headers = hit_headers(age, length, self.media)
         if given != headers:
             raise kept_reads.Pythons(f"its answer's headers are {response.raw_headers}")
         principal = role_id if self.secured else None
         if serving.settled(org_id, self.asked, principal):
             return
         cached = self.hit is not None
-        more["trace"] = kept_reads.template(org_id, [plan], cached=cached, transport=self.transport)
-        more["limit_s"] = _role_limit_s(role, f"{self.transport}_http")
+        more["trace"] = kept_reads.template(
+            org_id, [plan], cached=cached, transport=self.counted_as(plan)
+        )
+        more["limit_s"] = _role_limit_s(role, self.timed_as())
+        # REQ-2404: a change of the rows held hot of one of them for every read ends it.
+        more["tables"] = tables_read(plan)
         if cached:
             assert encoded_as is not None  # each front encodes the answer a hit gave
             name, around = encoded_as
@@ -172,7 +188,7 @@ class ObservedStatement(Begun):
                 principal,
                 (kept.bound, [kept.field]),
                 record=None,  # the statement's is the request's
-                statement=(kept.tail, kept.constants, kept.says_warnings),
+                statement=(kept.tail, kept.constants, kept.says_warnings, kept.close),
                 source_id=plan.source_id,
                 pool=plan.handles(state).get(plan.source_id).pool_name,
                 valid_until=None,
@@ -213,6 +229,8 @@ class Read:
     #: The role's own value of each session variable it reads.
     constants: list[tuple[str, str]]
     says_warnings: bool
+    #: The document's end: its last brace, or nothing where the field's encoder writes it all.
+    close: bytes = b"}"
 
 
 @dataclass
@@ -278,12 +296,13 @@ class ObservedSql(ObservedStatement):
 
 @dataclass(frozen=True)
 class Written:
-    """How an answer's rows were written: each column's name, its type, and whether its values are
-    written as integers."""
+    """How an answer's rows were written: each column's name, its type, whether its values are
+    written as integers, and whether as the JSON their text holds."""
 
     names: list[str]
     types: list[str] | None
     integers: list[bool]
+    jsons: list[bool]  # REQ-1965
     #: Whether a column is an array of decimals, whose elements Python alone writes (REQ-2171).
     decimal_arrays: bool
 
@@ -340,6 +359,19 @@ def _check_hit(plan: Any) -> None:
         raise kept_reads.Pythons(f"its answer was the cache's, its route {plan.route}")
     if own := plan.session_read - _decided_by_role():
         raise kept_reads.Pythons(f"its answer is its caller's own: it reads {sorted(own)}")
+
+
+def counted_as_asked(plan: Any) -> str:
+    """The transport ``request_facts`` counts ``plan``'s statement under: its request's, else the
+    surface its audit record names."""
+    from provisa.otel_compat import request_transport
+
+    transport = request_transport()
+    if transport is not None:
+        return transport
+    if plan.audit is None:
+        raise kept_reads.Pythons("its statement is counted under no transport")
+    return plan.audit.surface
 
 
 def _same(value: object, given: object) -> bool:
@@ -543,11 +575,15 @@ def _field(
         raise kept_reads.Pythons("two of its columns have one name")
     if written.decimal_arrays:
         raise kept_reads.Pythons("one of its columns is an array of decimals")
+    if any(not isinstance(kind, int) for _oid, kind in result.libpq_columns):
+        # Written as a compiled read is (transpiler.nested_reads.row_shapes): Python's rows hold
+        # its JSON, and the statement's encoder reads columns of a type alone.
+        raise kept_reads.Pythons("one of its columns is a nested list's rows")
     return http_graphql.Field.of_statement(
         b'{"data":{"sql":',
         template_of(statement, slots),
         plan.handles(state).get(plan.source_id).lender,
-        list(zip(names, written.integers, strict=True)),
+        list(zip(names, written.integers, written.jsons, strict=True)),
         result.libpq_columns,
         exact=exact_decimals(),  # REQ-2171
         cut_at=cut_at(plan),

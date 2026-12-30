@@ -54,6 +54,11 @@
     "keptValue": "Valore",
     "source": "Origine",
     "whyKept": "Motivo della conservazione",
-    "valuesOf": "Valori di {{table}}, {{key}}"
+    "valuesOf": "Valori di {{table}}, {{key}}",
+    "mentions": "Menzioni nel testo",
+    "noMentions": "Nessun testo che potete leggere nomina questo record.",
+    "column": "Colonna",
+    "text": "Testo",
+    "score": "Punteggio"
   }
 }

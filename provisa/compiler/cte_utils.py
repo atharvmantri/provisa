@@ -374,6 +374,77 @@ def _table_behind(relation: exp.Expr | None, name: str) -> exp.Table | None:
     return None
 
 
+def tables_read(column: exp.Column) -> list[exp.Table]:
+    """The tables whose column the qualified ``column`` hands on, through each derived table and
+    CTE that passes it under a name or by a ``*``, one for each branch of a set operation. Empty
+    where it reads none, or a branch whose column is none's."""
+    return _tables_behind(relation_named(column), column.name, frozenset()) or []
+
+
+def _tables_behind(
+    relation: exp.Expr | None, name: str, within: frozenset[int]
+) -> list[exp.Table] | None:
+    """The tables ``relation``'s column ``name`` is of; None where one it reads is not known.
+    ``within``: the CTEs being read, so a recursive one is read once."""
+    cte = cte_in_scope(relation) if isinstance(relation, exp.Table) else None
+    if isinstance(relation, exp.Table) and cte is None:
+        return [relation]
+    given = relation if cte is None else cte
+    if not isinstance(given, (exp.Subquery, exp.CTE)) or not isinstance(given.this, exp.Query):
+        return None
+    if cte is not None:
+        if id(cte) in within:
+            return []
+        within |= {id(cte)}
+    place: int | None = None
+    for named in (relation, cte):  # ``c(a, b)``: a name of the list is the output in its place
+        alias = None if named is None else named.args.get("alias")
+        listed = alias.args.get("columns") if isinstance(alias, exp.TableAlias) else None
+        if listed and place is None:
+            place = next((i for i, c in enumerate(listed) if c.name.lower() == name.lower()), None)
+    return _tables_of_output(given.this, name, place, within)
+
+
+def _tables_of_output(
+    query: exp.Expr, name: str, place: int | None, within: frozenset[int]
+) -> list[exp.Table] | None:
+    """The tables the output ``name`` of ``query``, or the one at ``place``, is of."""
+    while isinstance(query, exp.Subquery):
+        query = query.this
+    if isinstance(query, exp.SetOperation):
+        first = _first_select(query)
+        if place is None and first is not None and not first.is_star:
+            names = [p.alias_or_name.lower() for p in first.expressions]
+            place = names.index(name.lower()) if name.lower() in names else None
+        branches = [
+            _tables_of_output(b, name, place, within) for b in (query.this, query.expression)
+        ]
+        known = [tables for tables in branches if tables is not None]
+        return sum(known, []) if len(known) == len(branches) else None
+    if not isinstance(query, exp.Select):
+        return None
+    items = query.expressions
+    if place is not None and not query.is_star:
+        items = items[place : place + 1]
+        name = items[0].alias_or_name if items else name
+    for item in items:
+        if not item.is_star and item.alias_or_name.lower() == name.lower():
+            read = item.find(exp.Column)
+            if read is None:
+                return [] if isinstance(item.unalias().unnest(), exp.Null) else None
+            if read.args.get("table") is not None:
+                return _tables_behind(relation_named(read), read.name, within)
+            sole = relations_starred(query)
+            return _tables_behind(sole[0], read.name, within) if len(sole) == 1 else None
+    for item in items:
+        if item.is_star:
+            named = relation_named(item) if isinstance(item, exp.Column) else None
+            stood_for = [named] if isinstance(item, exp.Column) else relations_starred(query)
+            if len(stood_for) == 1:
+                return _tables_behind(stood_for[0], name, within)
+    return None
+
+
 #: The columns the model registers for a table, as a container a column's name (folded as
 #: PostgreSQL folds it: as written when quoted, else in lower case) is looked up in as it stands:
 #: the container decides how names match. None where the model does not say.

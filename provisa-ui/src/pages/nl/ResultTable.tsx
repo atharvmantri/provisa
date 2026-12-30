@@ -8,18 +8,40 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { Table, Text } from "@mantine/core";
+import { useMemo, useState } from "react";
+import { Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { toResultRedirect } from "../../api/admin";
 import { ResultRedirectNotice } from "../../components/ResultRedirectNotice";
-import { redirectOf, rowsOf } from "./answer";
-import { TOP_LIMIT, formatCell } from "./bars";
+import type { TableChoice } from "../../components/agent-widgets/pageValues";
+import { HOVER_BAR_HOST } from "../../components/HoverBar";
+import type { AgentResultValue } from "../../hooks/useMcpChat";
+import { GridCommands } from "../sql/GridCommands";
+import { ListPager } from "../../components/list/ListTable";
+import { useListPage } from "../../components/list/useListSortGroup";
+import { GroupRow, SortGroupLabel, ariaSort } from "../sql/SortGroupParts";
+import { groupedItems, nextSorts, sortedRows, toggledIn, toggledKey } from "../sql/sortGroup";
+import { redirectOf, rowsOf, type Rows } from "./answer";
+import { formatCell } from "./bars";
 
-/** The rows shown from the end of a long result. */
-const BOTTOM_LIMIT = 3;
+/** No order chosen: the rows as the answer gave them. */
+const AS_GIVEN: Pick<TableChoice, "sorts" | "groupBy"> = { sorts: [], groupBy: [] };
+
+export type MadeBy = Pick<
+  NonNullable<AgentResultValue["made_by"]>,
+  "statement" | "total_rows" | "truncated"
+>;
+
+interface Ordered {
+  /** The query the rows came from, and whether they are only part of what it gave. */
+  madeBy?: MadeBy;
+  /** The order the reader left the table in. */
+  kept?: TableChoice;
+  onChoose?: (choice: TableChoice) => void;
+}
 
 /** A result: its rows as a table, where it was delivered to, or the document it is. */
-export function ResultTable({ result }: { result: unknown }) {
+export function ResultTable({ result, madeBy, kept, onChoose }: { result: unknown } & Ordered) {
   const { t } = useTranslation();
   const redirect = redirectOf(result);
   if (redirect) return <ResultRedirectNotice redirect={toResultRedirect(redirect)} />;
@@ -36,55 +58,102 @@ export function ResultTable({ result }: { result: unknown }) {
         {JSON.stringify(result, null, 2)}
       </Text>
     );
-  const { columns, rows } = table;
-  if (!rows.length)
+  if (!table.rows.length)
     return (
       <Text size="sm" c="dimmed" fs="italic">
         {t("nlPage.noRowsReturned")}
       </Text>
     );
+  return <OrderedTable {...table} madeBy={madeBy} kept={kept} onChoose={onChoose} />;
+}
 
-  const truncated = rows.length > TOP_LIMIT;
-  const topRows = rows.slice(0, TOP_LIMIT);
-  const bottomRows = truncated ? rows.slice(Math.max(TOP_LIMIT, rows.length - BOTTOM_LIMIT)) : [];
-
-  const renderRow = (row: Record<string, unknown>, key: string | number) => (
-    <Table.Tr key={key}>
-      {columns.map((c, j) => (
-        <Table.Td key={j}>{formatCell(row[c])}</Table.Td>
-      ))}
-    </Table.Tr>
+/** The rows, sorted and grouped as the SQL results grid does it, a page at a time. It has no
+ *  filters: narrowing an answer is a follow-up question. */
+function OrderedTable({ columns, rows, madeBy, kept, onChoose }: Rows & Ordered) {
+  const { t } = useTranslation();
+  const of = columns.join("\n");
+  const [chosen, setChosen] = useState(kept);
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  // The order chosen is of these columns: other ones come as the answer gave them.
+  const { sorts, groupBy } = chosen?.of === of ? chosen : AS_GIVEN;
+  const choose = (change: Partial<TableChoice>) => {
+    const next = { of, sorts, groupBy, ...change };
+    setChosen(next);
+    onChoose?.(next);
+  };
+  const ordered = useMemo(() => sortedRows(rows, sorts), [rows, sorts]);
+  const items = useMemo(
+    () => groupedItems(ordered, groupBy, collapsed),
+    [ordered, groupBy, collapsed],
   );
-
+  const page = useListPage(items, "answer-table", { of: JSON.stringify([of, sorts, groupBy]) });
   return (
     <div>
-      <div className="nl-scroll">
-        <Table striped stickyHeader fz="xs">
-          <Table.Thead>
-            <Table.Tr>
-              {columns.map((c) => (
-                <Table.Th key={c}>{c}</Table.Th>
-              ))}
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {topRows.map((row, i) => renderRow(row, i))}
-            {truncated && (
-              <Table.Tr>
-                <Table.Td colSpan={columns.length} style={{ textAlign: "center" }}>
-                  …
-                </Table.Td>
-              </Table.Tr>
-            )}
-            {bottomRows.map((row, i) => renderRow(row, `bottom-${i}`))}
-          </Table.Tbody>
-        </Table>
+      <div className={`${HOVER_BAR_HOST} results-grid-host nl-table`}>
+        <GridCommands
+          columns={columns}
+          rows={ordered}
+          exportName="answer"
+          provenance={
+            madeBy?.statement
+              ? [{ label: t("tablePreview.provStatement"), value: madeBy.statement }]
+              : []
+          }
+          scope={
+            madeBy?.truncated
+              ? t("agents.partOfRows", { shown: rows.length, total: madeBy.total_rows })
+              : t("sqlResultsPanel.provScopeAll")
+          }
+          sorts={sorts}
+          groupBy={groupBy}
+        />
+        <div className="nl-scroll">
+          <table className="data-table sql-results-table">
+            <thead data-changes="false">
+              <tr>
+                {columns.map((c) => (
+                  <th
+                    key={c}
+                    className={sorts.some((s) => s.col === c) ? "col-sorted" : undefined}
+                    aria-sort={ariaSort(sorts, c)}
+                  >
+                    <SortGroupLabel
+                      col={c}
+                      sorts={sorts}
+                      onSort={(col) => choose({ sorts: nextSorts(sorts, col) })}
+                      groupBy={groupBy}
+                      onGroup={(col) => {
+                        setCollapsed(new Set());
+                        choose({ groupBy: toggledIn(groupBy, col) });
+                      }}
+                    />
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {page.rows.map((item, i) =>
+                item.type === "group" ? (
+                  <GroupRow
+                    key={item.key}
+                    group={item}
+                    span={columns.length}
+                    collapsed={collapsed.has(item.key)}
+                    onToggle={(key) => setCollapsed((held) => toggledKey(held, key))}
+                  />
+                ) : (
+                  <tr key={i}>
+                    {columns.map((c) => (
+                      <td key={c}>{formatCell(item.row[c])}</td>
+                    ))}
+                  </tr>
+                ),
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
-      {truncated && (
-        <Text size="xs" c="dimmed" px="xs" py={4}>
-          {t("nlPage.showingRows", { shown: TOP_LIMIT, total: rows.length })}
-        </Text>
-      )}
+      <ListPager state={page.state} />
     </div>
   );
 }

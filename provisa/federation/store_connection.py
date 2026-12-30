@@ -545,7 +545,7 @@ def land_duckdb_native(
 
 def ensure_row_cache_table_duckdb_native(
     con: Any, *, catalog: str, schema: str, table: str, columns: list[tuple[str, str]]
-) -> None:
+) -> bool:
     """CREATE SCHEMA/TABLE for a row-materialize cache table, through the engine's own DuckDB
     connection (REQ-989/REQ-1865) -- the duckdb-native mirror of ``materialize_exec.
     build_row_cache_table`` + ``CreateTable`` for a store the engine itself holds the file handle
@@ -555,7 +555,9 @@ def ensure_row_cache_table_duckdb_native(
     ``_row_expires_at`` bookkeeping columns -- confirmed live: DROP+RECREATE on a column mismatch,
     same as reconcile_duckdb_native, self-healing after the one-time schema change (any rows the
     stale table held were never trustworthy as row-cache entries anyway -- they were never stamped
-    with a freshness clock, so treating them as "already cached" would be silently wrong)."""
+    with a freshness clock, so treating them as "already cached" would be silently wrong).
+
+    Whether it made the table; False when the one there already has its columns."""
     dialect = _duckdb_dialect()
     cur = con.cursor()
     try:
@@ -566,7 +568,7 @@ def ensure_row_cache_table_duckdb_native(
         have = _existing_columns(cur, catalog, schema, table)
         want = [name for name, _ in columns]
         if have == want and not _resized(cur, catalog, schema, table, columns):
-            return
+            return False
         if have:
             cur.execute(drop_table(_table(catalog, schema, table)).sql(_DUCKDB))
             # The record of the filters fetched into it goes with it: their rows are gone.
@@ -574,6 +576,7 @@ def ensure_row_cache_table_duckdb_native(
                 drop_table(_table(catalog, schema, filter_record_table(table))).sql(_DUCKDB)
             )
         cur.execute(_create_ddl(catalog, schema, table, columns))
+        return True
     finally:
         cur.close()
 

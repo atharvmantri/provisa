@@ -122,6 +122,19 @@ BUILTIN_TYPES: dict[str, str] = {
     # REQ-2489: a Redis server, read live through Provisa's Rust worker on an engine with no
     # native Redis connector of its own (attach.reads_natively).
     "redis": "provisa.redis.code_source",
+    # REQ-2491: a Prometheus server, read live through Provisa's Rust worker where the engine has
+    # no Prometheus connector of its own (REQ-2486 amendment 2026-12-26).
+    "prometheus": "provisa.prometheus.code_source",
+    # REQ-2491: an Apache Pinot cluster, read live through Provisa's Rust worker where the engine
+    # has no Pinot connector of its own (REQ-2486, amended 2026-12-26).
+    "pinot": "provisa.pinot.code_source",
+    # REQ-2491: Azure Cosmos DB for NoSQL, read live through Provisa's Rust worker; its code is
+    # written from the source's registered tables where an engine attaches it (codesource.attach),
+    # never at its save.
+    "cosmosdb": "provisa.cosmosdb.code_source",
+    # REQ-2487: an Elasticsearch cluster, read live through Provisa's Rust worker where the engine
+    # has no native in-place connector for it (Trino's is its own, REQ-2486 amendment).
+    "elasticsearch": "provisa.elasticsearch.code_source",
     # REQ-2491: an Apache Druid broker, read live through Provisa's Rust worker where the engine
     # has no Druid connector of its own (REQ-2486, amended 2026-12-26).
     "druid": "provisa.druid.code_source",

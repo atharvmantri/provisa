@@ -9,6 +9,29 @@
       "profile": "Profile the orders table",
       "fakes": "Give the customers table fake names for test data"
     },
+    "screenSuggestion": {
+      "filterSort": "Filter or sort these results",
+      "explainQuery": "Explain this query"
+    },
+    "listSuggestion": {
+      "sources": "Which sources need attention?",
+      "tables": "Which tables have no description?",
+      "relationships": "Which tables have no relationships?",
+      "views": "What does each view show?",
+      "glossary": "Which glossary terms have no definition?",
+      "metrics": "What does each metric measure?",
+      "dataProducts": "Which data products have findings?",
+      "roles": "What can each role see?",
+      "commands": "What does each command do?",
+      "team": "Which members hold which roles?",
+      "rls": "Which tables have RLS rules?",
+      "entities": "Which entities have no description?",
+      "tags": "Which tags are used the most?",
+      "classification": "Which classification kinds are disabled?",
+      "documents": "What is each document about?",
+      "sync": "When did each catalog last sync?",
+      "requests": "Which requests are waiting for review?"
+    },
     "toggleTooltip": "Polly, your data assistant",
     "notSetUpTitle": "Polly isn't set up yet",
     "needsVendor": "Polly needs an LLM vendor and credential configured before it can chat.",
@@ -55,39 +78,7 @@
       "failed": "Failed",
       "unfinished": "Not finished"
     },
-    "followUp": {
-      "label": "Next steps",
-      "chart": "Chart this",
-      "applyAll": "Apply to all the data",
-      "saveView": "Save as view",
-      "run": "Run it",
-      "explain": "Explain it",
-      "fix": "Fix it",
-      "dismiss": "Hide suggestions"
-    },
-    "screenSuggestion": {
-      "filterSort": "Filter or sort these results",
-      "explainQuery": "Explain this query"
-    },
-    "listSuggestion": {
-      "sources": "Which sources need attention?",
-      "tables": "Which tables have no description?",
-      "relationships": "Which tables have no relationships?",
-      "views": "What does each view show?",
-      "glossary": "Which glossary terms have no definition?",
-      "metrics": "What does each metric measure?",
-      "dataProducts": "Which data products have findings?",
-      "roles": "What can each role see?",
-      "commands": "What does each command do?",
-      "team": "Which members hold which roles?",
-      "rls": "Which tables have RLS rules?",
-      "entities": "Which entities have no description?",
-      "tags": "Which tags are used the most?",
-      "classification": "Which classification kinds are disabled?",
-      "documents": "What is each document about?",
-      "sync": "When did each catalog last sync?",
-      "requests": "Which requests are waiting for review?"
-    },
+    "commandResult": "Command result: {{name}}",
     "hint": {
       "reshape": {
         "tip": "Polly can filter and sort these results for you.",
@@ -106,6 +97,16 @@
     "editResend": "Edit and resend",
     "openInEditor": "Open in {{language}} editor",
     "openQuery": "Open a query in its editor",
-    "insertAtCursor": "Insert at cursor"
+    "insertAtCursor": "Insert at cursor",
+    "followUp": {
+      "label": "Next steps",
+      "chart": "Chart this",
+      "applyAll": "Apply to all the data",
+      "saveView": "Save as view",
+      "run": "Run it",
+      "explain": "Explain it",
+      "fix": "Fix it",
+      "dismiss": "Hide suggestions"
+    }
   }
 }

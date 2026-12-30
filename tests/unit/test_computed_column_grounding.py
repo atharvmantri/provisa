@@ -422,7 +422,7 @@ def test_its_golden_records_name_is_shown_to_a_role_reading_it_whole(
     declared = [{**_DECLARED[0], "entity": "staffer", "role": "name", "lookup": None}]
     entity = {"name": "staffer", "alias_lists": [], "value_sources": []}
     tables = [staff, hub]
-    inputs = held_inputs([entity], declared, [], [], {(HUB, "staffer"): _HUB_ID}, tables, {})
+    inputs = held_inputs([entity], declared, {(HUB, "staffer"): _HUB_ID}, tables, {})
     read = held_whole([], tables, inputs, _ROLES, masks)
     assert {role for role, table_id in read if table_id == _HUB_ID} == whole
 

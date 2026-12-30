@@ -412,6 +412,7 @@ def _the_one_worker_of_its_control_plane(request):
 
         yield
         source_watch.stop()
+        source_watch.reopen()
         return
 
     class _Alone:

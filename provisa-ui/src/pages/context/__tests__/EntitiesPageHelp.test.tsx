@@ -96,6 +96,7 @@ const EMAIL: TermGrounding = {
   suggested: { role: "identifier", key_space: "email_address" },
   source: true,
   not_a_source: null,
+  attribute: false,
   references: null,
 };
 
@@ -103,6 +104,8 @@ const PARTY: EntityDetail = {
   name: "party",
   term_id: 7,
   hub_table_id: -1007,
+  text_type: null,
+  definition_generated: false,
   kind: "resolved",
   definition: "Someone we deal with",
   normalization: {},
@@ -155,7 +158,12 @@ const PARTY: EntityDetail = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  api.fetchGoldenRecords.mockResolvedValue({ views: [], hidden_count: 0, domains: [] });
+  api.fetchGoldenRecords.mockResolvedValue({
+    views: [],
+    hidden_count: 0,
+    domains: [],
+    built: true,
+  });
   localStorage.clear();
   navDomains.reset();
   api.fetchEntityReferences.mockResolvedValue({ references: {}, hidden_count: 0 });

@@ -21,6 +21,7 @@ import pytest
 
 from provisa.api import search_commands
 from provisa.api.mcp import chat as chat_mod
+from provisa.api.mcp import polly_thinking
 from tests.system_commands import catalog_hit
 from tests.unit.test_mcp_chat import (
     _a_configured_vendor_key,  # noqa: F401  (autouse fixture: the readiness check needs a key)
@@ -119,6 +120,7 @@ async def _turn(ask: str) -> dict:
 def _unsent(replayed: list[dict], sent: list[dict]) -> list[set[str]]:
     """The fields each replayed block carries that the model never sent, but for a text block's
     ``citations``, which a request may hold as null."""
+    replayed = [b for b in replayed if b["type"] != polly_thinking.STAMP]
     assert [b["type"] for b in replayed] == [b["type"] for b in sent]
     may_be_null = [{"citations"} if b["type"] == "text" else set() for b in sent]
     return [set(r) - set(s) - n for r, s, n in zip(replayed, sent, may_be_null, strict=True)]
@@ -165,3 +167,101 @@ def test_a_cache_mark_leaves_a_code_result_as_the_model_sent_it():
     marked = chat_mod._with_cache_breakpoint(convo)[0]["content"][0]
 
     assert marked == {**_SEARCHED[2], "cache_control": chat_mod._EPHEMERAL}
+
+
+# -- a reply's thinking goes back only after what it was done after ------------------------------
+# Claude Opus 5.6 refused the question asked after Polly had moved the page: "The block is bound to
+# a different conversation. The `system` prompt differs from the one this block was created with."
+
+_THOUGHT = {"type": "thinking", "thinking": "", "signature": "sig"}
+_GO = [_THOUGHT, _call("navigate", "c1", {"route": "/sources"})]
+_FIND = [{**_THOUGHT, "signature": "sig2"}, _call("search_catalog", "s1", {"query": "orders"})]
+_THEN = [{**_THOUGHT, "signature": "sig3"}, _call("navigate", "c2", {"route": "/entities"})]
+
+
+async def _paused(convo: list[dict], route: str) -> list[dict]:
+    """The conversation the browser resumes the turn with, after a call it ran."""
+    events = [e async for e in chat_mod.run_chat(_state(), "analyst", convo, current_route=route)]
+    assert not [e for e in events if e["type"] == "error"]
+    ev = json.loads(json.dumps(next(e for e in events if e["type"] == "awaiting_client_tools")))
+    ran = [{"type": "tool_result", "tool_use_id": p["id"], "content": "ok"} for p in ev["pending"]]
+    return [
+        *convo,
+        *ev["prior_messages"],
+        {"role": "assistant", "content": ev["assistant_content"]},
+        {"role": "user", "content": [*ev["server_tool_results"], *ran]},
+    ]
+
+
+def _signatures(request: dict) -> list[str]:
+    assert polly_thinking.STAMP not in json.dumps(request)
+    return [
+        b["signature"]
+        for m in request["messages"]
+        if isinstance(m["content"], list)
+        for b in m["content"]
+        if b["type"] == "thinking"
+    ]
+
+
+@pytest.fixture
+def opus(monkeypatch):
+    async def model(*_a):
+        return "claude-opus-5-6"
+
+    monkeypatch.setattr(chat_mod, "_turn_model", model)
+
+
+async def test_thinking_goes_back_while_nothing_before_it_changed(monkeypatch, catalog, opus):
+    sent = _served(monkeypatch, [_GO, _FIND, _THEN, _GO])
+    convo = await _paused([{"role": "user", "content": "go to sources"}], "/sql")
+    convo = await _paused(convo, "/sql")  # a round of the server's, then one of the browser's
+    await _paused([*convo, {"role": "user", "content": "And back"}], "/sql")
+    assert [_signatures(r) for r in sent] == [
+        [],
+        ["sig"],
+        ["sig", "sig2"],
+        ["sig", "sig2", "sig3"],
+    ]
+
+
+async def test_a_question_from_another_page_leaves_the_earlier_thinking_out(monkeypatch, opus):
+    sent = _served(monkeypatch, [_GO, _THEN, _GO])
+    convo = await _paused([{"role": "user", "content": "go to sources"}], "/sql")
+    convo = await _paused([*convo, {"role": "user", "content": "Fix it"}], "/sources")
+    await _paused(convo, "/sources")
+    # What was called and returned still goes, and the thinking done since goes back.
+    assert [_signatures(r) for r in sent] == [[], [], ["sig3"]]
+    assert "c1" in json.dumps(sent[1]["messages"])
+
+
+async def test_an_answer_added_before_a_reply_leaves_its_thinking_out(monkeypatch, opus):
+    """The page records what the person chose while a call waited, ahead of the later replies."""
+    sent = _served(monkeypatch, [_GO, _THEN, _GO])
+    convo = await _paused([{"role": "user", "content": "go"}], "/sql")
+    first = len(convo)
+    convo = await _paused(convo, "/sql")
+    chose = {"role": "assistant", "content": "Which page? Sources"}
+    await _paused(
+        [*convo[:first], chose, *convo[first:], {"role": "user", "content": "On"}], "/sql"
+    )
+    assert _signatures(sent[2]) == ["sig"]
+
+
+async def test_thinking_of_a_conversation_begun_before_stamps_is_left_out(monkeypatch, opus):
+    sent = _served(monkeypatch, [_GO])
+    ran = [{"type": "tool_result", "tool_use_id": "c1", "content": "ok"}]
+    old = [{"role": "assistant", "content": _GO}, {"role": "user", "content": ran}]
+    await _paused([{"role": "user", "content": "go"}, *old], "/sql")
+    assert _signatures(sent[0]) == []
+
+
+async def test_a_model_that_does_not_tie_its_thinking_is_sent_all_of_it(monkeypatch):
+    async def model(*_a):
+        return "claude-haiku-4-5-20251001"  # refuses an open tool call without its thinking
+
+    monkeypatch.setattr(chat_mod, "_turn_model", model)
+    sent = _served(monkeypatch, [_GO, _THEN])
+    convo = await _paused([{"role": "user", "content": "go"}], "/sql")
+    await _paused(convo, "/sources")
+    assert _signatures(sent[1]) == ["sig"]

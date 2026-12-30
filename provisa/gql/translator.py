@@ -30,7 +30,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import re
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -81,7 +81,7 @@ from provisa.gql.terms import TermsMixin
 from provisa.gql.path_functions import PathFunctionsMixin
 from provisa.gql.path_walk import SessionWalkMixin
 from provisa.gql.select_builder import ELEMENTS_BUILT, SelectBuilderMixin
-from provisa.gql.correlated_call import CorrelatedCallMixin
+from provisa.gql.correlated_call import CorrelatedCallMixin, union_imports
 from provisa.gql.group_by import GroupByMixin, _has_aggregate
 from provisa.gql.readings import (
     OptionalStep,
@@ -106,12 +106,14 @@ from provisa.gql.translator_helpers import (
     EitherWay,
     RelEndpoints,
     edge_properties_column,
+    edge_type_column,
     oriented_rel,
     read_as_value,
     via_column,
 )
 from provisa.compiler.sql_types import LeftOut
 from provisa.core.builtin_commands import json_outputs, path_outputs
+from provisa.gql.given_lists import inline_given_lists
 from provisa.gql.left_out import leave_out
 from provisa.gql.mistakes import refuse_unserved_ends, unknown_label
 from provisa.gql.translator_types import (
@@ -130,7 +132,15 @@ from provisa.gql.translator_types import (
 )
 from provisa.gql.translator_every_rel import _EveryRelMixin
 from provisa.gql.translator_rel import _RelJoinMixin
-from provisa.gql.translator_union import _UnionMixin, each_value_once, holds_session_nodes
+from provisa.gql.translator_union import (
+    CarriedUnion,
+    _UnionMixin,
+    arm_place,
+    each_value_once,
+    holds_session_nodes,
+    of_one_type,
+    typed_stage_name,
+)
 
 
 if TYPE_CHECKING:
@@ -143,14 +153,16 @@ def cypher_to_sql(  # REQ-345, REQ-347, REQ-352
     params: dict[str, Any],
     *,
     one_shape: bool = False,
+    answers: bool = True,
 ) -> tuple[exp.Select | exp.Union, list[str], dict[str, GraphVarKind]]:
     """Translate CypherAST to SQLGlot Select. ``one_shape``: ``ast`` is a part of a distinct UNION
-    (_Translator._one_shape).
+    (_Translator._one_shape). ``answers``: its rows are a statement's answer, not rows another
+    statement reads (_Translator._answers).
 
     Returns (sql_ast, ordered_param_names, graph_vars).
     """
     sql_ast, ordered, graph_vars, _left_out = translate_cypher(
-        ast, label_map, params, one_shape=one_shape
+        ast, label_map, params, one_shape=one_shape, answers=answers
     )
     return sql_ast, ordered, graph_vars
 
@@ -161,6 +173,7 @@ def translate_cypher(  # REQ-345, REQ-347, REQ-352, REQ-2426
     params: dict[str, Any],
     *,
     one_shape: bool = False,
+    answers: bool = True,
 ) -> tuple[exp.Select | exp.Union, list[str], dict[str, GraphVarKind], tuple[LeftOut, ...]]:
     """:func:`cypher_to_sql`, with the relationships left out for the reader (gql.left_out): a
     kept translation records them, server-side."""
@@ -168,12 +181,15 @@ def translate_cypher(  # REQ-345, REQ-347, REQ-352, REQ-2426
     # anything else reads the statement.
     ast, left_out = leave_out(ast, label_map)
     ast = _null_bound_matches(_named_nodes(ast))
+    # REQ-2168: a list a WITH binds of the client's parameters is that list where it is read.
+    ast = inline_given_lists(ast, params)
     # REQ-2176: a path over the session's graph starts from its more selective end.
     from provisa.gql.traversal_order import reordered
 
     ast = reordered(ast, label_map)
     translator = _Translator(ast, label_map, params)
     translator._one_shape = one_shape or any(not is_all for _, is_all in ast.union_parts)
+    translator._answers = answers
     sql_ast, ordered, graph_vars = translator.translate()
     return quote_keywords(sql_ast), ordered, graph_vars, left_out
 
@@ -656,8 +672,11 @@ def _holds_json_maps(e: exp.Expression) -> bool:
         return len(e.expressions) == 1 and _holds_json_maps(e.expressions[0])
     if (isinstance(e, exp.Array) or called == "ARRAY") and e.expressions:
         (first, *rest) = e.expressions
-        if isinstance(first, (exp.Select, exp.Subquery)) and not rest:
-            inner = first.this if isinstance(first, exp.Subquery) else first
+        if isinstance(first, (exp.Select, exp.Subquery, exp.Union)) and not rest:
+            # A COLLECT { } of a UNION: its columns are its first branch's.
+            inner = first
+            while isinstance(inner, (exp.Subquery, exp.Union)):
+                inner = inner.this
             return (
                 isinstance(inner, exp.Select)
                 and len(inner.expressions) == 1
@@ -665,6 +684,73 @@ def _holds_json_maps(e: exp.Expression) -> bool:
             )
         return all(_holds_json_maps(x) for x in e.expressions)
     return False
+
+
+def _json_maps_shape(e: exp.Expression) -> str | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Whether ``e`` answers a map literal ("map"), a list of them ("list"), or neither (None), as
+    :func:`_holds_json_maps` reads it."""
+    if not _holds_json_maps(e):
+        return None
+    while isinstance(e, (exp.Alias, exp.Paren)):
+        e = e.this
+    if isinstance(e, exp.Case):
+        results = [i.args["true"] for i in e.args.get("ifs") or []] + [e.args.get("default")]
+        return next(
+            _json_maps_shape(r) for r in results if r is not None and not isinstance(r, exp.Null)
+        )
+    called = str(e.this).upper() if isinstance(e, exp.Anonymous) else None
+    return "map" if isinstance(e, exp.Map) or called == "MAP" else "list"
+
+
+def _branches(result: exp.Expression) -> list[exp.Select]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Each SELECT a UNION puts together, or ``result`` itself."""
+    if isinstance(result, exp.Union):
+        return [*_branches(result.this), *_branches(result.expression)]
+    return [result] if isinstance(result, exp.Select) else []
+
+
+def _defined(select: exp.Select, e: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """What a column ``select`` reads from a WITH's rows, a CALL { }'s or a subquery's is built
+    of, followed back to where it is built; ``e`` itself where it is built in ``select``."""
+    while isinstance(e, exp.Column) and e.table:
+        found = _column_source(select, e.table, e.name)
+        if found is None:
+            return e
+        select, e = found
+    return e
+
+
+def _column_source(
+    select: exp.Select, table: str, column: str
+) -> "tuple[exp.Select, exp.Expression] | None":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """The SELECT the rows ``select`` names ``table`` are, and its column ``column``: a CTE of the
+    statement, or a subquery of its FROM or a join; through a ``t.*`` of another such. None where
+    ``table`` is a table of a source."""
+    root = select
+    while root.parent is not None:
+        root = root.parent
+    ctes = {cte.alias_or_name: cte.this for cte in root.find_all(exp.CTE)}
+    read = [select.args.get("from_"), *(select.args.get("joins") or [])]
+    for node in (source.this for source in read if source is not None):
+        if node.alias_or_name != table:
+            continue
+        # A UNION's columns are its first branch's.
+        while isinstance(node, (exp.Lateral, exp.Subquery, exp.Union)):
+            node = node.this
+        if isinstance(node, exp.Table):
+            node = ctes.get(node.name)
+        if not isinstance(node, exp.Select):
+            return None
+        for projection in node.expressions:
+            if projection.alias_or_name == column and not isinstance(projection, exp.Star):
+                return node, (projection.this if isinstance(projection, exp.Alias) else projection)
+        for projection in node.expressions:
+            if isinstance(projection, exp.Column) and isinstance(projection.this, exp.Star):
+                found = _column_source(node, projection.table, column)
+                if found is not None:
+                    return found
+        return None
+    return None
 
 
 def refuse_unregistered_relationship_types(ast: CypherAST, label_map: CypherLabelMap) -> None:
@@ -1014,11 +1100,13 @@ def _optional_start(
     if lateral_bound or not matches or not matches[0].optional:
         return from_clause, joins
     if carried is not None:
+        # A WITH's rows of one type are read under the WITH's name (_read_carried_as_one_type).
         read = {
-            t.name
+            name
             for part in [from_clause, *(j["table"] for j in joins)]
             for t in part.find_all(exp.Table)
             if not t.db
+            for name in (t.name, t.alias_or_name)
         }
         if not read.isdisjoint([carried, *apart]):
             return from_clause, joins  # its pattern goes on from the carried rows already
@@ -1091,14 +1179,18 @@ def _steps_where(
 
 
 def _statement_exprs(ast: CypherAST) -> list[CypherExpr]:
-    """The expressions of ``ast``'s WHEREs, WITHs and RETURN, and of each statement embedded in
-    one of them, in the order written."""
+    """The expressions of ``ast``'s WHEREs, UNWINDs, calls, WITHs and RETURN, and of each statement
+    embedded in one of them, in the order written."""
     from provisa.gql.expr_ast import SubqueryExpr, walk
 
     exprs: list[CypherExpr] = []
     for step in ast.pipeline:
         if isinstance(step, MatchStep) and step.where:
             exprs.append(step.where.expression)
+        elif isinstance(step, UnwindClause):
+            exprs.append(step.expression)
+        elif isinstance(step, ProcedureCall):
+            exprs.extend(step.args)
         elif isinstance(step, WithClause):
             exprs.extend(i.expression for i in step.items)
             exprs.extend(o.expression for o in step.order_by)
@@ -1113,6 +1205,45 @@ def _statement_exprs(ast: CypherAST) -> list[CypherExpr]:
     for body in embedded:
         exprs.extend(_statement_exprs(body))
     return exprs
+
+
+def _later_parts(ast: CypherAST) -> Iterator[CypherAST]:
+    """Each part of the UNION ``ast`` is but its first (the parser holds the third in the second)."""
+    for part, _ in ast.union_parts:
+        yield part
+        yield from _later_parts(part)
+
+
+def _scopes_of(ast: CypherAST, names: list[str]) -> list[tuple[CypherAST, list[str]]]:
+    """``ast``, and each CALL { } body in it that goes on from a node it holds under one of
+    ``names``, each with every name that node has there: one a WITH gives it (WITH n AS m), or one
+    a body returns it by (CALL { WITH n RETURN n AS m })."""
+
+    def renamed(items: list[ReturnItem], held: list[str]) -> list[str]:
+        return [
+            i.alias
+            for i in items
+            if i.alias and isinstance(i.expression, Variable) and i.expression.name in held
+        ]
+
+    names = list(names)
+    bodies: list[tuple[CypherAST, list[str]]] = []
+    for step in ast.steps:
+        given: list[str] = []
+        if isinstance(step, WithClause):
+            given = renamed(step.items, names)
+        elif isinstance(step, CallSubquery):
+            later = [union_imports(part) for part in _later_parts(step.body)]
+            for imported, body in [(step.imported_vars, step.body), *later]:
+                held = [name for name in names if name in imported]
+                if not held:
+                    continue
+                scopes = _scopes_of(body, held)
+                bodies += scopes
+                if body.return_clause is not None:
+                    given += renamed(body.return_clause.items, scopes[0][1])
+        names += [name for name in dict.fromkeys(given) if name not in names]
+    return [(ast, names), *bodies]
 
 
 def _held_whole(expr: Any, var: str) -> bool:
@@ -1152,6 +1283,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # reads it (by its label, or as one of several): the parts of a UNION that removes
         # duplicates are compared by it.
         self._one_shape = False
+        # Whether this translation's rows are a statement's answer (translate_cypher), whose maps
+        # are answered as their JSON (_mark_json_maps), rather than rows an enclosing statement
+        # reads as maps (a COLLECT { }, a CALL { }, a statement read as parts).
+        self._answers = False
         self._params = params
         # variable_name → (alias, NodeMapping | None)
         self._var_table: dict[str, tuple[str, NodeMapping | None]] = {}
@@ -1171,6 +1306,14 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         #: Such a node a hop goes on from -> the one type this reading of the stage reads it as
         #: (_every_rel_hop).
         self._union_types: dict[str, NodeMapping] = {}
+        #: Each node of no one type the last WITH carries as its union's columns (CarriedUnion).
+        self._carried_unions: dict[str, CarriedUnion] = {}
+        #: Each WITH this reading of the stage reads rows of one type of: its nodes so read, each
+        #: with the type it is read as (_read_carried_as_one_type).
+        self._typed_reads: dict[str, dict[str, tuple[CarriedUnion, NodeMapping]]] = {}
+        #: Each CTE of a WITH's rows of one type the statement reads -> that WITH, and the type
+        #: of each node it reads so (of_one_type).
+        self._typed_stages: dict[str, tuple[str, dict[str, tuple[CarriedUnion, NodeMapping]]]] = {}
         # Which of its candidates (_choose) each hop of several is read by here, in the order the
         # stage reads them; the first of each where none is named. And how many each has.
         self._choice: tuple[int, ...] = ()
@@ -1247,6 +1390,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # one binds a list of several types.
         self._json_list_lists: set[str] = set()
         self._json_value_vars: set[str] = set()
+        # Those of them a WITH binds to a graph session's property (expr_context.is_session_json).
+        self._session_json_vars: set[str] = set()
         # A variable a WITH binds to null (WITH null AS m): m[k] is null.
         self._null_vars: set[str] = set()
         # A variable an UNWIND binds to each item of a list of nulls, or of none, the client gives:
@@ -1284,9 +1429,6 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._walk_trails: dict[str, tuple[exp.Expression, exp.Expression]] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         # REQ-348: the node unions that name each node's graph identity (translator_union)
         self._graph_id_unions: set[str] = set()
-        # REQ-2176: each union holding a graph session's nodes that names every label of its
-        # node (``__labels``), read by labels().
-        self._labels_unions: set[str] = set()
         # path_var → (step_nodes, step_edges) for flat-JOIN paths
         self._path_steps: dict[str, tuple[list, list]] = {}
         # vars from outer scope bound via CALL { WITH x ... } — skip as FROM source
@@ -1663,11 +1805,13 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         WHERE to relate."""
         if carried is None:
             return joins
+        # A WITH's rows of one type are read under the WITH's name (_read_carried_as_one_type).
         read = {
-            t.name
+            name
             for part in [from_clause, *(j["table"] for j in joins)]
             for t in part.find_all(exp.Table)
             if not t.db
+            for name in (t.name, t.alias_or_name)
         }
         if carried in read:
             return joins
@@ -1689,7 +1833,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
     def _read_parts(self, parts: CypherAST) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """REQ-2135: the rows of ``parts`` as this statement's FROM, each of its columns a variable
         of the statement."""
-        sql, params, graph_vars = cypher_to_sql(parts, self._lm, self._params)
+        sql, params, graph_vars = cypher_to_sql(parts, self._lm, self._params, answers=False)
         for p in params:
             if p not in self._param_seen:
                 self._param_order.append(p)
@@ -1929,7 +2073,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 sub_sql, sub_graph_vars = self._call_part(sub_ast)
             else:
                 sub_sql, sub_params, sub_graph_vars = cypher_to_sql(
-                    sub_ast, self._lm, self._params, one_shape=self._one_shape
+                    sub_ast,
+                    self._lm,
+                    self._params,
+                    one_shape=self._one_shape,
+                    answers=self._answers,
                 )
                 for p in sub_params:
                     if p not in self._param_seen:
@@ -2139,6 +2287,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 ]
                 continue
             if clause is None:
+                for t, _rows in readings:
+                    self._typed_stages.update(t._typed_stages)
                 order_exprs = readings[0][1].order
                 result = self._put_together(
                     [(t, t._return_query(rows)) for t, rows in readings],
@@ -2149,8 +2299,15 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             name = f"{self._stage_prefix}{len(stages)}"
             queries: list[tuple[_Translator, exp.Select | exp.Union]] = []
             for t, rows in readings:
+                # Its rows of one type are its rows unless it skips or limits them. Read before its
+                # query, whose WHERE reads the names the WITH gives.
+                limited = clause.skip is not None or clause.limit is not None
+                carried_unions = {} if limited else t._carried_unions_of(clause.items, name)
                 queries.append((t, t._with_query(clause, rows)))
                 t._update_var_table_for_with(clause.items, name)
+                t._carried_unions = carried_unions
+            for t, _rows in readings:
+                self._typed_stages.update(t._typed_stages)
             stages.append((name, self._put_together(queries, walks)))
             if clause.nodes_apart:
                 apart.add(name)
@@ -2161,18 +2318,92 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             walks_by_stage.pop()
             result = cast("exp.Select | exp.Union", last)
 
+        typed = self._of_one_type(dict(stages))
         defined = 0
         for (cte_name, cte_query), made in zip(stages, walks_by_stage, strict=True):
             for walk_name, walk_expr in self._recursive_ctes[defined:made]:
                 result = result.with_(walk_name, as_=walk_expr, recursive=True)
             defined = made
             result = result.with_(cte_name, as_=cte_query)
+            for typed_name, typed_query in typed.get(cte_name, []):
+                result = result.with_(typed_name, as_=typed_query)
         for cte_name, cte_expr in self._recursive_ctes[defined:]:
             result = result.with_(cte_name, as_=cte_expr, recursive=True)
         if self._recursive_ctes:
             # The statement's WITH is recursive, whichever of its CTEs came first.
             result.args["with_"].set("recursive", True)
         return result, order_exprs
+
+    def _of_one_type(
+        self,
+        stages: "dict[str, exp.Expression]",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    ) -> "dict[str, list[tuple[str, exp.Expression]]]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """Each WITH's rows of one type the statement reads (_typed_stages), by that WITH: the CTE's
+        name and its query (of_one_type), each read of an earlier WITH's rows of one type defined
+        with that WITH."""
+        defined: dict[str, list[tuple[str, exp.Expression]]] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        names: set[str] = set()
+
+        def define(stage: str, picks: "dict[str, tuple[CarriedUnion, NodeMapping]]") -> str:
+            name = typed_stage_name(stage, picks)
+            if name in names:
+                return name
+            drawn = {
+                cu.drawn: (nm, self._lm.apart_from(nm, list(cu.arms[: arm_place(cu.arms, nm)])))
+                for cu, nm in picks.values()
+                if cu.drawn is not None
+            }
+            earlier: dict[str, dict[str, tuple[CarriedUnion, NodeMapping]]] = {}
+            for cu, nm in picks.values():
+                if cu.earlier is not None:
+                    key, held = cu.earlier
+                    earlier.setdefault(held.stage, {})[key] = (held, nm)
+            carried = {held: read_as(held, p) for held, p in earlier.items()}
+            names.add(name)
+            defined.setdefault(stage, []).append((name, of_one_type(stages[stage], drawn, carried)))
+            return name
+
+        def read_as(
+            stage: str, picks: "dict[str, tuple[CarriedUnion, NodeMapping]]"
+        ) -> "Callable[[str], str | None]":
+            """What a reading reads in place of the WITH ``stage``'s rows it reads as ``read`` (the
+            WITH's rows, or its rows of one type), where each node of ``picks`` is of its type:
+            its rows of those types and of those ``read`` holds; None where ``read`` holds one of
+            them as another type, which that reading reads no row of."""
+
+            def read(held: str) -> str | None:
+                own = {} if held == stage else self._typed_stages[held][1]
+                if any(key in own and own[key][1] is not nm for key, (_cu, nm) in picks.items()):
+                    return None
+                return define(stage, {**own, **picks})
+
+            return read
+
+        for stage, picks in self._typed_stages.values():
+            define(stage, picks)
+        return defined
+
+    def _carried_unions_of(self, items: list[ReturnItem], name: str) -> dict[str, CarriedUnion]:
+        """The nodes of no one type the WITH ``name`` of ``items`` carries as its union's columns
+        (``name.*``), by the name each goes on under: drawn by its stage from a union, or read from
+        an earlier WITH that carries it so."""
+        split = self._carried_nodes(items)
+        carried: dict[str, CarriedUnion] = {}
+        for item in items:
+            if not isinstance(item.expression, Variable):
+                continue
+            bare = item.expression.name
+            key = item.alias or bare
+            if key in split or bare not in self._union_columns:
+                continue
+            if bare in self._cte_sources:
+                held = self._carried_unions.get(bare)
+                if held is not None:
+                    carried[key] = CarriedUnion(name, len(carried), held.arms, None, (bare, held))
+            elif bare in self._domain_nodes and bare in self._union_arms:
+                arms = tuple(sorted(self._union_arms[bare], key=is_session_node))
+                carried[key] = CarriedUnion(name, len(carried), arms, bare, None)
+        return carried
 
     def translate(self) -> tuple[exp.Select | exp.Union, list[str], dict[str, GraphVarKind]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         if self._ast.return_clause is None and self._ast.construct is None:
@@ -2224,31 +2455,54 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             if self._collected_map(i.expression) in self._map_unwind_vars
             or (isinstance(i.expression, Variable) and i.expression.name in self._map_array_vars)
         }
-        for projection in select.expressions:
+        for at, projection in enumerate(select.expressions):
             name = projection.alias_or_name
             if not name or name.lower() in self._graph_vars or name.startswith(_KEY_PREFIX):
                 continue
             held = projection.this if isinstance(projection, exp.Alias) else projection
             if name.lower() in element_lists:
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_LIST
-            elif name.lower() in map_lists:
-                self._graph_vars[name.lower()] = GraphVarKind.JSON_MAP
-            elif _holds_json_maps(projection):
-                self._graph_vars[name.lower()] = GraphVarKind.JSON_MAP
+            elif (shape := self._maps_shape(select, held, name.lower() in map_lists)) is not None:
+                if self._answers:
+                    self._answer_maps(result, at, name, shape)
             elif isinstance(held, exp.Column) and held.name in self._json_list_vars:
                 # A list of several types a WITH carries: each item its JSON.
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_LIST
-            elif isinstance(held, exp.Column) and held.name in self._map_unwind_vars:
-                # A map an UNWIND gives, answered as its JSON: each value as the value it is, where
-                # one engine holds the map's values as their JSON (DuckDB) and another as values
-                # (PostgreSQL's jsonb, transpile.postgres_maps).
-                as_json = exp.Cast(this=held.copy(), to=exp.DataType.build("JSON"))
-                projection.replace(exp.alias_(as_json, name, quoted=True))
-                self._graph_vars[name.lower()] = GraphVarKind.JSON_VALUE
             elif _is_json_list(projection) or self._lists_union_values(projection):
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_LIST
             elif _json_valued(projection, self._json_value_vars) == "value":
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_VALUE
+
+    def _maps_shape(self, select: exp.Select, held: exp.Expression, map_list: bool) -> str | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """Whether a returned column holds a map ("map") or a list of maps ("list"), or neither
+        (None): a map literal, a map projection or a CASE of one, a list of them or collect() of
+        one, as the column is built or as the WITH, CALL { } or parts it reads built it; a map an
+        UNWIND gives; a list of the maps an UNWIND gives, collected."""
+        if map_list:
+            return "list"
+        if isinstance(held, exp.Column) and held.name in self._map_unwind_vars:
+            return "map"
+        return _json_maps_shape(_defined(select, held))
+
+    def _answer_maps(
+        self, result: "exp.Select | exp.Union", at: int, name: str, shape: str
+    ) -> None:
+        """Answer the column ``at`` of ``result``'s rows, named ``name``, as its JSON: a map as one
+        JSON value, a list of maps as a list of them, each decoded once (GraphVarKind.JSON_VALUE,
+        JSON_LIST). A map's values are each its JSON on one engine (DuckDB, Trino's MAP of JSON)
+        and the values themselves on another (PostgreSQL's jsonb, transpile.postgres_maps): as
+        JSON, each is the value it is on every engine. Cast to jsonb, which PostgreSQL's DISTINCT,
+        UNION and GROUP BY compare (its json has no equality), and DuckDB and Trino write as JSON;
+        PostgreSQL casts no jsonb[] to jsonb, so a list is a list of jsonb. Each branch of a UNION
+        alike, so its columns are of one type."""
+        to = "JSONB" if shape == "map" else "JSONB[]"
+        for branch in _branches(result):
+            projection = branch.expressions[at]
+            held = projection.this if isinstance(projection, exp.Alias) else projection
+            as_json = exp.Cast(this=held.copy(), to=exp.DataType.build(to))
+            projection.replace(exp.alias_(as_json, name, quoted=True))
+        kind = GraphVarKind.JSON_VALUE if shape == "map" else GraphVarKind.JSON_LIST
+        self._graph_vars[name.lower()] = kind
 
     def _collects_json_keys(self, expr: CypherExpr) -> bool:
         """Whether ``expr`` is a collect() of a value held as its JSON (REQ-2448): a map, or a key
@@ -2377,6 +2631,17 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 this="JSON_EXTRACT", expressions=[held, exp.Literal.string("$.properties")]
             )
         return exp.column(edge_properties_column(var), table=table)
+
+    def _edge_type(self, var: str, table: str | None = None) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """The type of the relationship ``var`` a read of every relationship holds as its value:
+        the column beside it, or what its value says where an UNWIND gave it (REQ-2168), which
+        has the one column."""
+        if var in self._value_rels and var not in self._cte_sources:
+            held = exp.column(var, table=table)
+            return exp.Anonymous(
+                this="JSON_EXTRACT_SCALAR", expressions=[held, exp.Literal.string("$.type")]
+            )
+        return exp.column(edge_type_column(var), table=table)
 
     def _made_kind(self, expr: CypherExpr) -> str | None:
         """ "node" or "rel" where ``expr`` makes a virtual one, or is a variable a WITH bound to a
@@ -3020,11 +3285,20 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             src_alias, src_nm, tgt_alias, tgt_nm, is_reversed = ends
             if is_reversed:
                 src_alias, src_nm, tgt_alias, tgt_nm = tgt_alias, tgt_nm, src_alias, src_nm
+            # Its type and both ends' keys, as the union names it (REQ-394).
+            kind = self._rel_var_type_exprs.get(name) or self._rel_var_types[name]
+            named = (
+                exp.DPipe(safe=True, this=kind.copy(), expression=exp.Literal.string(":"))
+                if isinstance(kind, exp.Expression)
+                else exp.Literal.string(f"{kind}:")
+            )
             edge_id: exp.Expression = exp.DPipe(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
                 safe=True,
                 this=exp.DPipe(
                     safe=True,
-                    this=node_key_text(src_alias, src_nm),
+                    this=exp.DPipe(
+                        safe=True, this=named, expression=node_key_text(src_alias, src_nm)
+                    ),
                     expression=exp.Literal.string("-"),
                 ),
                 expression=node_key_text(tgt_alias, tgt_nm),
@@ -3170,6 +3444,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                             quoted=True,
                         )
                     )
+                    exprs.append(
+                        exp.alias_(
+                            self._edge_type(bare, held_in), edge_type_column(key), quoted=True
+                        )
+                    )
                 continue
             if bare is not None and self._is_typed_rel(bare):
                 # A relationship between labelled nodes goes on as its value, as one a union of
@@ -3193,6 +3472,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                         quoted=True,
                     )
                 )
+                # Its type, as type(r) reads it here: read on as a union's edge's (_edge_type).
+                kind = self._temporal_context().relationship_type(bare)
+                assert kind is not None  # _is_typed_rel: a pattern of named types binds it
+                exprs.append(exp.alias_(kind, edge_type_column(key), quoted=True))
                 continue
             if bare is not None and bare in self._path_vars and bare not in self._var_table:
                 # A path goes on as its object, as RETURN p answers it: its nodes and edges are
@@ -3257,6 +3540,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         json_lists: set[str] = set()
         json_list_lists: set[str] = set()
         json_values: set[str] = set()
+        session_json: set[str] = set()
         #: Each relationship between labelled nodes the WITH carries, as its value from here on.
         typed_carried: set[str] = set()
         nulls = {
@@ -3331,6 +3615,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             if name and self._temporal_context().is_json_value(item.expression):
                 # A value an item of a list of several types is: its JSON, as the list holds it.
                 json_values.add(name)
+            if name and self._temporal_context().is_session_json(item.expression):
+                json_values.add(name)
+                session_json.add(name)
             found = self._temporal_context().temporal_kind(item.expression)
             if name and found is not None:
                 kinds[name] = found
@@ -3358,13 +3645,16 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             if bare is not None and (bare in self._carried_paths or bare in self._path_vars):
                 # From here on the path is the column its WITH carries, not its pattern.
                 carried_paths.add(key)
+            carries_maps = bare is not None and bare in self._map_array_vars
+            # A name this WITH binds again is a list of maps only as this WITH binds it.
+            self._map_array_vars.discard(key)
             if key in split:
                 # Read as its own row of the carried columns, under its own name.
                 new_var_table[key] = (key, split[key])
             elif bare is not None and bare in self._var_table:
                 original_meta = self._var_table[bare][1]
                 new_var_table[key] = (cte_name, original_meta)
-                if bare in self._map_array_vars:
+                if carries_maps:
                     self._map_array_vars.add(key)
             else:
                 new_var_table[key] = (cte_name, None)
@@ -3439,6 +3729,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._union_columns = union_columns
         # The unions a stage draws nodes from, and the type it reads each as, are that stage's.
         self._union_arms, self._union_types = {}, {}
+        self._carried_unions, self._typed_reads = {}, {}
         self._cte_sources = set(new_var_table.keys())
         self._temporal_kinds = kinds
         self._temporal_zones = zones
@@ -3447,6 +3738,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._json_list_vars = json_lists
         self._json_list_lists = json_list_lists
         self._json_value_vars = json_values
+        self._session_json_vars = session_json
         self._null_vars = nulls
         self._nothing_vars = nothing
         self._param_vars = bound_params
@@ -3596,24 +3888,35 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
     def _referenced_var_props(self, var: str) -> list[str]:
         """The property names referenced as ``var.prop`` in the statement, in order: in a
         statement embedded in it (EXISTS { ... }) too, which reads them from this one's row; and
-        those read of it under each name a WITH carries it on by (WITH n AS m ... m.prop)."""
-        exprs = _statement_exprs(self._ast)
-        names = [var]
-        for step in self._ast.pipeline:
-            if isinstance(step, WithClause):
-                names += [
-                    i.alias
-                    for i in step.items
-                    if i.alias
-                    and i.alias not in names
-                    and isinstance(i.expression, Variable)
-                    and i.expression.name in names
-                ]
-        read = [p for name in names for p in _properties_of(name, exprs)]
+        those read of it under each name it goes on by, there or in a CALL { } (_scopes_of)."""
+        scopes = _scopes_of(self._ast, [var])
+        names = scopes[0][1]
+        read = [
+            p
+            for ast, held in scopes
+            for name in held
+            for p in _properties_of(name, _statement_exprs(ast))
+        ]
         if self._call_of is not None:
             # A CALL { } body's variable, read by the statement the body stands in.
             read += [p for name in names for p in self._call_of[0]._referenced_var_props(name)]
         return list(dict.fromkeys(read))
+
+    def _labels_are_read(self, var: str) -> bool:
+        """Whether the labels of the node ``var`` are read (labels_read) under any name it goes on
+        by: in the statement, in a CALL { } of it, or in the statement a CALL { } body stands in."""
+        scopes = _scopes_of(self._ast, [var])
+        if any(labels_read(ast, name) for ast, names in scopes for name in names):
+            return True
+        return self._call_of is not None and any(
+            self._call_of[0]._labels_are_read(name) for name in scopes[0][1]
+        )
+
+    def _leave_union(self, var: str) -> None:
+        """Hold the node ``var`` no longer as a row of a union of labels: a relationship it is an
+        end of gives it as its one table's row, or as the value a read of relationships holds."""
+        for of_union in (self._domain_nodes, self._union_columns, self._union_arms):
+            of_union.pop(var, None)
 
     def _required_var_props(self, var: str) -> list[str]:
         """The properties of ``var`` a MATCH's WHERE filters its rows on (_required_properties):
@@ -3641,21 +3944,24 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         if _properties_read(self._reads(), var):
             # keys(n), n[key]: read from the properties its value holds (expr_context).
             return True
-        items = [i for s in self._ast.pipeline if isinstance(s, WithClause) for i in s.items]
-        if self._ast.return_clause:
-            items.extend(self._ast.return_clause.items)
-        if any(_held_whole(i.expression, var) for i in items):
-            return True
-        # collect(n): a list of the nodes themselves (expr_context._agg_node).
-        return any(
-            isinstance(node, FunctionCall)
-            and node.name.lower() == "collect"
-            and len(node.args) == 1
-            and isinstance(node.args[0], Variable)
-            and node.args[0].name == var
-            for i in items
-            for node in walk(i.expression)
-        )
+        for ast, names in _scopes_of(self._ast, [var]):
+            items = [i for s in ast.pipeline if isinstance(s, WithClause) for i in s.items]
+            if ast.return_clause:
+                items.extend(ast.return_clause.items)
+            if any(_held_whole(i.expression, name) for i in items for name in names):
+                return True
+            # collect(n): a list of the nodes themselves (expr_context._agg_node).
+            if any(
+                isinstance(node, FunctionCall)
+                and node.name.lower() == "collect"
+                and len(node.args) == 1
+                and isinstance(node.args[0], Variable)
+                and node.args[0].name in names
+                for i in items
+                for node in walk(i.expression)
+            ):
+                return True
+        return False
 
     def _zero_hop_paths(self) -> dict[str, str]:
         """Each path of no hops the statement names (MATCH p = (a)), to its one node's variable."""

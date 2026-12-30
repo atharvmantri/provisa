@@ -121,17 +121,21 @@ def oriented_rel(
 
 
 def _properties_of(var: str, exprs: "list[CypherExpr]") -> list[str]:
-    """The properties ``exprs`` read of ``var`` (``var.prop``), each once, in the order written."""
-    from provisa.gql.expr_ast import Property, Variable, walk
+    """The properties ``exprs`` read of ``var`` (``var.prop``, ``var {.prop}``, or
+    ``properties(var).prop``, which is read as it), each once, in the order written."""
+    from provisa.gql.expr_ast import FunctionCall, MapProjection, Property, Variable, walk
 
     seen: dict[str, None] = {}
     for expr in exprs:
         for node in walk(expr):
-            if (
-                isinstance(node, Property)
-                and isinstance(node.obj, Variable)
-                and node.obj.name == var
-            ):
+            if isinstance(node, MapProjection) and node.var == var:
+                seen.update(dict.fromkeys(node.properties))
+            if not isinstance(node, Property):
+                continue
+            obj = node.obj
+            if isinstance(obj, FunctionCall) and obj.name.lower() == "properties" and obj.args:
+                obj = obj.args[0]
+            if isinstance(obj, Variable) and obj.name == var:
                 seen.setdefault(node.name, None)
     return list(seen)
 
@@ -319,6 +323,13 @@ def _src_col_expr_for_rm(
 def edge_properties_column(rel_col: str) -> str:  # REQ-603
     """The all-relationships union's column holding one edge's own properties, beside its JSON."""
     return f"{rel_col}__properties"
+
+
+def edge_type_column(rel_col: str) -> str:  # REQ-603
+    """The all-relationships union's column holding one edge's type alone, beside its JSON, which
+    type(r) reads: the JSON carries an id built from both endpoints' keys, and a condition on it
+    would match the two tables by their keys as well as by the relationship."""
+    return f"{rel_col}__type"
 
 
 def via_alias_for(rm: "RelationshipMapping", seed: "str | None") -> str:  # REQ-1586

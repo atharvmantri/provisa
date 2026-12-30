@@ -88,7 +88,7 @@
     "discardTitle": "Dieses vorgeschlagene Dokument verwerfen?",
     "discardConsequence": "„{{title}}“ wird entfernt, und kein Assistent stützt sich darauf.",
     "helpWhat": "Eine kleine, ausgewählte Sammlung von Referenzdokumenten (Richtlinien, Vorschriften, Verträge, Prozesse), hinzugefügt per Datei oder URL. Kein Dokumentenspeicher.",
-    "helpWho": "Polly antwortet daraus und zitiert die Passagen. KI-Agenten, die über den MCP-Server von Provisa verbunden sind, durchsuchen sie (search_reference_library). „Begriffe finden“ liest sie, um Glossarbegriffe und Definitionen vorzuschlagen.",
+    "helpWho": "Polly antwortet daraus und zitiert die Passagen. KI-Clients, die über den MCP-Server von Provisa verbunden sind, durchsuchen sie (search_reference_library). „Begriffe finden“ liest sie, um Glossarbegriffe und Definitionen vorzuschlagen.",
     "helpSees": "Ein Assistent, der für eine Rolle handelt, nutzt nur behaltene Dokumente in Domänen, die die Rolle liest, sowie Dokumente für die gesamte Organisation.",
     "helpEmbedding": "Die Abschnitte jeder Domäne werden wie jede Fließtextspalte mit dem Embedding-Modell der Organisation eingebettet und nach Bedeutung durchsucht; ändert sich dieses Modell, werden sie automatisch neu eingebettet.",
     "reviewsDueOnly": "Fällige Prüfungen",

@@ -342,6 +342,7 @@ export function NavBar() {
                   domains={domains}
                   checkedDomains={checkedInMenu()}
                   onToggle={toggleDomain}
+                  saves={false}
                 />
               </Menu.Dropdown>
             </Menu>

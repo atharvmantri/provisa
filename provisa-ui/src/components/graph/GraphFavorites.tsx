@@ -76,6 +76,8 @@ export function GraphFavorites({
                 <TextInput
                   ref={renameInputRef}
                   aria-label={t("graphSidebar.renameFavoriteInput")}
+                  // Saved when it is left: Polly asks before she fills it.
+                  data-changes="true"
                   classNames={{ input: "graph-fav-rename-input" }}
                   value={renameValue}
                   onChange={(e) => setRenameValue(e.target.value)}
@@ -125,6 +127,7 @@ export function GraphFavorites({
                     />
                     <HoverBarDivider />
                     <HoverBarButton
+                      changes
                       className="graph-fav-del"
                       label={t("graphSidebar.remove")}
                       icon={<Trash2 size={HOVER_BAR_ICON} aria-hidden />}

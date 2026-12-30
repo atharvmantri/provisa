@@ -84,6 +84,11 @@ for (const width of [1280, 1900]) {
     await page.goto("/nl"); // the old address leads to the agent's page
     await expect(page).toHaveURL(/\/agents\/ask_your_data$/);
     await expect(page.getByRole("button", { name: QUESTION })).toBeVisible();
+    const [back, title] = [
+      await page.getByTestId("back-to-agents").boundingBox(),
+      await page.getByRole("heading", { level: 1 }).boundingBox(),
+    ];
+    expect(back!.y + back!.height).toBeLessThanOrEqual(title!.y + 1);
     await shot("ask-empty");
     const asked = page.waitForRequest(
       (r) => new URL(r.url()).pathname === "/admin/mcp/chat" && r.method() === "POST",
@@ -96,6 +101,19 @@ for (const width of [1280, 1900]) {
     const card = page.getByTestId("agent-result-answer");
     await expect(card.getByTestId("nl-answer-bar")).toHaveCount(5);
     await expect(card.getByTestId("agent-answer-view").getByText("Table")).toBeVisible();
+
+    // In the row of the card's heading, at its right end, in either view.
+    const switchInHeading = async () => {
+      const [title, view, all] = [
+        await card.getByRole("heading", { name: "Answer" }).boundingBox(),
+        await card.getByTestId("agent-answer-view").boundingBox(),
+        await card.boundingBox(),
+      ];
+      expect(view!.y).toBeLessThan(title!.y + title!.height);
+      expect(title!.y).toBeLessThan(view!.y + view!.height);
+      expect(all!.x + all!.width - (view!.x + view!.width)).toBeLessThan(24);
+    };
+    await switchInHeading();
 
     const how = page.getByTestId("agent-explanation");
     await expect(how).toContainText("revenue: What orders bring in, before refunds."); // REQ-2473
@@ -111,8 +129,24 @@ for (const width of [1280, 1900]) {
     ];
     expect(howBox!.x).toBeGreaterThanOrEqual(answerBox!.x + answerBox!.width);
 
+    // Closed, it leaves a bar at the side and the answer takes its width; it stays closed.
+    await page.getByTestId("agent-explanation-close").click();
+    await expect(how).toHaveCount(0);
+    const bar = await page.getByTestId("agent-explanation-open").boundingBox();
+    const wide = await card.boundingBox();
+    expect(bar!.width).toBeLessThan(40);
+    expect(bar!.x).toBeGreaterThanOrEqual(wide!.x + wide!.width);
+    expect(wide!.width).toBeGreaterThan(answerBox!.width * 1.5);
+    await shot("ask-side-closed");
+    await page.reload();
+    await expect(page.getByTestId("agent-explanation-open")).toBeVisible();
+    await page.getByTestId("agent-explanation-open").click();
+    await expect(how).toBeVisible();
+
     await card.getByTestId("agent-answer-view").getByText("Table").click();
     await expect(card.getByRole("cell", { name: "Desk" })).toBeVisible();
+    await switchInHeading();
+    await shot("ask-table");
 
     await page.getByTestId("agent-query-tab-sql").click();
     await expect(page.getByTestId("agent-query-sql")).toContainText("SUM(orders.amount)");

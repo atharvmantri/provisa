@@ -32,7 +32,7 @@ from typing import Any
 from sqlglot import exp
 
 from provisa.entities.build import HUB_COLUMNS, alias_side
-from provisa.entities.model import KEY_ROLE
+from provisa.entities.model import KEY_ROLE, SOURCE_ROLE
 
 #: How a link that made its row part of the record matched. A candidate, a fuzzy and an unmatched
 #: link propose a row, which is not one of the record's.
@@ -319,6 +319,8 @@ def golden_values(hub: Mapping[str, Any], values: Iterable[Mapping[str, Any]]) -
         if v["role"] == "name":
             if v["value"] != hub["norm_name"]:
                 names.setdefault(v["value"], set()).add(own_side(v["source_ref"]))
+            continue
+        if v["role"] == SOURCE_ROLE:  # the record's source rows are listed beside its values
             continue
         kept.append(
             {

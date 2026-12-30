@@ -231,7 +231,8 @@ NOT_READ_BY_THE_BUILD: dict[str, tuple[str, ...]] = {
         "successor_id",
     ),
     # REQ-2465: the build reads an agent's name, domain and roles (the entitlement refs, REQ-2219),
-    # and its contract, settings and purpose, the signature it is called by as a command (REQ-2478);
+    # and its contract, settings and purpose, the signature it is called by as a command (REQ-2478),
+    # and its plan, which says whether it is deterministic (REQ-2479);
     # the rest is read from the store when it is listed, opened or called.
     "agents": (
         "other_domains",
@@ -243,8 +244,8 @@ NOT_READ_BY_THE_BUILD: dict[str, tuple[str, ...]] = {
         "chat_page",
         "layout",
         "update_when",
-        "plan",
         "views",
+        "sites",
     ),
     # REQ-2180: the build reads an offer's product, role and data level (its synthetic masks);
     # the rest of its terms are read from the store when asked.

@@ -161,6 +161,7 @@
     "grounding_grounded": "Verankert",
     "grounding_grounded_pending": "Verankert, über einen Entwurf",
     "section_source": "Quellen",
+    "section_sourceOf": "Quellen von {{entity}}",
     "section_reference": "Verweist auf diese Entität",
     "section_referenceMany": "Verweist auf eine Entität",
     "section_other": "Sonstige",
