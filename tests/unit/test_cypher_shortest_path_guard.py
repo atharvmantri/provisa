@@ -17,6 +17,7 @@ import itertools
 
 import pytest
 
+from provisa.compiler import join_guard
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta
 from provisa.compiler.sql_validator import registered_joins, tables_outside_relationships
 from provisa.compiler.stage2 import GovernanceContext
@@ -191,3 +192,38 @@ def test_a_paths_length_relates_no_other_table():
     )
     tree, _, _ = cypher_to_sql(parse_cypher(query), lm, {})
     assert _guard(tree, ctx, gov) != [], tree.sql(dialect="postgres")
+
+
+def _traced(monkeypatch, query: str) -> int:
+    """How many columns the guard traces to their tables for ``query``, which it accepts."""
+    ctx, gov, lm = _model()
+    tree, _, _ = cypher_to_sql(parse_cypher(query), lm, {})
+    assert "RECURSIVE" not in tree.sql(dialect="postgres")
+    traced = 0
+    trace = join_guard._Resolver._resolve
+
+    def counted(self, *args):
+        nonlocal traced
+        traced += 1
+        return trace(self, *args)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(join_guard._Resolver, "_resolve", counted)
+        assert _guard(tree, ctx, gov) == []
+    return traced
+
+
+@pytest.mark.parametrize("function", ["shortestPath", "allShortestPaths"])
+@pytest.mark.parametrize("returned", ["length(p)", "p"])
+@pytest.mark.parametrize("ends", ["a.id = 3", "b.id = 1", "a.id = 3 AND b.id = 1"])
+def test_a_longer_search_is_checked_in_proportion_to_its_steps(
+    monkeypatch, function, returned, ends
+):
+    """Each step reads every one before it: tracing a column back by each way through them took
+    twice as long for each hop, 17 seconds at 12. A search's reads grow by the square of its hops,
+    so twice the hops is four times the columns, and never the ways through them."""
+    query = (
+        f"MATCH p = {function}((a:Staff)-[:BOSS*..{{}}]-(b:Staff)) WHERE {ends} RETURN {returned}"
+    )
+    six, twelve = (_traced(monkeypatch, query.format(hops)) for hops in (6, 12))
+    assert twelve <= 5 * six
