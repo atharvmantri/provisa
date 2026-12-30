@@ -19,7 +19,9 @@ is always Python's (tests/unit/test_http_graphql_adapter.py)."""
 
 from __future__ import annotations
 
+import datetime as dt
 import json
+import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -29,6 +31,7 @@ from typing import Any, cast
 import duckdb
 import psutil
 import psycopg
+import pyarrow as pa
 import pytest
 import sqlglot
 
@@ -42,7 +45,7 @@ from provisa.executor.drivers.duckdb_arrow import (
 )
 from provisa.executor.json_encoders import _encoders, arrow_batches
 from provisa.executor.result import QueryResult
-from provisa.federation.pg_runtime import _of_one_row
+from provisa.federation.pg_runtime import _of_one_row, postgres_rows
 from provisa.transpiler.router import CODE_SOURCES, Route
 from tests import source_login
 from tests.embedded_pg import PASSWORD, ROLE
@@ -62,7 +65,8 @@ from tests.unit.test_http_graphql_adapter import (
     _state,
     _until,
 )
-from tests.unit.test_http_sql_adapter import _ask, _never_kept, _sent, _stays_kept
+from tests.unit.test_http_sql_adapter import _ask, _never_kept, _sent
+from tests.unit.test_http_sql_adapter import _stays_kept as _is_kept
 
 _ROLES = ["org_admin", "analyst", "masked", "member"]
 _ROWS = 20_000
@@ -263,6 +267,14 @@ def on(request, postgres):
         yield SimpleNamespace(engine=request.param, boot=boot, records=Records(boot))
 
 
+def _stays_kept(boot: WorkerBoot, *asked: Any, **how: Any) -> None:
+    """:func:`_is_kept`, saying why the last read was not."""
+    try:
+        _is_kept(boot, *asked, **how)
+    except AssertionError as failed:
+        raise AssertionError(_state(boot)["why"]) from failed
+
+
 _ALL = ", ".join(_TRIPS)
 READS: dict[str, tuple[str, list[Any] | None]] = {
     "every kind of value": (f"SELECT {_ALL} FROM sales.trips ORDER BY id", None),
@@ -373,6 +385,10 @@ _KINDS = {
     "time": "CAST('08:30:00.250' AS time)",
     "timestamp": "CAST('2024-01-01 10:00:00.120' AS timestamp)",
     "date": "CAST('2024-01-01' AS date)",
+    "a time at the day's end": "CAST('24:00:00' AS time)",
+    "a date before the calendar": "CAST('0044-03-15 BC' AS date)",
+    "a date past the calendar": "CAST('12024-01-01' AS date)",
+    "an infinite date": "CAST('infinity' AS date)",
     "boolean": "id > 2",
     "text of a number": "CAST(id AS varchar)",
     "a count": "COUNT(*) OVER ()",
@@ -571,6 +587,18 @@ def test_an_aggregate_of_all_it_reads_is_one_row(sql, one):
     assert _of_one_row(cast("Any", SimpleNamespace(lowered=lowered))) is one
 
 
+def test_the_engines_arrow_read_gives_a_time_as_its_rows_do():
+    """A response-cache hit on an ADBC read answers as the row read's miss (REQ-1867)."""
+    stored = pa.array([86_400_000_000, 0, None], pa.int64()).cast(pa.time64("us"))
+    zoned = pa.array(["24:00:00+05", "01:02:03+00", None])
+    data = pa.table({"t": stored, "z": zoned})
+    assert postgres_rows(data, oids=[1083, 1266], zone="UTC") == [
+        ("24:00:00", "24:00:00+05"),
+        (dt.time(0, 0), dt.time(1, 2, 3, tzinfo=dt.timezone.utc)),
+        (None, None),
+    ]
+
+
 def test_an_engine_read_is_kept_for_sql_and_no_other_statement_front(monkeypatch):
     """A read refused of GraphQL is refused of SQL: one of a code source's (REQ-2267)."""
     monkeypatch.setattr("provisa.pgwire._pipeline.wakes_engine", lambda state: False)
@@ -622,7 +650,8 @@ def test_the_processors_time_a_kept_read_takes(on, capsys):
             with capsys.disabled():
                 print(
                     f"\n{on.engine} engine, {name}, {by}: {cpu:.3f} ms of CPU a request, "
-                    f"{count / took:.0f} requests a second"
+                    f"{count / took:.0f} requests a second",
+                    file=sys.stderr,  # a pytest-xdist worker's stdout goes nowhere
                 )
     for name in reads:
         assert said[name, "kept"] < said[name, "Python"], said

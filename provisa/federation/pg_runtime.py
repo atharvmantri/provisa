@@ -87,7 +87,7 @@ from provisa.executor.result import (
     StreamingQueryResult,
 )
 from provisa.federation.engine import build_pg_engine
-from provisa.federation.psycopg2_reads import read_as_postgresql_writes
+from provisa.federation.psycopg2_reads import read_as_held
 from provisa.federation.replica_decimals import resized, sizes_checked
 from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 from provisa.transpiler.metadata_server_forms import RAISE_FUNCTIONS_SQL, SERVER_FORM_RAISE
@@ -512,7 +512,7 @@ _ADBC_FORMS: dict[int, str] = {
 # REQ-913: template, a constant cast read once with its column.
 _AS_TEXT = "CAST({col} AS TEXT)"
 #: The types psycopg2 reads into a value of their own beyond psycopg2's global readers
-#: (psycopg2_reads.read_as_postgresql_writes): the ranges as text, xml[], json[], jsonb[] and
+#: (psycopg2_reads.read_as_held): the ranges as text, xml[], json[], jsonb[] and
 #: interval[] as lists.
 _RANGE_OIDS = frozenset(oid for r in RANGE_TYPES.values() for oid in (r.oid, r.multirange_oid))
 _LISTS_READ_HERE = frozenset({143, 199, 3807, 1187})
@@ -546,7 +546,10 @@ def _adbc_form(oid: int) -> str | None | _AsRows:
 #: REQ-1867: the types whose value in the cast ADBC read is not the one psycopg2 reads of it, and
 #: what each is read as: a numeric or a money ADBC's exact text of it, a timetz PostgreSQL's text.
 _DECIMAL_OIDS = frozenset({1700, 790})
+_TIME_OID = 1083
 _TIMETZ_OID = 1266
+#: ``24:00:00`` in microseconds, the last time PostgreSQL holds.
+_END_OF_DAY = 86_400_000_000
 _TIMESTAMPTZ_OID = 1184
 
 
@@ -561,16 +564,30 @@ def postgres_rows(data: Any, *, oids: list[int], zone: str) -> list[tuple]:  # n
     from provisa.core.ir_arrow import column_values
 
     columns = [
-        _read_as_psycopg2(column_values(column), oid, zone)
+        _times(column) if oid == _TIME_OID else _read_as_psycopg2(column_values(column), oid, zone)
         for column, oid in zip(data.columns, oids, strict=True)
     ]
     return list(zip(*columns, strict=True)) if columns else []
 
 
-def _psycopg2_time(text: str) -> time_of_day:
-    """A timetz's text as psycopg2 reads it: its offset a ``datetime.timezone``, and ``24:00:00``
-    midnight."""
-    return time_of_day.fromisoformat(f"00{text[2:]}" if text.startswith("24:") else text)
+def _times(column: Any) -> list[Any]:  # noqa: ANN401 — a pyarrow Array or ChunkedArray
+    """A time column's values as the rows read them: ``24:00:00``, which Arrow reads as midnight,
+    its text (``psycopg2_reads.read_as_held``)."""
+    import pyarrow as pa
+
+    from provisa.core.ir_arrow import column_values
+
+    stored = column.cast(pa.int64()).to_pylist()  # ADBC gives microseconds
+    return [
+        "24:00:00" if at == _END_OF_DAY else value
+        for value, at in zip(column_values(column), stored, strict=True)
+    ]
+
+
+def _psycopg2_time(text: str) -> time_of_day | str:
+    """A timetz's text as the rows read it (``psycopg2_reads.read_as_held``): its offset a
+    ``datetime.timezone``, and ``24:00:00``, which Python's time does not hold, its text."""
+    return text if text.startswith("24:") else time_of_day.fromisoformat(text)
 
 
 def _read_as_psycopg2(values: list[Any], oid: int, zone: str) -> list[Any]:
@@ -2204,7 +2221,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             con.autocommit = True  # sends nothing; the pool's wipe turns it off again
             _tell_zone(con, sql, local=False)
             cur = con.cursor()
-            read_as_postgresql_writes(cur)
+            read_as_held(cur)
             # In autocommit the statement commits at execute: a governed write (``ask``,
             # :func:`kept_write`) is asked again there, the attach held still (REQ-1895).
             with self._write_held(ask), request_deadline.cancel_on_deadline(con.cancel):
@@ -2263,7 +2280,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             _tell_zone(read_con, sql)
             cur = read_con.cursor(name="provisa_stream")  # named ⇒ server-side portal
             cur.itersize = batch
-            read_as_postgresql_writes(cur)
+            read_as_held(cur)
             with self._write_held(ask), request_deadline.cancel_on_deadline(read_con.cancel):
                 cur.execute(*args)
                 # psycopg2 populates a NAMED cursor's ``.description`` only after the first FETCH,
