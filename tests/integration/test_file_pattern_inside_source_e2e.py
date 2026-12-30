@@ -209,12 +209,11 @@ def test_a_file_pattern_reads_only_inside_its_source(served):
         for name in ("live", "copied"):
             ids, text = _ids(srv, name)
             assert ids is None, (name, text)
+            assert "is not inside the source's path" in text, (name, text)
         time.sleep(3)
     if srv._engine == "duckdb":
         # The source's other table is read as before, and the pattern put right is too.
         _wait_ids(srv, "kept", [1, 2])
-        _, refused_read = _ids(srv, "live")
-        assert "is not inside the source's path" in refused_read, refused_read
     saved = _save(srv, {"live": ("a_*.csv", {}), "copied": ("a_1.csv", copy)})
     assert all(o["success"] for o in saved.values()), saved
     if srv._engine == "duckdb":
