@@ -106,15 +106,22 @@ async def test_an_edge_read_either_way_is_refused_where_no_key_tells_its_ends_ap
 
 @pytest.mark.asyncio
 async def test_a_masked_key_does_not_shorten_an_edge_read_either_way(engine, serve):
-    """The key is compared as a registered join compares it, whatever a role is shown of it, and
-    where no other relationship of the table is registered on it."""
-    body = "(a IS people)-[IS codes]-(b IS people) COLUMNS (a.name, b.name AS other)"
-    serve()
-    whole = await _rows(engine, body)
+    """A foreign key to it is compared as the registered join compares it, whatever a role is shown
+    of it. Where no relationship is registered on it, a comparison of it is refused as by hand."""
+    body = "(a IS people)-[IS {0}]-(b IS people) COLUMNS (a.name, b.name AS other)"
     masks = {(PEOPLE, ROLE): {"id": _constant(0, "integer")}}
-    for relationships in ([*model.RELATIONSHIPS, _CODES], [_CODES]):
-        serve(masks=masks, relationships=relationships)
-        assert whole and await _rows(engine, body) == whole
+    registered = {r["id"]: r for r in [*model.RELATIONSHIPS, _CODES]}
+    for name in ("reports_to", "manages", "friend_of", "codes"):
+        serve()
+        whole = await _rows(engine, body.format(name))
+        serve(masks=masks)
+        assert whole and await _rows(engine, body.format(name)) == whole
+        serve(masks=masks, relationships=[registered[name]])
+        if name == "codes":
+            with pytest.raises(GovernanceRefused, match="V005"):
+                await _rows(engine, body.format(name))
+        else:
+            assert await _rows(engine, body.format(name)) == whole
 
 
 # --- the search for the ways a pattern matches ----------------------------------------------------
@@ -288,6 +295,21 @@ async def test_a_rule_on_a_class_leaves_the_edge_its_keys(engine, serve, key):
         assert held == whole
     else:
         assert whole and held == [row for row in whole if row[0] != "Bo"]
+
+
+@pytest.mark.asyncio
+async def test_a_rule_on_a_class_reads_a_column_served_under_another_name(engine, serve):
+    """``buyer`` is bound to a column stored as cust_no and served as customer_id."""
+    serve(
+        rules={
+            PARTY: "buyer = 1 AND EXISTS (SELECT 1 FROM sales.customers n0 WHERE n0.id = buyer)"
+        },
+        properties={"buyer": [(ORDERS, "cust_no")]},
+        grounded=(ORDERS,),
+    )
+    placed = "(n IS party)-[IS placed_by]->(c IS sales.customers) COLUMNS (n.buyer, c.name)"
+    assert await _rows(engine, placed) == [(1, "Ada"), (1, "Ada")]
+    assert await _rows(engine, "(n IS party) COLUMNS (n.buyer)") == [(1,), (1,)]
 
 
 def test_a_view_is_not_saved_over_a_classs_rows_of_one_table(serve):

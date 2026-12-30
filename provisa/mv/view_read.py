@@ -497,9 +497,7 @@ def semantic_trees(
 
     commands = view_commands(state)
     names = view_names(view_sql_map, gov.table_map)
-    classed = _under_class_rules(tree, state, gov)
-    if classed is not None:
-        tree = classed
+    ruled = _ruled_classes(tree, gov)
     definitions = _class_bodies(tree, _definitions(view_sql_map, state), state, gov)
     # REQ-2282: an owned view is held like another region's copy: the registered table it is, in
     # both statements, its inputs not read here.
@@ -507,7 +505,11 @@ def semantic_trees(
     if not read:
         # REQ-2403: a statement that reads no view is governed and judged as it is: neither
         # expansion below would read one, so no copy of it is made only to be dropped.
-        return None if classed is None else (classed, classed.copy())
+        if not ruled:
+            return None
+        held = tree.copy()
+        _hold_to_class_rules(held, ruled, state, gov)
+        return held, tree.copy()
     owned = _owned_reads(state)
     home_copies = {view for view in read if _home_copy(view, state) or view in owned}
     bodies: dict[str, str | exp.Expr] = {}
@@ -530,11 +532,13 @@ def semantic_trees(
     validated = expanded_statement(
         governed.copy(), judged, mark=True, views=definitions, names=names
     )
-    if marked is None and validated is None and classed is None:
+    if marked is None and validated is None and not ruled:
         return None
-    return governed.copy() if marked is None else marked, (
-        governed.copy() if validated is None else validated
-    )
+    if validated is None:
+        validated = governed.copy()
+    governed = governed.copy() if marked is None else marked
+    _hold_to_class_rules(governed, ruled, state, gov)
+    return governed, validated
 
 
 def expanded_views(marked: "exp.Expr", table_map: Mapping[str, int]) -> tuple[int, ...]:
@@ -646,79 +650,72 @@ def statement_as_read(
     return tree if expanded is None else expanded
 
 
-def _under_class_rules(
-    tree: "exp.Expr", state: Any, gov: "GovernanceContext"
-) -> "exp.Expr | None":  # REQ-2515
-    """``tree`` with each table a GRAPH_TABLE reads for its rows in an ontology Class
-    (``ontology_classes.IN_CLASS``) held to the Class's row rule too, beside the table's own; a new
-    tree, None where no such table is of a Class with a rule.
+def _ruled_classes(tree: "exp.Expr", gov: "GovernanceContext") -> dict[str, int]:  # REQ-2515
+    """The ontology Classes with a row rule for this reader whose rows of one table a GRAPH_TABLE
+    in ``tree`` reads (``ontology_classes.IN_CLASS``): view key -> table id."""
+    from sqlglot import exp  # noqa: PLC0415
 
-    The rule is read over the Class's columns as the Class gives them on a row of the table: masked
-    where the reader is served the column masked, null where it is not served it. It stands in a
-    body marked as the Class's, as the rule of a Class read whole does, so it is judged as its
-    administrator's and never as the reader's own condition."""
-    import sqlglot.expressions as exp  # noqa: PLC0415
-
-    from provisa.compiler.ontology_classes import IN_CLASS, member_value  # noqa: PLC0415
-    from provisa.compiler.stage2 import (  # noqa: PLC0415
-        _own_rule,
-        _table_id_for_node,
-        as_governance_own,
-        view_table_id,
-    )
-    from provisa.compiler.view_expand import VIEW_MARK  # noqa: PLC0415
+    from provisa.compiler.ontology_classes import IN_CLASS  # noqa: PLC0415
+    from provisa.compiler.stage2 import view_table_id  # noqa: PLC0415
 
     ruled: dict[str, int] = {}
     for table in tree.find_all(exp.Table):
         view = table.meta.get(IN_CLASS)
-        class_id = None if view is None else view_table_id(view, gov.table_map)
-        if view is not None and class_id is None:
+        if view is None:
+            continue
+        class_id = view_table_id(view, gov.table_map)
+        if class_id is None:
             raise PermissionError(f"[V001] {view!r} is not accessible to this role")
-        if view is not None and class_id in gov.rls_rules:
+        if class_id in gov.rls_rules:
             ruled[view] = class_id
-    if not ruled:
-        return None
-    tree = tree.copy()
-    for table in [t for t in tree.find_all(exp.Table) if t.meta.get(IN_CLASS) in ruled]:
-        view = table.meta.pop(IN_CLASS)
-        class_id, row = ruled[view], state.class_tables[view]
-        table_id = _table_id_for_node(table, gov)
-        assert table_id is not None  # a table of the reader's own graph
+    return ruled
+
+
+def _hold_to_class_rules(
+    tree: "exp.Expr", ruled: Mapping[str, int], state: Any, gov: "GovernanceContext"
+) -> None:  # REQ-2515
+    """Hold each table of ``tree`` read for its rows in a Class of ``ruled`` to the Class's row rule
+    too, beside the table's own, IN PLACE.
+
+    The rule is read over the Class's columns as the Class gives them on a row of the table: masked
+    where the reader is served the column masked, null where it is not served it. It is governance's
+    own, as the table's is, so it is put in the statement governed and in no statement judged; and
+    it stands beside the table, which the statement's joins still read by its real keys."""
+    import sqlglot.expressions as exp  # noqa: PLC0415
+
+    from provisa.compiler.ontology_classes import IN_CLASS, member_value  # noqa: PLC0415
+    from provisa.compiler.stage2 import (  # noqa: PLC0415
+        _table_id_for_node,
+        as_governance_own,
+        exposed_names,
+    )
+    from provisa.compiler.write_admission import over_target  # noqa: PLC0415
+
+    def on_the_row(node: exp.Expr, view: str, table_id: int, alias: str) -> exp.Expr:
+        if not isinstance(node, exp.Column) or node.table != alias:
+            return node
         served = gov.visible_columns[table_id]
-        rule = exp.paren(_own_rule(gov, class_id, gov.rls_rules[class_id], _CLASS_ROW))
-
-        def on_the_row(node: exp.Expr, table_id: int = table_id) -> exp.Expr:
-            if not isinstance(node, exp.Column) or node.table != _CLASS_ROW:
-                return node
-            value = member_value(
-                row, table_id, node.name, lambda stored: served is None or stored in served
-            )
-            for column in value.find_all(exp.Column):
-                column.set("table", exp.to_identifier(_CLASS_ROW, quoted=True))
-            return value
-
-        read = table.copy()
-        read.set("alias", None)
-        read.set("joins", None)
-        # The table's rows as the reader is served them, which the rule then reads.
-        rows = exp.Subquery(
-            this=exp.select("*").from_(read),
-            alias=exp.TableAlias(this=exp.to_identifier(_CLASS_ROW, quoted=True)),
+        value = member_value(
+            state.class_tables[view],
+            table_id,
+            node.name,
+            lambda stored: served is None or stored in served,
         )
-        body = exp.select("*").from_(rows).where(as_governance_own(rule.transform(on_the_row)))
-        mark = exp.TableAlias(this=exp.to_identifier(f"{VIEW_MARK}{view}", quoted=True))
-        held = exp.Subquery(
-            this=exp.select("*").from_(exp.Subquery(this=body, alias=mark)),
-            alias=table.args["alias"],
-        )
-        if table.args.get("joins"):
-            held.set("joins", table.args["joins"])
-        table.replace(held)
-    return tree
+        names = exposed_names(gov, table_id)
+        for column in list(value.find_all(exp.Column)):
+            column.set("this", exp.to_identifier(names[column.name], quoted=True))
+            column.set("table", exp.to_identifier(alias, quoted=True))
+        return value
 
-
-#: The name a table's row is read under where a Class's rule is put on it.
-_CLASS_ROW = "_class_row"
+    for table in [t for t in tree.find_all(exp.Table) if t.meta.get(IN_CLASS) in ruled]:
+        view = table.meta[IN_CLASS]
+        table_id = _table_id_for_node(table, gov)
+        select = table.find_ancestor(exp.Select)
+        assert table_id is not None and select is not None  # an item of a pattern's own FROM
+        class_id = ruled[view]
+        rule = over_target(gov, class_id, gov.rls_rules[class_id], table)
+        held = exp.paren(rule.transform(on_the_row, view, table_id, table.alias), copy=False)
+        select.where(as_governance_own(held), copy=False)
 
 
 def _class_bodies(

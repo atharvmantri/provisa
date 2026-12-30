@@ -229,14 +229,16 @@ def state(
     relationships: list[dict] | None = None,
     keys: dict[int, set[str]] | None = None,
     properties: dict[str, list[tuple[int, str]]] | None = None,
+    grounded: tuple[int, ...] = PARTY_TABLES,
 ) -> RoleState:
-    """``properties``: those of the Class ``party``, each with the columns bound to it."""
+    """``properties``: those of the Class ``party``, each with the columns bound to it;
+    ``grounded``: the tables grounded in it."""
     held = tables(hidden, keys)
     bound = properties or {"name": [(CUSTOMERS, "name"), (PEOPLE, "name")]}
     terms = {_PARTY_NAME + i: name for i, name in enumerate(bound)}
     classes, refused = class_tables(
         held,
-        dict.fromkeys(PARTY_TABLES, _PARTY),
+        dict.fromkeys(grounded, _PARTY),
         {_PARTY: "party", **terms},
         [(term, *column) for term, name in terms.items() for column in bound[name]],
     )

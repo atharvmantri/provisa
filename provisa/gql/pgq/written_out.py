@@ -35,6 +35,7 @@ from provisa.compiler.cte_utils import folded_identifier
 from provisa.compiler.names_table import context_names
 from provisa.compiler.ontology_classes import IN_CLASS
 from provisa.compiler.sql_rewrite import make_semantic_sql
+from provisa.compiler.sql_types import key_list
 from provisa.compiler.sql_validator import built_as_read
 from provisa.core import settings_registry
 from provisa.gql.expr_ast import Literal, Property, Variable
@@ -48,7 +49,7 @@ from provisa.gql.ir import (
     ReturnClause,
     ReturnItem,
 )
-from provisa.gql.label_map import CypherLabelMap, RelationshipMapping
+from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
 from provisa.gql.pgq.matching import Edge, Match, Pattern, matches, read
 from provisa.gql.pgq.names import Kind, Names, NotInGraph, Source, refuse_other_graph
 from provisa.gql.translator import cypher_to_sql
@@ -430,17 +431,52 @@ def _select(
     for name in way.no_loops:
         edge = way.edges[name]
         ends = variables[way.node(edge.source)], variables[way.node(edge.target)]
-        conditions.append(
-            exp.not_(_one_row(edge, f"{edges[name]}_loop", ends, tables[ends[0]], names.graph))
+        node = names.graph.nodes[edge.relationship.source_label]
+        one_row = _own_key(edge.relationship, ends, node) or _one_row(
+            edge, f"{edges[name]}_loop", ends, tables[ends[0]], node
         )
+        conditions.append(exp.not_(one_row))
     for name, kind in way.nodes.items():
         if kind.table is not None and kind.of_class is not None:
             tables[variables[name]].meta[IN_CLASS] = names.class_key(kind.of_class)
     return _projected(lowered, columns, conditions, values)
 
 
+def _own_key(rm: RelationshipMapping, ends: tuple[str, str], node: NodeMapping) -> exp.Expr | None:
+    """That ``rm``, a foreign key of a table to its own primary key, joins a row to itself: that the
+    row's own two keys are the same, since the row joined is the one that has the key. None where
+    neither side of ``rm`` is the primary key, so another row may hold the value too. ``ends``: the
+    names the rows at its source and target are read under. No key of a row that is joined is
+    null."""
+    if rm.via is not None or rm.source_expr is not None or rm.target_expr is not None:
+        return None
+    source, target = key_list(rm.source_read), key_list(rm.target_read)
+    registered = dict(node.property_types)
+    types = {read: registered.get(prop) for prop, read in node.properties.items()}
+    if not set(source + target) <= types.keys() or any(
+        types[one] != types[other] for one, other in zip(source, target, strict=True)
+    ):
+        return None  # a key the role does not read, or two a join casts to compare
+    key = {node.read_as(k) for k in node.pk_columns}
+    if set(target) == key:
+        held = ends[0]
+    elif set(source) == key:
+        held = ends[1]
+    else:
+        return None
+    return exp.and_(
+        *(
+            exp.EQ(
+                this=exp.column(one, table=held, quoted=True),
+                expression=exp.column(other, table=held, quoted=True),
+            )
+            for one, other in zip(source, target, strict=True)
+        )
+    )
+
+
 def _one_row(
-    edge: Edge, name: str, ends: tuple[str, str], table: exp.Table, graph: CypherLabelMap
+    edge: Edge, name: str, ends: tuple[str, str], table: exp.Table, node: NodeMapping
 ) -> exp.Expr:
     """That ``edge``, between nodes of one table, joins a row to itself: that some row of ``table``,
     read under ``name``, has the primary key of both ``ends``, the names the rows at its source and
@@ -450,7 +486,6 @@ def _one_row(
     one, and a row that is joined may hold none of the other. Told by a third read of the table, as
     a role writes it by hand: a filter of a table by its own rows needs no relationship, and a
     condition across the two ends does (REQ-603)."""
-    node = graph.nodes[edge.relationship.source_label]
     if not (node.pk_columns and node.key_readable):
         raise GraphTableRefused(
             f"the edge {edge.relationship.rel_type} joins a table to itself, and this role reads no "
