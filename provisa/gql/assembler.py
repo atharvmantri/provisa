@@ -786,6 +786,20 @@ async def register_node_ids(  # REQ-394
         serializable_rows[i] = {k: _apply_id_map(v, id_map) for k, v in row.items()}
 
 
+async def registered_numbers(  # REQ-394, REQ-2404
+    nodes: dict[str, tuple[str, dict]], edges: dict[str, tuple[str, dict]], model_db: Any
+) -> tuple[dict[str, int], dict[str, int]]:
+    """The number of each of ``nodes`` and ``edges`` (its label or type, and its properties, by
+    identity), registered as :func:`register_node_ids` and then :func:`register_rel_ids` do those
+    of rows. None has one where there is no ``model_db``, as there."""
+    if model_db is None:
+        return {}, {}
+    node_numbers = await _register_ids(model_db, node_ids, "label", nodes) if nodes else {}
+    return node_numbers, (
+        await _register_ids(model_db, rel_ids, "rel_type", edges) if edges else {}
+    )
+
+
 @dataclass(frozen=True)
 class NumberTexts:  # REQ-778
     """Where a text of an answer is a number: an engine writes a number JSON cannot carry, inside
