@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 from collections.abc import Hashable, Iterator
 from contextlib import contextmanager
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 import sqlglot.expressions as exp
 
@@ -58,6 +58,9 @@ from provisa.federation.salesforce import salesforce_login_url
 from provisa.federation.jira import jira_settings
 from provisa.federation.servicenow import servicenow_settings
 from provisa.runtime_deps import BundleResolver, BundleSpec, bundle_spec_for
+
+if TYPE_CHECKING:
+    from provisa.file_source.adapter_state import AdapterState
 
 _log = logging.getLogger(__name__)
 
@@ -968,7 +971,10 @@ class PgwireServer:  # REQ-955
         health_check: Callable[[str, int], bool] | None = None,
         port_is_free: Callable[[int], bool] | None = None,
         environment: dict[str, str] | None = None,
+        adapter_state: "AdapterState | None" = None,
     ) -> None:
+        # The file adapter's working directory (a files source's server), held while it runs.
+        self._adapter_state = adapter_state
         self._bundle_dir = Path(bundle_dir)
         self._spec = spec
         self._model = model
@@ -1027,10 +1033,19 @@ class PgwireServer:  # REQ-955
             )
         if self._model is not None:  # None: the installed bundle's own model, left as it is
             self.write_model()
-        if self._environment is None:
-            self._proc = self._spawn(self.command(), self._bundle_dir)
-        else:
-            self._proc = self._spawn(self.command(), self._bundle_dir, self._environment)
+        try:
+            if self._environment is None:
+                self._proc = self._spawn(self.command(), self._bundle_dir)
+            else:
+                self._proc = self._spawn(self.command(), self._bundle_dir, self._environment)
+        except BaseException:
+            self.release_state()
+            raise
+
+    def release_state(self) -> None:
+        """The server runs no more: its file adapter's working directory is another's to use."""
+        if self._adapter_state is not None:
+            self._adapter_state.release()
 
     def health(self) -> bool:
         """Whether the started server's pgwire endpoint is accepting connections."""
@@ -1063,6 +1078,7 @@ class PgwireServer:  # REQ-955
         self._proc.terminate()
         self._proc.wait(SERVER_STOP_SECONDS)
         self._proc = None
+        self.release_state()
         # The launcher exiting is not the port being free: the Python server it spawned closes
         # its listener on its own schedule. A start on this port before that would bind nothing
         # and the next attach would refuse — so stop() returns only once the port is released.
@@ -1527,6 +1543,7 @@ class ConnectorReplica:  # REQ-954/955/956
         bundle_dir = self._resolver.resolve(self._spec)  # REQ-956 (resolve + cache)
         ports = self._allocator.allocate(self._key)  # REQ-955 (unique ports), REQ-1992
         model: dict | None
+        adapter_state: AdapterState | None = None
         if _source_type(self._source) in BUNDLE_MODEL_TYPES:
             # The installed bundle, started by its own launcher as it is: its model and the
             # catalog prebuilt for that model are used where they were installed.
@@ -1548,6 +1565,12 @@ class ConnectorReplica:  # REQ-954/955/956
                 operand = model["schemas"][0]["operand"]
                 self._reads_from = None if "storageType" in operand else operand["directory"]
                 self._refuse_brotli_in(self._reads_from)  # where the path's links lead now
+                # REQ-788: what the adapter made of the source's files is found again only by a
+                # server started on the same files.
+                from provisa.file_source.adapter_state import hold_adapter_state
+
+                adapter_state = hold_adapter_state(Path(operand["baseDirectory"]), operand)
+                operand["baseDirectory"] = str(adapter_state.path)
         environment = server_environment(self._source, Path(bundle_dir))
         if _source_type(self._source) not in BUNDLE_MODEL_TYPES:
             environment = {**(environment or {}), **calcite_state_environment(run_dir)}
@@ -1564,6 +1587,7 @@ class ConnectorReplica:  # REQ-954/955/956
                 **(environment or {}),
                 **org_jvm_environment(self._key[0]),
             },
+            adapter_state=adapter_state,
         )
         server.start()  # REQ-955 (lifecycle)
         with self._server_lock:
@@ -1617,6 +1641,7 @@ class ConnectorReplica:  # REQ-954/955/956
                 with self._server_lock:
                     if self._server is server:
                         self._server = None
+                server.release_state()
                 raise ServerExited(self._source.id, code, server.log_tail())
             if time.monotonic() >= deadline:
                 raise ServerLifecycleError(

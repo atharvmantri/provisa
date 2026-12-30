@@ -167,6 +167,7 @@ def test_a_file_reached_through_a_link_out_of_the_folder_is_not_a_table(
             for name in _listed(con, details)
         }
 
+    # One id for both: what the adapter kept of the whole folder is not read by the glob's.
     source = Source(id="glob-links", type=SourceType.files, path=f"{folder}{source_glob}")
     tables = _attached(source, read)
     assert isinstance(tables, dict)

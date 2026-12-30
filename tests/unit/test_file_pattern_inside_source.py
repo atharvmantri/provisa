@@ -559,7 +559,7 @@ def _in_seconds():
     """A walk that does not end fails its test, and does not hold the run."""
 
     def _late(*_a):
-        raise TimeoutError("the walk did not end")
+        pytest.fail("the walk did not end")  # no OSError, which os.walk and glob pass over
 
     before = signal.signal(signal.SIGALRM, _late)
     signal.alarm(20)
