@@ -220,11 +220,11 @@ _REFUSED = {
         "id",
     ),
     "a bare name in the on of a join inside the one that merges it": (
-        "EXISTS (SELECT 1 FROM public.cells z JOIN (archive.orders a JOIN public.cells c "
-        "ON id = 1) USING (id))",
+        "EXISTS (SELECT 1 FROM public.cells z JOIN archive.orders a JOIN public.cells c "
+        "ON id = 1 USING (id))",
         "id",
     ),
-    "a bare name in an aliased group a using joins": (
+    "a bare name in the on of an aliased group a using joins": (
         "EXISTS (SELECT 1 FROM public.cells z JOIN ((SELECT 1 AS k) k JOIN (archive.orders a JOIN "
         "public.cells c ON id = 1) g ON true) USING (id))",
         "id",
@@ -346,7 +346,10 @@ def test_the_rule_saves(rule, ids):
 def test_a_name_of_two_relations_is_refused_as_postgresql_refuses_it(pg, rule, name):
     with pytest.raises(Refused, match="Ambiguous|DuplicateAlias"):
         pg.answer(f"SELECT id FROM public.orders WHERE {rule}", _ROWS)
-    why = f"Row rule: '{name}' (names more than one relation|is a column of '.*' and of)"
+    why = (
+        f"Row rule: '{name}'( names more than one relation| is a column of '.*' and of|"
+        ", in an ON of a parenthesised join)"
+    )
     assert re.match(why, _saved(rule) or "")
     for statement in (
         "SELECT id FROM public.orders",
