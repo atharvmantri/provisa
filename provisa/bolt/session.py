@@ -27,7 +27,7 @@ from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable, Owner
 from provisa.auth.held_assignments import NoRoleHeld, may_act_cross_org
 from provisa.auth.standing import ReachInForce
 from provisa.auth.throttle import LockedOut
-from provisa.bolt.packstream import pack_message
+from provisa.bolt.packstream import pack_message, pack_records
 from provisa.bolt.websocket import BoltWriter
 from provisa.compiler.directives import (
     NO_CACHE_HINT,
@@ -49,7 +49,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 _tracer = _get_tracer(__name__)
 
-# Records sent between two looks at the request's deadline while a PULL streams (REQ-1905).
+# The most records written at once, between two looks at the request's deadline while a PULL streams
+# (REQ-1905).
 _DEADLINE_CHECK_ROWS = 256
 
 _BOLT_VERSION = "5.4"
@@ -236,9 +237,8 @@ class BoltSession:
         from provisa.bolt.framing import write_message
         from provisa.core.egress import report
 
-        # REQ-1885: was an unconditional WARNING on every framed write (send_record fires once per
-        # streamed row) — downgraded to DEBUG and gated so a normal successful send costs nothing
-        # at production log levels.
+        # REQ-1885: DEBUG, and gated, so a normal successful send costs nothing at production log
+        # levels.
         if log.isEnabledFor(logging.DEBUG):
             log.debug("[BOLT] send tag=0x%02X len=%d", data[1] if len(data) >= 2 else 0, len(data))
         n = write_message(self.writer, data)
@@ -251,7 +251,7 @@ class BoltSession:
         return n
 
     def send_success(self, meta: dict | None = None) -> None:
-        self._send(pack_message(msg.SUCCESS, meta or {}))
+        self._send(pack_message(msg.SUCCESS, meta or {}, version=self.bolt_version))
 
     def send_failure(self, code: str, message: str) -> None:
         # REQ-2087, REQ-2152: every FAILURE's text as a client is told it on any transport --
@@ -341,8 +341,16 @@ class BoltSession:
     def send_ignored(self) -> None:
         self._send(pack_message(msg.IGNORED))
 
-    def send_record(self, values: list[Any], *, meter: bool = True) -> int:
-        return self._send(pack_message(msg.RECORD, values), meter=meter)
+    def send_records(self, rows: list[list[Any]], start: int, count: int) -> tuple[int, int]:
+        """Write at most ``count`` of ``rows`` from the one at ``start``, each a RECORD in the form
+        of the connection's Bolt version. Returns how many, and their bytes on the wire, which the
+        caller reports to the egress meter. A row that cannot be written ends them before it, and
+        raises when it is the first."""
+        data, sent = pack_records(rows, start, count, self.bolt_version)
+        if log.isEnabledFor(logging.DEBUG):
+            log.debug("[BOLT] send records=%d len=%d", sent, len(data))
+        self.writer.write(data)
+        return sent, len(data)
 
     # ── Auth ───────────────────────────────────────────────────────────────────
 
@@ -1507,33 +1515,29 @@ class BoltSession:
             self._sign_in.offset,
             len(self._sign_in.rows),
         )
-        # REQ-1885: send_record's per-row report() call is batched into one call per PULL below —
-        # egress metering (REQ-1452/REQ-1455) is a summed byte count with no per-row granularity
-        # requirement, so summing here and reporting once is equally correct and avoids taking the
-        # egress-meter lock per row. The per-row DEBUG log is gated the same way _send gates its own.
+        # REQ-1885: the bytes of a PULL's records are reported in one call below — egress metering
+        # (REQ-1452/REQ-1455) is a summed byte count with no per-row granularity requirement, so
+        # summing here and reporting once avoids taking the egress-meter lock per write.
         rows_sent = 0
         batch_bytes = 0
         deadline = self._sign_in.deadline
         timed_out = False
         try:
             while self._sign_in.offset < len(self._sign_in.rows):
-                if n != -1 and rows_sent >= n:
+                count = (
+                    _DEADLINE_CHECK_ROWS if n == -1 else min(n - rows_sent, _DEADLINE_CHECK_ROWS)
+                )
+                if count <= 0:
                     break
                 # REQ-1905: the record stream is part of the request. Checked as each run of
                 # records starts, so a PULL that arrives late sends none.
-                if (
-                    deadline is not None
-                    and rows_sent % _DEADLINE_CHECK_ROWS == 0
-                    and deadline.fired
-                ):
+                if deadline is not None and deadline.fired:
                     timed_out = True
                     break
-                row = self._sign_in.rows[self._sign_in.offset]
-                if log.isEnabledFor(logging.DEBUG):
-                    log.debug("[BOLT] PULL sending record row=%r", row)
-                batch_bytes += self.send_record(row, meter=False)
-                self._sign_in.offset += 1
-                rows_sent += 1
+                sent, size = self.send_records(self._sign_in.rows, self._sign_in.offset, count)
+                batch_bytes += size
+                self._sign_in.offset += sent
+                rows_sent += sent
         finally:
             # Reported even on a mid-batch exception, so bytes for rows actually written are never
             # dropped from the meter (matches the prior per-row report-immediately behavior).

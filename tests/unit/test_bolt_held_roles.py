@@ -348,9 +348,10 @@ class _Wire(_Recorded):
         super().__init__(version)
         self.records: list[list[Any]] = []
 
-    def send_record(self, values: list[Any], *, meter: bool = True) -> int:  # noqa: ARG002
-        self.records.append(values)
-        return 0
+    def send_records(self, rows: list[list[Any]], start: int, count: int) -> tuple[int, int]:
+        sent = rows[start : start + count]
+        self.records += sent
+        return len(sent), 0
 
     def send_failure(self, code: str, message: str) -> None:
         super().send_failure(code, message)

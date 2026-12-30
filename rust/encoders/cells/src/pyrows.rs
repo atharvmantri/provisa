@@ -12,9 +12,7 @@ use pyo3::types::{
     PyList, PyMemoryView, PyString, PyTime, PyTimeAccess, PyTuple, PyTzInfoAccess,
 };
 
-use crate::pyval::{key_text, Dec, Dt, Tz, Zone, P};
-
-pub(crate) const DAY_US: i64 = 86_400_000_000;
+use crate::pyval::{clock_us, days, key_text, Dec, Dt, Tz, Zone, DAY_US, P};
 
 /// What reading a row result's cells needs from Python, looked up once per process (REQ-2403:
 /// nothing a query needs is looked up on the query) and borrowed for each call.
@@ -291,19 +289,4 @@ fn infinity(v: &Bound<'_, PyAny>) -> PyResult<i8> {
         Ok(s) => s.extract(),
         Err(_) => Ok(0),
     }
-}
-
-pub(crate) fn clock_us(h: u8, m: u8, s: u8, us: u32) -> i64 {
-    ((h as i64 * 60 + m as i64) * 60 + s as i64) * 1_000_000 + us as i64
-}
-
-/// Days from 1970-01-01 of a proleptic Gregorian date.
-pub(crate) fn days(y: i64, m: u8, d: u8) -> i64 {
-    let (y, m, d) = (y - if m <= 2 { 1 } else { 0 }, m as i64, d as i64);
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }

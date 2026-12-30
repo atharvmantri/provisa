@@ -341,8 +341,8 @@ def _json_order_key(
     openCypher's orderability (Cypher Manual, "Ordering and comparison of values"; openCypher 9
     spec, "Orderability"), ascending: MAP, NODE, RELATIONSHIP, LIST, PATH, STRING, BOOLEAN,
     NUMBER, then null last. A node, a relationship and a path are each a JSON object, told from a
-    map by the keys the result assembler (gql/assembler.py) and Bolt packstream
-    (bolt/packstream.py: _is_node_dict, _is_rel_dict, _is_path_dict) recognise them by. An
+    map by the keys the result assembler (gql/assembler.py) and the PackStream
+    encoder (rust/encoders/packstream, Values::dict) recognise them by. An
     object's field is read by ``field``; ``number`` is the value as a number, null for any other
     kind (by default its TRY_CAST to a double)."""
     first = exp.Anonymous(
