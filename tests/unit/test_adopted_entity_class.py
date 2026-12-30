@@ -16,13 +16,13 @@ no Class when it has none. The adoption decides it, never the view's name. A rea
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 
-from provisa.core.models import DERIVED_SOURCE_ID, Column, GoldenRecord, Table
+from provisa.core.models import DERIVED_SOURCE_ID, Column, EntityBlockConfig, GoldenRecord, Table
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import table as table_repo
-from provisa.core.schema_org import registered_tables, sources
-from provisa.entities import golden, groundings, store
+from provisa.core.schema_org import entities, glossary_terms, registered_tables, sources
+from provisa.entities import declared, golden, groundings, store
 from tests.unit.test_entity_owned_properties import _conn, _ground, _table, _term
 
 NAMES = ["customer", "golden_records", "vendor"]
@@ -186,3 +186,141 @@ async def test_the_adopted_view_gives_its_entity_no_source(control_plane):
         before = await groundings.entity_sources(conn, "customer")
         await table_repo.upsert(conn, _adopted("golden_records", await _columns(conn)))
         assert await groundings.entity_sources(conn, "customer") == before
+
+
+async def _party(conn, *, attributes: bool = True, entity: bool = True) -> int:
+    """Entity party: a Concept grounded in no table, and customer, a kind of it and a Class, whose
+    table feeds it a name and an identifier, and with ``attributes`` a city."""
+    customer = await _term(conn, "customer")
+    more = ("city",) if attributes else ()
+    customers = await _table(
+        conn, "customers", "customer_ref", "customer_name", "lei", *more, cls=customer
+    )
+    await _ground(conn, customer, customers, "customer_name", "name")
+    await _ground(conn, await _term(conn, "customer lei"), customers, "lei", "identifier", "lei")
+    party = await _term(conn, "party")
+    await glossary_repo.add_edge(conn, customer, party, "KIND_OF")
+    if entity:
+        await store.create_entity(conn, party, normalization={}, by="steward")
+    await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
+    return party
+
+
+async def _party_view(conn, name: str = "golden_party") -> Table:
+    columns = golden.record_columns("party", await groundings.entity_sources(conn, "party"))
+    made = GoldenRecord(entity="party", made_by="ann", made_at="2026-12-30T10:00:00+00:00")
+    return _adopted(name, columns, golden_record=made, view_sql=golden.record_sql("party", columns))
+
+
+async def _is_concept(conn, term_id: int) -> bool:
+    """Grounded in nothing (REQ-2141): neither a Class nor a Property, and not deprecated."""
+    term = await glossary_repo.get_term(conn, term_id)
+    assert term is not None and not term["deprecated"]
+    return term["is_abstract"]
+
+
+@pytest.mark.asyncio
+async def test_adopting_makes_a_concept_the_class_of_the_view_and_feeds_nothing_back(
+    control_plane,
+):
+    async with _conn(control_plane) as conn:
+        party = await _party(conn)
+        assert await _is_concept(conn, party)
+        before = await groundings.entity_sources(conn, "party")
+        view = await table_repo.upsert(conn, await _party_view(conn))
+        assert await _class(conn, view) == party
+        assert await glossary_repo.term_tables(conn, party) != []
+        # The view is the Class's only table, and still no source of the entity it is made from.
+        assert await groundings.entity_sources(conn, "party") == before
+
+
+@pytest.mark.asyncio
+async def test_with_its_last_adopted_view_removed_the_term_is_a_concept_again(control_plane):
+    async with _conn(control_plane) as conn:
+        party = await _party(conn)
+        domains = (await glossary_repo.term_domains(conn))[party]
+        first = await table_repo.upsert(conn, await _party_view(conn, "golden_party"))
+        second = await table_repo.upsert(conn, await _party_view(conn, "all_parties"))
+        await table_repo.delete(conn, first)
+        assert await _class(conn, second) == party
+        assert not await _is_concept(conn, party)
+        await table_repo.delete(conn, second)
+        assert await _class(conn, second) is None
+        assert await _is_concept(conn, party)
+        assert (await glossary_repo.term_domains(conn))[party] == domains
+        # REQ-2248: restored, it is served as it was, so of its Class again.
+        assert await table_repo.restore(conn, second)
+        assert await _class(conn, second) == party
+
+
+@pytest.mark.asyncio
+async def test_a_class_a_person_gave_the_view_stays_with_it_when_it_is_removed(control_plane):
+    async with _conn(control_plane) as conn:
+        await _party(conn)
+        view = await table_repo.upsert(conn, await _party_view(conn))
+        other = await _term(conn, "trading partner")
+        await glossary_repo.ground_table(conn, other, view)
+        await table_repo.delete(conn, view)
+        assert await _class(conn, view) == other
+
+
+@pytest.mark.asyncio
+async def test_a_name_and_an_identifier_are_no_attributes(control_plane):
+    async with _conn(control_plane) as conn:
+        party = await _party(conn, attributes=False)
+        # What the adopted view's columns are made from says the same as what decides the Class.
+        roles = {s["role"] for s in await groundings.entity_sources(conn, "party")}
+        assert roles == {"name", "identifier"}
+        assert await groundings.entity_attributes(conn, party) == []
+        view = await table_repo.upsert(conn, await _party_view(conn))
+        assert await _class(conn, view) is None
+
+
+@pytest.mark.asyncio
+async def test_a_retired_entity_gives_its_view_no_class(control_plane):
+    async with _conn(control_plane) as conn:
+        party = await _party(conn)
+        form = await _party_view(conn)
+        view = await table_repo.upsert(conn, form)
+        assert await _class(conn, view) == party
+        await conn.execute_core(
+            update(entities).where(entities.c.name == "party").values(retired=True)
+        )
+        await table_repo.upsert(conn, form)
+        assert await _class(conn, view) is None
+
+
+@pytest.mark.asyncio
+async def test_an_entitys_draft_term_outlives_its_adopted_view(control_plane):
+    """A term nobody has worked on goes with its last ref, but not one an entity stands on."""
+    async with _conn(control_plane) as conn:
+        party = await _party(conn)
+        await conn.execute_core(
+            update(glossary_terms).where(glossary_terms.c.id == party).values(definition=None)
+        )
+        view = await table_repo.upsert(conn, await _party_view(conn))
+        await table_repo.delete(conn, view)
+        assert await _is_concept(conn, party)
+        assert await store.get_entity(conn, "party") is not None
+
+
+@pytest.mark.asyncio
+async def test_a_view_registered_before_its_entity_is_declared_is_of_its_class(control_plane):
+    """A configuration registers its tables, then declares its entities."""
+    async with _conn(control_plane) as conn:
+        party = await _party(conn, entity=False)
+        columns = golden.record_columns(
+            "party",
+            [
+                {"role": "identifier", "key_space": "lei"},
+                {"role": "attribute", "key_space": "city"},
+            ],
+        )
+        made = GoldenRecord(entity="party", made_by="ann", made_at="2026-12-30T10:00:00+00:00")
+        sql = golden.record_sql("party", columns)
+        view = await table_repo.upsert(
+            conn, _adopted("golden_party", columns, golden_record=made, view_sql=sql)
+        )
+        assert await _class(conn, view) is None
+        await declared.declare(conn, "party", EntityBlockConfig())
+        assert await _class(conn, view) == party
