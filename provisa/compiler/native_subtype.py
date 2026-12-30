@@ -89,6 +89,39 @@ def _resolve(
     return owners[0] if len(owners) == 1 else None
 
 
+class _Handed:
+    """The addresses a statement reads other than of a table of the query they stand in: handed on
+    by a derived table or a CTE, under another name or its own, or of a query around it."""
+
+    def __init__(self, subtype_columns: SubtypeColumns) -> None:
+        addresses = {
+            table: {name: s for name, s in columns.items() if SUBTYPES[s].semantics == "address"}
+            for table, columns in subtype_columns.items()
+        }
+        self._reads = _ResultReads(addresses, {})
+
+    def subtype(self, col: exp.Column) -> str | None:
+        if isinstance(col.find_ancestor(exp.Select, exp.SetOperation), exp.SetOperation):
+            return None  # its ORDER BY takes the name of an output alone
+        found = self._reads.resolved(col)
+        return None if found is None else found[0]
+
+
+def _sought_among_values(col: exp.Column) -> bool:
+    """Whether ``col`` is looked for, as one of them or none, among the rows of a query or the
+    elements of an array: two addresses are equal where their canonical texts are, and the values
+    are given as they are held (:class:`_Handed`)."""
+    node: exp.Expr = col
+    while isinstance(node.parent, exp.Paren):
+        node = node.parent
+    parent = node.parent
+    if isinstance(parent, exp.In):
+        return parent.args.get("query") is not None
+    if not isinstance(parent, (exp.EQ, exp.NEQ)):
+        return False
+    return any(isinstance(side, (exp.Any, exp.All)) for side in (parent.this, parent.expression))
+
+
 def _touches(col: exp.Column, subtype: str) -> bool:
     """Whether ``col`` is used where its subtype's semantics decide the answer."""
     semantics = SUBTYPES[subtype].semantics
@@ -142,8 +175,9 @@ def _mark_sorted_projections(
     (the sort is of the column's value, which the alias's text form does not order)."""
     from provisa.compiler.sql_rewrite import _scope_tables
 
-    changed = False
-    for ordered in list(tree.find_all(exp.Ordered)):
+    handed = _Handed(subtype_columns)
+    found: list[tuple[exp.Expr, exp.Column, str]] = []
+    for ordered in tree.find_all(exp.Ordered):
         key = ordered.this
         scope = key.find_ancestor(exp.Select)
         if scope is None or not isinstance(key, (exp.Column, exp.Literal)):
@@ -153,11 +187,14 @@ def _mark_sorted_projections(
             continue
         tables = scopes.setdefault(id(scope), _scope_tables(scope))
         subtype = _resolve(projected, tables, subtype_columns)
+        if subtype is None and key.find_ancestor(exp.Select, exp.SetOperation) is scope:
+            subtype = handed.subtype(projected)
         if subtype is None or not _sorts_by_semantics(subtype):
             continue
+        found.append((key, projected, subtype))
+    for key, projected, subtype in found:
         key.replace(subtype_marker(projected.copy(), subtype))
-        changed = True
-    return changed
+    return bool(found)
 
 
 def _sorts_by_semantics(subtype: str) -> bool:
@@ -187,7 +224,9 @@ def mark_subtype_operations_tree(
 
     scopes: dict[int, dict[str, tuple[str, str]]] = {}
     changed = _mark_sorted_projections(tree, scopes, subtype_columns)
-    for col in list(tree.find_all(exp.Column)):
+    handed = _Handed(subtype_columns)
+    found: list[tuple[exp.Column, str]] = []
+    for col in tree.find_all(exp.Column):
         if isinstance(col.this, exp.Star) or marked(col.parent) is not None:
             continue
         scope = col.find_ancestor(exp.Select, exp.Update, exp.Delete)
@@ -195,11 +234,14 @@ def mark_subtype_operations_tree(
             continue
         tables = scopes.setdefault(id(scope), _scope_tables(scope))
         subtype = _resolve(col, tables, subtype_columns)
+        if subtype is None and not _sought_among_values(col):
+            subtype = handed.subtype(col)
         if subtype is None or not _touches(col, subtype):
             continue
+        found.append((col, subtype))
+    for col, subtype in found:
         col.replace(subtype_marker(col.copy(), subtype))
-        changed = True
-    return changed
+    return changed or bool(found)
 
 
 @dataclass(frozen=True)
@@ -528,7 +570,7 @@ class _ResultReads:
 
     def _subtype(self, value: exp.Expr) -> str | None:
         if isinstance(value, exp.Column):
-            found = self._resolved(value)
+            found = self.resolved(value)
             return None if found is None else found[0]
         if _scalar(value):
             given = self._of_query(value).each
@@ -546,7 +588,7 @@ class _ResultReads:
         subtype = subtypes.pop()
         return subtype if all(_said_to_be(other, subtype) for other in others) else None
 
-    def _resolved(self, column: exp.Column) -> tuple[str, exp.Expr | None] | None:
+    def resolved(self, column: exp.Column) -> tuple[str, exp.Expr | None] | None:
         """The subtype of the registered column ``column`` hands on, and the one relation it is
         read of (None: the several a USING merges)."""
         if isinstance(column.this, exp.Star):
@@ -602,7 +644,7 @@ class _ResultReads:
             return True
         if not isinstance(value, exp.Column):
             return any(self._handed_on(column) for column in columns_given(value))
-        found = self._resolved(value)
+        found = self.resolved(value)
         if found is None:
             return False
         relation = found[1]
@@ -685,14 +727,14 @@ class _ResultReads:
                     if (name := self._qualifier(column)) is not None
                 ]
             return
-        found = self._resolved(value)
+        found = self.resolved(value)
         if found is not None:
             self.reads[id(value)] = (value, found[0], self._qualifier(value))
 
     def _qualifier(self, column: exp.Column) -> exp.Identifier | None:
         """The name to qualify the bare ``column`` of a derived table or a CTE with: what it reads
         through them is judged of a qualified name (replica_address)."""
-        found = self._resolved(column)
+        found = self.resolved(column)
         if column.args.get("table") is not None or found is None or found[1] is None:
             return None
         return _named_by(found[1]) if self._handed_on(column) else None

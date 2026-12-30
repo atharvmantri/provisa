@@ -277,10 +277,36 @@ def _and(*parts: exp.Expr) -> exp.Expr:
 
 def _duckdb_inet_key(address: exp.Expr) -> exp.Expr:
     """DuckDB's inet orders by address before mask; PostgreSQL by network, then mask, then
-    address (10.0.0.1/24 before 10.0.0.0/32). Its network, then itself, is PostgreSQL's order."""
-    return exp.Tuple(
+    address (10.0.0.1/24 before 10.0.0.0/32). Its network, then itself, is PostgreSQL's order.
+    The two of a NULL are a pair of NULLs, which DuckDB compares as a value after every other, so
+    a NULL address gives none: NULL, as the address itself compares."""
+    key = exp.Tuple(
         expressions=[exp.Anonymous(this="network", expressions=[address.copy()]), address]
     )
+    if isinstance(address, exp.Cast) and address.this.is_string:
+        return key  # a literal, never NULL
+    held = exp.Not(this=exp.Is(this=address.copy(), expression=exp.Null()))
+    return exp.Case(ifs=[exp.If(this=held, true=key)])
+
+
+def _duckdb_address_between(node: exp.Between, form: str) -> exp.Expr:
+    """BETWEEN as neither before nor after: DuckDB has none of a tuple, and reads one in ``a >= b
+    AND a <= c`` too."""
+    value, low, high = (
+        _duckdb_inet_key(native_form(_value(operand), form)) for _key, operand in _operands(node)
+    )
+
+    def within(least: exp.Expr, most: exp.Expr) -> exp.Expr:
+        return exp.Not(
+            this=_or(
+                exp.LT(this=value.copy(), expression=least.copy()),
+                exp.GT(this=value.copy(), expression=most.copy()),
+            )
+        )
+
+    if node.args.get("symmetric"):
+        return _or(within(low, high), within(high, low))
+    return exp.Paren(this=within(low, high))
 
 
 def _duckdb_address_operator(node: exp.Expr, a: exp.Expr, b: exp.Expr) -> exp.Expr:
@@ -304,6 +330,8 @@ def _native(node: exp.Expr, subtype: str, dialect: str, form: str) -> exp.Expr |
     semantics = SUBTYPES[subtype].semantics
     if isinstance(node, (exp.Ordered, exp.Between, exp.In, *COMPARISONS)):
         if semantics == "address" and dialect == "duckdb":
+            if isinstance(node, exp.Between):
+                return _duckdb_address_between(node, form)
             _each_operand(node, lambda v: _duckdb_inet_key(native_form(v, form)))
         else:
             _each_operand(node, lambda v: native_form(v, form))
