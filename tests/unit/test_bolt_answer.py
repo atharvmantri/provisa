@@ -49,9 +49,11 @@ _SETUP = ";".join(
         _PARCELS_TABLE,
         # A whole number past 64 bits has no form in Bolt: it ends the connection.
         "UPDATE public.parcels SET worth = id * 1000000000000 WHERE worth IS NOT NULL",
-        "ALTER TABLE public.trips ADD paid money, ADD tags text[], ADD seen timestamptz[]",
-        "UPDATE public.trips SET paid = 12.5, tags = '{a,NULL,\"b c\"}', "
-        "seen = '{2024-07-01 00:00:00+00,NULL}' WHERE id = 1",
+        "ALTER TABLE public.trips ADD paid money",
+        "UPDATE public.trips SET paid = 12.5 WHERE id = 1",
+        "CREATE TABLE public.boxes (id integer PRIMARY KEY, tags text[], seen timestamptz[])",
+        "INSERT INTO public.boxes VALUES (1, '{a,NULL,\"b c\"}', '{2024-07-01 00:00:00+00,NULL}'), "
+        "(2, NULL, '{}')",
         "CREATE TABLE public.many AS SELECT n AS id, n * 1.5 AS score, 'row ' || n AS label "
         "FROM generate_series(1, 2500) n",
         "ALTER TABLE public.many ADD PRIMARY KEY (id)",
@@ -109,6 +111,9 @@ def server(postgres, rides_database):
     many = _table(
         "fares-pg", "many", {"id": "integer", "score": "decimal(12,1)", "label": "varchar"}
     )
+    boxes = _table(
+        "fares-pg", "boxes", {"id": "integer", "tags": "text[]", "seen": "timestamptz[]"}
+    )
     rides = _table(
         "rides-pg",
         "rides",
@@ -123,12 +128,8 @@ def server(postgres, rides_database):
             "PROVISA_MATERIALIZE_URL": postgres.dsn(_DATABASE),
         },
         setup=_SETUP,
-        columns=(
-            {"name": "paid", "data_type": "money"},
-            {"name": "tags", "data_type": "text[]"},
-            {"name": "seen", "data_type": "timestamptz[]"},
-        ),
-        tables=(parcels, many, rides),
+        columns=({"name": "paid", "data_type": "money"},),
+        tables=(parcels, boxes, many, rides),
         app="tests.bolt_answer_main:app",
         federation_engine="pg",
         sources=[
@@ -232,7 +233,7 @@ _PACKED = [
     "MATCH (t:Trips) RETURN t.id AS id, t.meter AS meter, t.pickedUp AS up, t.droppedOff AS off, "
     "t.day AS day, t.fare AS fare, t.distance AS far, t.shared AS shared, t.zone AS zone ORDER BY id",
     "MATCH (t:Trips) RETURN t.paid AS paid, t.id AS id ORDER BY id",
-    "MATCH (t:Trips) RETURN t.tags AS tags, t.id AS id ORDER BY id",
+    "MATCH (b:Boxes) RETURN b.tags AS tags, b.id AS id ORDER BY id",
     "MATCH (t:Trips) RETURN t ORDER BY t.id",
     "MATCH (t:Trips) RETURN t, id(t) AS n ORDER BY t.id",
     "MATCH (t:Trips) WHERE t.id > 99 RETURN t",
@@ -253,7 +254,8 @@ _PACKED = [
 #: Read whole, or answered from rows: whichever way, the answer is the same.
 _EITHER = [
     "MATCH (t:Trips) RETURN id(t) AS n ORDER BY t.id",
-    "MATCH (t:Trips) RETURN t.seen AS seen, t.id AS id ORDER BY id",
+    "MATCH (b:Boxes) RETURN b.seen AS seen, b.id AS id ORDER BY id",
+    "MATCH (b:Boxes) RETURN b ORDER BY b.id",
     "MATCH (p:Parcels) RETURN p.tags AS tags, p.held AS held, p.id AS id ORDER BY id",
     "MATCH (t:Trips) RETURN collect(t.id) AS ids",
     "MATCH (t:Trips) RETURN collect(t) AS ts",
@@ -266,6 +268,7 @@ _EITHER = [
     "RETURN 1 AS one",
     "MATCH (t:Trips) RETURN 1 / (t.id - 1) AS x",
     "MATCH (t:Trips) RETURN t.nope AS x",
+    "MATCH (t:Trips)-[r]->(d:Rides) RETURN 1 / (t.id - d.id) AS x",
 ]
 
 
