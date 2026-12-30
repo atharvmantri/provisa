@@ -319,6 +319,21 @@ def model(monkeypatch):
         yield _Model(state, engine)
 
 
+@pytest.fixture
+def _pg_changed_in_an_earlier_test(monkeypatch):
+    """The process's runtime as a test that saved a source ``pg`` leaves it."""
+    import provisa.api.app as appmod
+
+    runtime = appmod.state._active_runtime()
+    monkeypatch.setattr(runtime, "source_versions_now", {"pg": 1})
+
+
+async def test_the_model_is_not_behind_a_source_an_earlier_test_changed(
+    _pg_changed_in_an_earlier_test, model
+):
+    assert await model.sql("analyst", "SELECT id, customer_name FROM sales.customer") == STORED
+
+
 async def _read(model: _Model, language: str, role: str, what: str) -> list[tuple]:
     """``what`` ("class", else a view of sales) as ``role`` reads its names, in ``language``."""
     if language == "cypher":

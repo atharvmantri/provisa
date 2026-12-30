@@ -258,6 +258,77 @@ async def test_a_role_only_the_domain_of_a_source_stops_is_not_restricted_by_it(
     assert (await _held(conn, "mail"))["email"][1] == BOTH
 
 
+@pytest.fixture
+def _in_region_eu():
+    """A platform of regions, this node in eu."""
+    from provisa.core import process_region
+    from tests.region_launch import kept_launch
+
+    regions = {
+        "regions": [
+            {"id": r, "description": f"The {r} region", "purposes": ["residency"]}
+            for r in ("eu", "us")
+        ]
+    }
+    with kept_launch():
+        process_region.bind_launch(regions, requested="eu")
+        yield
+
+
+def _homed(source: dict, *columns: dict, sql: str) -> dict[str, Any]:
+    """A file that homes the view mail, made by ``sql``, in region eu."""
+    raw = _raw([source], [{**_view("mail", sql, *columns), "region": "eu"}])
+    stores = [{"id": "db", "url": "postgresql://h/d"}, {"id": "cache", "url": "redis://h"}]
+    held = {
+        **dict.fromkeys(("engine", "replicas", "views", "state", "record"), "db"),
+        "cache": "cache",
+    }
+    return raw | {"stores": stores, "regions": [{"id": r, **held} for r in ("eu", "us")]}
+
+
+HIDDEN = _table("customers", _column("id", readers=["steward"]),
+                _column("email", _masked(PARTIAL), ["steward"]))  # fmt: skip
+
+
+@pytest.mark.usefixtures("_in_region_eu")
+async def test_the_readers_a_file_names_on_a_view_of_a_region_stand(conn):
+    """REQ-1921: what the other regions read of a view a file homes in one is its author's to say.
+    Its sources' masks are still its start."""
+    raw = _homed(
+        HIDDEN, _column("id"), _column("email"), sql="SELECT id, email FROM sales.customers"
+    )
+    for _load_again in range(2):
+        await _load(conn, raw)
+        held = await _held(conn, "mail")
+        assert [held[c][1] for c in ("id", "email")] == [BOTH, BOTH]
+        assert await _reads(conn, "mail", "email", "reader") == "a***"
+    record = await conn.execute_core(
+        select(table_columns.c.rules_from)
+        .join(registered_tables, registered_tables.c.id == table_columns.c.table_id)
+        .where(_named("mail"), table_columns.c.column_name == "id")
+    )
+    assert record.scalar_one()["readers"] == []  # none was taken from its readers
+
+
+@pytest.mark.usefixtures("_in_region_eu")
+async def test_a_view_of_a_region_that_is_saved_starts_with_its_sources_readers(conn):
+    """A view made in the admin starts in the region it is made in: no one chose it."""
+    from provisa.core import model_change
+    from provisa.core.config_loader import parse_config_dict
+    from provisa.core.repositories import table as table_repo
+    from provisa.mv.source_rules import copy_source_rules, stored_rules
+
+    raw = _homed(HIDDEN, _column("id"), sql="SELECT id FROM sales.customers")
+    await _load(conn, {**raw, "views": []})
+    view = next(t for t in parse_config_dict(raw).tables if t.table_name == "view_mail")
+    assert view.region == "eu"
+    async with model_change.scope("test"), conn.transaction():
+        before = await stored_rules(conn)
+        table_id = await table_repo.upsert(conn, view)
+        await copy_source_rules(conn, before, only=table_id)
+    assert (await _held(conn, "mail"))["id"][1] == ["steward"]
+
+
 async def _set(conn, view: str, **values: Any) -> None:
     from provisa.core import model_change
     from provisa.core.repositories import table as table_repo
