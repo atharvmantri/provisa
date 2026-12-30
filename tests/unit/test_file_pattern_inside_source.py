@@ -707,16 +707,16 @@ def test_a_statement_is_asked_of_its_own_tables_on_a_running_server(folder, monk
         (folder / name).write_text(_ROWS)
     replica = _running(source, monkeypatch, tmp_path)
     every = {"a", "lf", "sub__b", "t"}
-    replica.require_serving(every)
+    replica.refuse_files(every)
     for name in ("lf.csv", "sub", "a_2.csv"):
         _led_out(folder / name)
-    replica.require_serving({"a"})
-    replica.require_serving()
+    replica.refuse_files({"a"})
+    replica.refuse_files(())
     for table, link in {"lf": "lf.csv", "sub__b": "sub", "t": "a_2.csv"}.items():
         with pytest.raises(FileOutsideSourceGlob, match=f"'{link}' is a link that leads out"):
-            replica.require_serving({"a", table})
+            replica.refuse_files({"a", table})
     walked = _walks_counted(monkeypatch)
-    replica.require_serving({"a", "b", "c"})
+    replica.refuse_files({"a", "b", "c"})
     assert len(walked) == 1
 
 
@@ -732,10 +732,10 @@ def test_a_running_server_is_asked_of_the_folder_it_was_given(folder, monkeypatc
     replica = _running(source, monkeypatch, tmp_path)
     named.unlink()
     named.symlink_to(other)
-    replica.require_serving({"lf"})
+    replica.refuse_files({"lf"})
     _led_out(folder / "lf.csv")
     with pytest.raises(TableOutsideSource, match="lf.csv"):
-        replica.require_serving({"lf"})
+        replica.refuse_files({"lf"})
 
 
 def test_a_name_a_file_and_a_link_out_share_is_the_files_only_if_the_server_began_so(
@@ -748,11 +748,11 @@ def test_a_name_a_file_and_a_link_out_share_is_the_files_only_if_the_server_bega
     source = _source(folder, "*")
     source.file_glob_tables = []
     replica = _running(source, monkeypatch, tmp_path)
-    replica.require_serving({"lf", "g_h"})
+    replica.refuse_files({"lf", "g_h"})
     _led_out(folder / "lf.csv")
-    replica.require_serving({"g_h"})
+    replica.refuse_files({"g_h"})
     with pytest.raises(TableOutsideSource, match="'lf.csv'"):
-        replica.require_serving({"lf"})
+        replica.refuse_files({"lf"})
     require_table_inside(str(folder), "lf", None)  # a server started now is not given the link
 
 

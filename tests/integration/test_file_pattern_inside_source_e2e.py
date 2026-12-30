@@ -70,6 +70,12 @@ def _config(folder: Path) -> dict:
             {"id": "narrow", "type": "files", "path": str(folder.parent / "shared" / "pub*.csv")},
             {"id": "dollar", "type": "files", "path": str(folder.parent / _DOLLAR)},
             {
+                "id": "packed",
+                "type": "files",
+                "path": str(folder.parent / "packed"),
+                "mapping": {"refresh_interval": f"{_REFRESH_SECONDS} seconds"},
+            },
+            {
                 "id": "renewed",
                 "type": "files",
                 "path": str(folder.parent / "renewed"),
@@ -82,6 +88,15 @@ def _config(folder: Path) -> dict:
         "functions": [],
         "webhooks": [],
     }
+
+
+def _packed(path: Path, number: int, codec: str) -> None:
+    """A Parquet file of one row, put in place whole."""
+    ids, amounts = pa.array([number], pa.int32()), pa.array([number * 10], pa.int32())
+    pq.write_table(
+        pa.table({"id": ids, "amount": amounts}), path.with_suffix(".tmp"), compression=codec
+    )
+    path.with_suffix(".tmp").replace(path)
 
 
 @pytest.fixture(params=["duckdb", "pg"])
@@ -109,6 +124,8 @@ def served(request):
         (renewed / "a_2.csv").write_text("id,amount\n2,20\n")
         (renewed / "lf.csv").write_text("id,amount\n5,50\n")
         (renewed / "ld" / "ledger.csv").write_text("id,amount\n6,60\n")
+        (work / "packed").mkdir()
+        _packed(work / "packed" / "bp.parquet", 3, "zstd")
         shared, dollar = work / "shared", work / _DOLLAR
         shared.mkdir()
         dollar.mkdir()
@@ -130,6 +147,8 @@ def served(request):
             engine=request.param,
             config=str(work / "config.yaml"),
             control_plane="own",
+            enable_pgwire=True,
+            app="tests.kept_reads_main:app",
             **where,
         )
         try:
@@ -456,3 +475,144 @@ def test_an_imported_file_pattern_reads_only_its_stored_sources_files(served):
     ids, text = _ids(srv, "followed")
     assert ids is None and "Brotli" in text, text
     _wait_ids(srv, "own", [1, 2])
+
+
+#: Why a read is refused once its file is replaced, by the table read.
+_REASONS = {"lf": "is a link that leads out of it", "ld_ledger": "is a link that leads out of it"}
+_REASONS["bp"] = "Brotli"
+
+
+def _fields(srv) -> dict[str, str]:
+    """The GraphQL field of each table and view, by its name in lower case with no underscore."""
+    r = httpx.post(
+        f"{srv.base_url}/data/graphql",
+        json={"query": "{ __schema { queryType { fields { name } } } }"},
+        headers=_HEADERS,
+        timeout=120,
+    )
+    names = [f["name"] for f in r.json()["data"]["__schema"]["queryType"]["fields"]]
+    return {n.split("_")[-1].lower(): n for n in names if not n.endswith("Aggregate")}
+
+
+def _graphql_ids(srv, field: str, given: str = "") -> tuple[list[int] | None, str]:
+    r = httpx.post(
+        f"{srv.base_url}/data/graphql",
+        json={"query": f"{{ {field}{given} {{ id }} }}"},
+        headers=_HEADERS,
+        timeout=120,
+    )
+    if r.status_code != 200 or r.json().get("errors"):
+        return None, r.text
+    return [int(row["id"]) for row in r.json()["data"][field]], r.text
+
+
+def _prepared_ids(conn, table: str) -> tuple[list[int] | None, str]:
+    import psycopg
+
+    try:
+        rows = conn.execute(f'SELECT "id" FROM "{table}" WHERE "id" > %s', (0,)).fetchall()
+    except psycopg.Error as exc:
+        return None, str(exc)
+    return [int(row[0]) for row in rows], str(rows)
+
+
+def _kept_answers(srv) -> int:
+    return httpx.get(f"{srv.base_url}/test/state", timeout=60).json()["served"]
+
+
+def test_no_read_is_answered_from_a_file_replaced_while_the_server_runs(served, request):
+    """However a statement reaches the engine: sent once, kept, prepared, through a view, through a
+    stored view that went stale, from a replica, or as the view's own refresh."""
+    import psycopg
+
+    srv, beside = served
+    renewed, packed = beside.parent / "renewed", beside.parent / "packed"
+    own = {"lf": "renewed", "ld__ledger": "renewed", "a_1": "renewed", "bp": "packed"}
+    for name, source in own.items():
+        saved = _save(srv, {name: (None, {})}, source)
+        assert saved[name]["success"], saved
+    ids = {"lf": [5], "ld_ledger": [6], "bp": [3]}
+    for name, wanted in {**ids, "a_1": [1]}.items():
+        _wait_ids(srv, name, wanted)
+    views = {}
+    for name in ids:
+        body = "SELECT id, amount, row_number() OVER (ORDER BY id) AS n"
+        stored = f"SELECT id, amount FROM ({body} FROM ops.{name}) t WHERE n > 0"
+        views[f"live_{name}"] = {"viewSql": f"SELECT id, amount FROM ops.{name}"}
+        for how, seconds in (("sched", 5), ("hand", 86400)):
+            views[f"{how}_{name}"] = {
+                "viewSql": stored,
+                "materialize": True,
+                "mvRefreshInterval": seconds,
+            }
+    for name, more in views.items():
+        given = {"sourceId": "__derived__", "schemaName": "views", **more}
+        saved = _save(srv, {name: (None, given)})
+        assert saved[name]["success"], saved
+        _wait_ids(srv, name, ids[name.split("_", 1)[1]])
+
+    fields = _fields(srv)
+    field = {name: fields[name.replace("_", "").lower()] for name in (*ids, *views)}
+    conn = psycopg.connect(
+        host="127.0.0.1",
+        port=srv.pgwire_port,
+        user=_ROLE,
+        password="x",
+        dbname="provisa",
+        autocommit=True,
+        prepare_threshold=0,
+    )
+    asks = {}
+    for name in (*ids, *views):
+        table = name if name in ids else name.split("_", 1)[1]
+        of = field[name]
+        asks[f"sql {name}"] = (table, lambda n=name: _ids(srv, n))
+        asks[f"graphql {name}"] = (table, lambda f=of: _graphql_ids(srv, f))
+        asks[f"graphql limited {name}"] = (table, lambda f=of: _graphql_ids(srv, f, "(limit: 5)"))
+        asks[f"prepared {name}"] = (table, lambda n=name: _prepared_ids(conn, n))
+    before = _kept_answers(srv)
+    for ask, (table, read) in asks.items():
+        for _ in range(4):
+            got, text = read()
+            assert got == ids[table], (ask, text)
+    if request.node.callspec.params["served"] == "duckdb":
+        assert _kept_answers(srv) > before, "no read was answered by a kept plan"
+
+    (renewed / "lf.csv").unlink()
+    (renewed / "lf.csv").symlink_to(beside / "ledger.csv")
+    (renewed / "ld" / "ledger.csv").unlink()
+    (renewed / "ld").rmdir()
+    (renewed / "ld").symlink_to(beside)
+    _packed(packed / "bp.parquet", 888, "brotli")
+
+    refused: set[str] = set()
+    refreshed: set[str] = set()
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        for ask, (table, read) in asks.items():
+            got, text = read()
+            name = ask.split()[-1]
+            if got is None:
+                assert _REASONS[table] in text, (ask, text)
+                refused.add(ask)
+            else:  # what a stored view held before
+                assert name.startswith(("sched_", "hand_")), (ask, text)
+                assert got == ids[table], (ask, text)
+        assert _ids(srv, "a_1")[0] == [1]
+        for view in _gql(srv, "{ mvList { id } }", {})["data"]["mvList"]:
+            name = view["id"].split(".")[-1]
+            if name.startswith("hand_") and name not in refreshed:
+                refreshed.add(name)
+                answer = _gql(
+                    srv,
+                    "mutation($m: String!) { refreshMv(mvId: $m) { success message } }",
+                    {"m": view["id"]},
+                )
+                assert not (answer.get("data") or {"refreshMv": {"success": False}})["refreshMv"][
+                    "success"
+                ], answer
+        time.sleep(1)
+    conn.close()
+    assert refreshed == {f"hand_{name}" for name in ids}
+    unrefused = {a for a in asks if not a.split()[-1].startswith("hand_")} - refused
+    assert not unrefused, unrefused

@@ -116,10 +116,10 @@ def test_a_statement_in_a_sandbox_requests_the_catalog_of_the_server_it_shares(d
     shared = _as("sbxa00000000001", pr._endpoint_replica, _drop(V1))
     assert shared._key[0] == "sbxtplfiles"
     asked: list[str] = []
-    shared.require_serving = lambda _tables: asked.append("sbxa00000000001")  # type: ignore[method-assign]
-    _as("sbxa00000000001", pr.await_serving, "drop", "files", 0, ())
+    shared.require_serving = lambda: asked.append("sbxa00000000001")  # type: ignore[method-assign]
+    _as("sbxa00000000001", pr.await_serving, "drop", "files", 0)
     assert asked == ["sbxa00000000001"], "the statement asked the server it reads through"
-    _as("sbxb00000000002", pr.await_serving, "drop", "files", 0, ())
+    _as("sbxb00000000002", pr.await_serving, "drop", "files", 0)
     assert asked == ["sbxa00000000001"], "a sandbox that never asked for the server has none yet"
 
 
