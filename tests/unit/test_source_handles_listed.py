@@ -103,6 +103,7 @@ _ENTRY_FOR = {
     ("codesource/writes.py", "_prepared", _GIVEN),
     ("cosmosdb/table.py", "read", _GOVERNING),
     ("elasticsearch/native_table.py", "read", _GOVERNING),
+    ("federation/bundled_duckdb.py", "refuse_brotli_on_engine", _GOVERNING),
     ("mongodb/pipeline_command.py", "run_command", _GOVERNING),
     ("mongodb/pipeline_table.py", "read", _GOVERNING),
     ("qdrant/table.py", "read", _GOVERNING),
