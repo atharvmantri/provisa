@@ -2198,6 +2198,7 @@ Dans un fichier de configuration, vous indiquez vous-même le point de terminais
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### Requête inter-sources {: #cross-source-query }

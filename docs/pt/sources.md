@@ -2198,6 +2198,7 @@ Em um arquivo de configuração, você escreve o endpoint e a atualização diá
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### Consulta Entre Fontes {: #cross-source-query }

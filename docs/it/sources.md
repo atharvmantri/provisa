@@ -2198,6 +2198,7 @@ In un file di configurazione l'endpoint e l'aggiornamento giornaliero si scrivon
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### Query cross-source {: #cross-source-query }
