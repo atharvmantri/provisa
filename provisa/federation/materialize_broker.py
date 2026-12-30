@@ -569,12 +569,15 @@ class _SyncedStore:
         *,
         where: Any,
         spool_path: str,
+        refetched: list[Any],
+        asked: list[tuple[Any, ...]],
         filter_hash: str,
         filter_sql: str,
         fetched_at: Any,
-    ) -> int:
+    ) -> list[tuple[Any, ...]]:
         """Replace a filter's rows in a row-level replica, and record the fetch, under one lock
-        hold and in one transaction (REQ-1915). The rows were spooled to ``spool_path`` before
+        hold and in one transaction (REQ-1915), or answer the keys still to be asked for
+        (``store_connection._replace_fetched``). The rows were spooled to ``spool_path`` before
         the lock was taken: the store's single writer is never held while a source is read."""
         from provisa.federation.store_connection import replace_filtered_rows_duckdb_native
 
@@ -588,6 +591,8 @@ class _SyncedStore:
                 pk_columns=pk_columns,
                 where=where,
                 spool_path=spool_path,
+                refetched=refetched,
+                asked=asked,
                 filter_hash=filter_hash,
                 filter_sql=filter_sql,
                 fetched_at=fetched_at,
@@ -615,12 +620,14 @@ class _SyncedStore:
         *,
         by: str,
         values: list[Any],
-        data: Any,
+        parts: list[Any],
+        asked: list[tuple[Any, ...]],
         recorded: list[tuple[str, str]],
         fetched_at: Any,
-    ) -> int:
+    ) -> list[tuple[Any, ...]]:
         """Replace the rows a join read by the values of one column in a row-level replica, and
-        record the fetch, under one lock hold and in one transaction (REQ-1865)."""
+        record the fetch, under one lock hold and in one transaction (REQ-1865), or answer the
+        keys still to be asked for (``store_connection._replace_fetched``)."""
         from provisa.federation.store_connection import replace_joined_rows_duckdb_native
 
         return self._run(
@@ -633,7 +640,8 @@ class _SyncedStore:
                 pk_columns=pk_columns,
                 by=by,
                 values=values,
-                data=data,
+                parts=parts,
+                asked=asked,
                 recorded=recorded,
                 fetched_at=fetched_at,
             ),
@@ -670,6 +678,7 @@ class _SyncedStore:
         table: str,
         pk_columns: list[str],
         keys: list[tuple[Any, ...]],
+        fetched_at: Any,
     ) -> None:
         from provisa.federation.store_connection import tombstone_row_cache_duckdb_native
 
@@ -681,6 +690,7 @@ class _SyncedStore:
                 table=table,
                 pk_columns=pk_columns,
                 keys=keys,
+                fetched_at=fetched_at,
             ),
             written=Written((schema, table)),
         )

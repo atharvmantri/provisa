@@ -157,7 +157,8 @@ def test_every_duckdb_store_writer_refuses_a_view_at_the_replicas_name(write):
             pk_columns=["id"],
             by="id",
             values=[9],
-            data=pa.table({"id": [9], "amount": [0.0]}),
+            parts=[pa.table({"id": [9], "amount": [0.0]})],
+            asked=[],
             recorded=[],
             fetched_at=None,
         ),
@@ -165,7 +166,7 @@ def test_every_duckdb_store_writer_refuses_a_view_at_the_replicas_name(write):
             con, **target, columns=columns
         ),
         "tombstone_row_cache": lambda: sc.tombstone_row_cache_duckdb_native(
-            con, **target, pk_columns=["id"], keys=[(1,)]
+            con, **target, pk_columns=["id"], keys=[(1,)], fetched_at=None
         ),
     }
     with pytest.raises(ReplicaTargetError, match="is a view"):

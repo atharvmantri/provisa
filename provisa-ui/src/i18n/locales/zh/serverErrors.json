@@ -229,10 +229,14 @@
       "no_answer_in_time": "模型未在 {{seconds}} 秒内作出回答。",
       "empty_answer": "模型未返回任何文本。"
     },
+    "config": {
+      "materialize_view_required": "物化视图，或更改已物化视图的查询，需要在其所属或所读取的每个域中拥有 'materialize_view' 权限。视图：{{views}}。域：{{domains}}"
+    },
     "environments": {
       "in_use": "仍有 {{count}} 项引用 {{env}}。请移除或更改每一项，然后再次删除。",
       "owner_not_member": "{{user}} 创建了环境 {{env}}，但不是 {{org}} 的成员；以所有者身份在其中操作需要成员资格。",
-      "token_addresses_another": "此令牌是为环境 {{token_env}} 颁发的，不能对 {{env}} 执行操作。"
+      "token_addresses_another": "此令牌是为环境 {{token_env}} 颁发的，不能对 {{env}} 执行操作。",
+      "materialize_view_required": "物化视图，或更改已物化视图的查询，需要在其所属或所读取的每个域中拥有 'materialize_view' 权限。视图：{{views}}。域：{{domains}}"
     },
     "front_door": {
       "coordinator_waking": "环境正在启动，大约五分钟后就绪。",
@@ -637,6 +641,8 @@
       "trigger_table_unread": "触发器 {{trigger}}：它设在 {{table}} 上，而你的角色 {{role}} 不读取该表。代理触发器以你的身份运行，因此须设在你读取的表上",
       "view_calls_agent": "未保存：视图 {{view}} 调用了代理 {{agent}}，而视图不能调用代理。请在读取该视图的语句中询问代理。",
       "view_pivot_refused": "视图 '{{view}}' 未保存。{{reason}}",
+      "materialize_view_required": "物化视图 {{view}} 需要在其所属或所读取的每个域中拥有 'materialize_view' 权限：{{domains}}",
+      "metric_rewrites_materialized": "更改指标 {{metric}} 会改变物化视图 {{views}} 的查询，这需要在它们所属或所读取的每个域中拥有 'materialize_view' 权限。",
       "view_sql_from_entity": "视图 '{{view}}' 的 SQL 由实体 '{{entity}}' 生成：请更改该实体，或创建您自己的视图来读取它",
       "view_sql_from_entities": "视图 '{{view}}' 的 SQL 由组织的实体生成：请更改实体，或创建您自己的视图来读取它",
       "view_sql_from_library": "视图 '{{view}}' 的 SQL 由参考资料库生成：请更改其中的文档，或创建您自己的视图来读取它",
@@ -1033,7 +1039,8 @@
     "import": {
       "include_outside_upload": "{{path}} 位于上传的项目之外；项目只读取自身的文件。",
       "filter_value_refused": "{{value}} 不能作为权限过滤器中的值：值是字符串、数字、true、false、null、它们的列表或会话变量。",
-      "filter_operator_refused": "{{operator}} 不是可用于转换权限过滤器的运算符。"
+      "filter_operator_refused": "{{operator}} 不是可用于转换权限过滤器的运算符。",
+      "materialize_view_required": "物化视图，或更改已物化视图的查询，需要在其所属或所读取的每个域中拥有 'materialize_view' 权限。视图：{{views}}。域：{{domains}}"
     },
     "relationship": {
       "name_taken": "名称“{{name}}”已被关系“{{held_by}}”占用。请为此关系另取名称。",
@@ -1209,11 +1216,11 @@
     "agents": {
       "database_unavailable": "无法连接控制平面",
       "not_found": "没有名为 {{name}} 的代理",
+      "no_chat_page": "代理 {{name}} 没有聊天页面",
       "invalid": "代理无效：{{reason}}",
       "unknown_reference": "代理引用了不存在的对象（{{kind}}）：{{names}}",
       "change_not_permitted": "这会更改代理 {{name}}：需要在 {{domains}} 中拥有 {{right}}",
       "setting_refused": "设置 {{setting}} 未保存：{{reason}}",
-      "no_chat_page": "代理 {{name}} 没有聊天页面",
       "approval_empty": "请用您自己的话说明它无需询问即可做什么",
       "no_question": "这里没有等待您处理的此类问题",
       "question_names_no_change": "此问题不要求任何更改",
