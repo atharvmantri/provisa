@@ -180,8 +180,9 @@ def test_the_script_is_the_statements_in_order_and_says_what_it_keeps_as_text():
     shop = _SHOP.model_copy(update={"properties": {"a\nb": {"k": 1}}})
     written = _of(shop, _GOOD, edges=(_sold(7, qty=3),))
     script = written.script()
-    run = [line for line in script.splitlines() if line and not line.startswith("//")]
-    assert run == [f"{s};" for s in [*written.indexes, *written.data]]
+    # Without its comments and blank lines, the statements and nothing else.
+    run = "\n".join(x for x in script.split("\n") if x and not x.startswith("//"))
+    assert run == "\n".join(f"{s};" for s in [*written.indexes, *written.data])
     # A name's line end is escaped, so it stays in its comment.
     assert '//   "Trade:Shops.a\\nb": a map' in script.splitlines()
 

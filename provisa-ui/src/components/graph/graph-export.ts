@@ -9,23 +9,10 @@
 // permission from the copyright holder.
 
 import { isRdfCell, refusalText } from "./sparql";
-import type { GNode, GEdge } from "./graph-model";
-
-const _INTERNAL_NODE_PROPS = new Set([
-  "degIn",
-  "degOut",
-  "degTotal",
-  "componentNo",
-  "scl1",
-  "scl2",
-  "scl3",
-  "l1Cluster",
-  "l2Cluster",
-  "l3Cluster",
-]);
+import { INJECTED_PROPS, type GNode, type GEdge } from "./graph-model";
 
 function _exportableProps(props: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(props).filter(([k]) => !_INTERNAL_NODE_PROPS.has(k)));
+  return Object.fromEntries(Object.entries(props).filter(([k]) => !INJECTED_PROPS.has(k)));
 }
 
 export interface Neo4jConnection {
