@@ -967,7 +967,7 @@ describe("folders and repositories", () => {
     uri: null,
     depth: 0,
     follow_schemes: [],
-    follow_hosts: [],
+    follow_host_pattern: null,
     sign_in: null,
     ref: null,
     token: null,
