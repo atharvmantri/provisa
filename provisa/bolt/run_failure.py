@@ -143,6 +143,7 @@ def client_failure(exc: BaseException, engine: Any) -> tuple[str, str] | None:
         return STATEMENT_REFUSED, str(refused)
     if engine.classify_error(exc) is not None:
         # The engine refused the statement, or could not be reached for it: HTTP's 400 and
-        # 503, each in the engine's own words.
-        return STATEMENT_REFUSED, str(exc)
+        # 503, each in the engine's own words. One of PostgreSQL's drivers ends them with a line
+        # end and the other does not: which of them read the statement is not the client's to see.
+        return STATEMENT_REFUSED, str(exc).removesuffix("\n")
     return None

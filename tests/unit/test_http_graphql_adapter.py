@@ -104,6 +104,7 @@ def _launched(
     columns: tuple[dict[str, Any], ...] = (),
     tables: tuple[dict[str, Any], ...] = (),
     workers: int = 1,
+    app: str = "tests.kept_reads_main:app",
     **more: Any,
 ) -> Iterator[WorkerBoot]:
     config = _config("127.0.0.1", postgres.port, database)
@@ -144,7 +145,7 @@ def _launched(
         pg_port=postgres.port,
         pg_user=ROLE,
         pg_password=PASSWORD,
-        app="tests.kept_reads_main:app",
+        app=app,
         database=database,
         extra_config={
             "sources": [sales, fares],
