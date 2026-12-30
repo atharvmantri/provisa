@@ -775,7 +775,18 @@
       "non_finite_number": "A resposta contém um número que o JSON não consegue representar: {{column}} é {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat e toBoolean de um valor que pode não ser convertido exigem PostgreSQL 16 ou posterior neste motor.",
       "relationship_unread": "Não foi possível ler um relacionamento, então suas arestas não são exibidas: {{statement}}: {{reason}}",
-      "_modelPartKept": "Os dados do modelo que esta instrução gravou antes de falhar são mantidos; o que ela gravou na sessão de grafo foi desfeito."
+      "_modelPartKept": "Os dados do modelo que esta instrução gravou antes de falhar são mantidos; o que ela gravou na sessão de grafo foi desfeito.",
+      "export_over_limit": "Uma exportação contém no máximo {{limit}} nós e relações, e esta tem mais. Nada foi exportado. Restrinja o que é exportado.",
+      "export_cut": "Uma exportação é completa ou não é feita, e esta resposta não está completa: {{reason}} Nada foi exportado.",
+      "export_empty": "Não há nada para exportar: nenhum nó ou relação foi encontrado.",
+      "export_no_graph": "Esta consulta não retorna nenhum nó, relação ou caminho, portanto não há nada para exportar. Retorne um deles em uma coluna própria.",
+      "export_writes": "Esta instrução altera dados, e uma exportação apenas lê. Exporte uma consulta que leia o que ela gravou.",
+      "export_call_blocks": "Blocos CALL independentes executam uma instrução cada: exporte cada uma separadamente.",
+      "neo4j_unreachable": "Não foi possível conectar ao Neo4j: {{error}}",
+      "neo4j_timed_out": "A solicitação ao Neo4j expirou",
+      "neo4j_auth_failed": "A autenticação no Neo4j falhou",
+      "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
+      "neo4j_rejected": "O Neo4j rejeitou a exportação, e nada foi gravado: {{error}}"
     },
     "requests": {
       "approver_outside_domains": "Seu direito de aprovar relacionamentos não alcança nenhum domínio tocado por esta solicitação ({{domains}})",

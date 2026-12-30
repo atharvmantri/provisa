@@ -775,7 +775,18 @@
       "non_finite_number": "The answer holds a number JSON cannot carry: {{column}} is {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat and toBoolean of a value that may not convert need PostgreSQL 16 or later on this engine.",
       "relationship_unread": "A relationship could not be read, so its edges are not shown: {{statement}}: {{reason}}",
-      "_modelPartKept": "The model data this statement wrote before it failed is kept; what it wrote in the graph session is undone."
+      "_modelPartKept": "The model data this statement wrote before it failed is kept; what it wrote in the graph session is undone.",
+      "export_over_limit": "An export holds at most {{limit}} nodes and relationships, and this one has more. Nothing was exported. Narrow what is exported.",
+      "export_cut": "An export is whole or not made, and this answer is not whole: {{reason}} Nothing was exported.",
+      "export_empty": "There is nothing to export: no node or relationship was found.",
+      "export_no_graph": "This query returns no node, relationship or path, so there is nothing to export. Return one of them in a column of its own.",
+      "export_writes": "This statement changes data, and an export only reads. Export a query that reads what it wrote.",
+      "export_call_blocks": "Independent CALL blocks run one statement each: export each on its own.",
+      "neo4j_unreachable": "Cannot connect to Neo4j: {{error}}",
+      "neo4j_timed_out": "Neo4j request timed out",
+      "neo4j_auth_failed": "Neo4j authentication failed",
+      "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
+      "neo4j_rejected": "Neo4j rejected the export, and nothing was written: {{error}}"
     },
     "requests": {
       "approver_outside_domains": "Your right to approve relationships does not reach a domain this request touches ({{domains}})",

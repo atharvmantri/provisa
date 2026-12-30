@@ -775,7 +775,18 @@
       "non_finite_number": "La risposta contiene un numero che JSON non può rappresentare: {{column}} vale {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat e toBoolean di un valore che potrebbe non convertirsi richiedono PostgreSQL 16 o successivo su questo motore.",
       "relationship_unread": "Non è stato possibile leggere una relazione, quindi i suoi archi non sono mostrati: {{statement}}: {{reason}}",
-      "_modelPartKept": "I dati del modello scritti da questa istruzione prima dell'errore sono conservati; ciò che ha scritto nella sessione del grafo è stato annullato."
+      "_modelPartKept": "I dati del modello scritti da questa istruzione prima dell'errore sono conservati; ciò che ha scritto nella sessione del grafo è stato annullato.",
+      "export_over_limit": "Un'esportazione contiene al massimo {{limit}} nodi e relazioni, e questa ne ha di più. Non è stato esportato nulla. Restringa ciò che viene esportato.",
+      "export_cut": "Un'esportazione è completa o non viene fatta, e questa risposta non è completa: {{reason}} Non è stato esportato nulla.",
+      "export_empty": "Non c'è nulla da esportare: non è stato trovato alcun nodo né alcuna relazione.",
+      "export_no_graph": "Questa query non restituisce alcun nodo, relazione o percorso, quindi non c'è nulla da esportare. Ne restituisca uno in una colonna propria.",
+      "export_writes": "Questa istruzione modifica i dati, e un'esportazione si limita a leggere. Esporti una query che legga ciò che ha scritto.",
+      "export_call_blocks": "I blocchi CALL indipendenti eseguono un'istruzione ciascuno: esporti ognuna separatamente.",
+      "neo4j_unreachable": "Impossibile connettersi a Neo4j: {{error}}",
+      "neo4j_timed_out": "La richiesta a Neo4j è scaduta",
+      "neo4j_auth_failed": "Autenticazione a Neo4j non riuscita",
+      "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
+      "neo4j_rejected": "Neo4j ha rifiutato l'esportazione e non è stato scritto nulla: {{error}}"
     },
     "requests": {
       "approver_outside_domains": "Il tuo diritto di approvare relazioni non raggiunge alcun dominio toccato da questa richiesta ({{domains}})",

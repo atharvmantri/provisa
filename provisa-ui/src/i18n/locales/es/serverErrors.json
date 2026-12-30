@@ -775,7 +775,18 @@
       "non_finite_number": "La respuesta contiene un número que JSON no puede representar: {{column}} es {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat y toBoolean de un valor que puede no convertirse requieren PostgreSQL 16 o posterior en este motor.",
       "relationship_unread": "No se pudo leer una relación, así que sus aristas no se muestran: {{statement}}: {{reason}}",
-      "_modelPartKept": "Los datos del modelo que esta sentencia escribió antes de fallar se conservan; lo que escribió en la sesión de grafo se ha deshecho."
+      "_modelPartKept": "Los datos del modelo que esta sentencia escribió antes de fallar se conservan; lo que escribió en la sesión de grafo se ha deshecho.",
+      "export_over_limit": "Una exportación contiene como máximo {{limit}} nodos y relaciones, y esta tiene más. No se exportó nada. Acote lo que se exporta.",
+      "export_cut": "Una exportación es completa o no se hace, y esta respuesta no está completa: {{reason}} No se exportó nada.",
+      "export_empty": "No hay nada que exportar: no se encontró ningún nodo ni relación.",
+      "export_no_graph": "Esta consulta no devuelve ningún nodo, relación ni camino, así que no hay nada que exportar. Devuelva uno de ellos en una columna propia.",
+      "export_writes": "Esta sentencia modifica datos, y una exportación solo lee. Exporte una consulta que lea lo que escribió.",
+      "export_call_blocks": "Los bloques CALL independientes ejecutan una sentencia cada uno: exporte cada una por separado.",
+      "neo4j_unreachable": "No se puede conectar con Neo4j: {{error}}",
+      "neo4j_timed_out": "La solicitud a Neo4j agotó el tiempo de espera",
+      "neo4j_auth_failed": "Falló la autenticación en Neo4j",
+      "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
+      "neo4j_rejected": "Neo4j rechazó la exportación y no se escribió nada: {{error}}"
     },
     "requests": {
       "approver_outside_domains": "Su derecho a aprobar relaciones no alcanza ningún dominio que toque esta solicitud ({{domains}})",

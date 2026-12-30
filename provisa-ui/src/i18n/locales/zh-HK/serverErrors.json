@@ -775,7 +775,18 @@
       "non_finite_number": "答案包含 JSON 無法表示的數字：{{column}} 為 {{value}}。",
       "try_cast_needs_postgres_16": "對可能無法轉換的值使用 toInteger、toFloat 及 toBoolean，需要此引擎上的 PostgreSQL 16 或更新版本。",
       "relationship_unread": "有一項關係無法讀取，因此不顯示其邊：{{statement}}：{{reason}}",
-      "_modelPartKept": "此陳述式在失敗前寫入的模型資料會保留；它在圖形工作階段中寫入的內容已復原。"
+      "_modelPartKept": "此陳述式在失敗前寫入的模型資料會保留；它在圖形工作階段中寫入的內容已復原。",
+      "export_over_limit": "一次匯出最多包含 {{limit}} 個節點和關係，而此次超出了該數量。未匯出任何內容。請縮小匯出範圍。",
+      "export_cut": "匯出要麼完整，要麼不進行，而此結果不完整：{{reason}} 未匯出任何內容。",
+      "export_empty": "沒有可匯出的內容：找不到任何節點或關係。",
+      "export_no_graph": "此查詢未傳回節點、關係或路徑，因此沒有可匯出的內容。請在單獨的欄中傳回其中之一。",
+      "export_writes": "此陳述式會變更資料，而匯出只讀取資料。請匯出一個讀取其寫入內容的查詢。",
+      "export_call_blocks": "獨立的 CALL 區塊各執行一個陳述式：請分別匯出每一個。",
+      "neo4j_unreachable": "無法連線至 Neo4j：{{error}}",
+      "neo4j_timed_out": "Neo4j 請求逾時",
+      "neo4j_auth_failed": "Neo4j 驗證失敗",
+      "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
+      "neo4j_rejected": "Neo4j 拒絕了此次匯出，未寫入任何內容：{{error}}"
     },
     "requests": {
       "approver_outside_domains": "你核准關係的權限未涵蓋此請求涉及的任何網域（{{domains}}）",
