@@ -148,6 +148,7 @@ def test_the_copy_is_made_again_after_rows_landed_by_a_join(store):
     columns = [*COLUMNS, ("_row_cached_at", "TIMESTAMP"), ("_row_expires_at", "TIMESTAMP")]
     at = datetime(2026, 1, 1)
     stamp = {"_row_cached_at": at, "_row_expires_at": at}
+    broker.ensure_row_cache_table("s", "a", columns)
     broker.persist("s", "a", columns, [{"id": 1, "amount": 10, **stamp}], "replace", None)
     assert _amounts(runtime) == [(10,)]
     left = broker.replace_joined_rows(
