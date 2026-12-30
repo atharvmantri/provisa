@@ -4136,7 +4136,7 @@ async def _rebuild_schemas_impl(
                 state.source_types[_sid] = _src_dict["type"]
             if _sid not in state.source_catalogs and _src_dict.get("type"):
                 state.source_catalogs[_sid] = catalog_name_for_source(
-                    state, _src_dict["type"], _sid
+                    state, _src_dict["type"], _sid, _src_dict["federation_hints"]
                 )
         # REQ-1921: withdrawn -- serves no role and is named by no context; kept only for its
         # steward's preview (admin/table_read.py).

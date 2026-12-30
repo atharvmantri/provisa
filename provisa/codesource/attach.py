@@ -37,6 +37,8 @@ read through a ``gql_selection`` of the model's).
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 from provisa.codesource.languages import ATTACHED_CODE_TYPES
@@ -334,11 +336,19 @@ async def _prepare_dev(state: Any) -> None:
     from provisa.core.request_context import require_current_org
     from provisa.federation.codehost_connectors import DevSource
 
+    from provisa.codesource.languages import LIVE_BY_CHOICE_TYPES, served_by_code
+
     rows = getattr(state, "runtime_sources", None) or {}
     dev = {
         sid: row
         for sid, row in rows.items()
-        if row.get("type") in ATTACHED_CODE_TYPES and mode_of(row.get("mapping") or {}) != BUILT
+        if row.get("type") in ATTACHED_CODE_TYPES
+        and mode_of(row.get("mapping") or {}) != BUILT
+        # REQ-2491 (4): a Neo4j source that does not ask to be read live has no code.
+        and (
+            row["type"] not in LIVE_BY_CHOICE_TYPES
+            or served_by_code(row["type"], row["federation_hints"])
+        )
     }
     attaching = _attaching(state, dev, built=False)
     await _restore_unattached(state, dev, attaching)
@@ -414,8 +424,8 @@ async def _restore_unattached(state: Any, dev: dict, attaching: list) -> None:
 
     attached_types = {getattr(c, "source_type") for c in attaching}
     with_tables = {t["source_id"] for t in getattr(state, "tables", None) or []}
-    # REQ-2491: a Cosmos DB or Qdrant source's code serves only an engine's attach, written from
-    # its tables at the build that attaches it: one nothing attaches is read by Provisa's own
+    # REQ-2491: a Cosmos DB, Qdrant or Neo4j source's code serves only an engine's attach, written
+    # from its tables at the build that attaches it: one nothing attaches is read by Provisa's own
     # reader.
     unattached = {
         sid: row
@@ -453,6 +463,19 @@ def _records_registered(state: Any, source_id: str, source_type: str, mapping: d
     return True
 
 
+@asynccontextmanager
+async def _address_vault(row: dict) -> AsyncIterator[None]:
+    """The org's vault bound while a source's code is written from its ``row``, where the address
+    it is reached at, or its user, names a secret of it: the code is given both resolved."""
+    from provisa.core.secrets_store import bound_to_request_org
+
+    if any("${secret:" in (row.get(key) or "") for key in ("host", "base_url", "username")):
+        async with bound_to_request_org():
+            yield
+    else:
+        yield
+
+
 async def _prepared_dev_source(
     state: Any, org_id: str, source_id: str, row: dict, ctx: Any, graphql_remote_config: Any
 ) -> Any:  # a provisa.codesource.source.Prepared
@@ -475,7 +498,8 @@ async def _prepared_dev_source(
         # record is held in the registry's row (``mapping``, which the attach reads), never
         # written to the model: every server writes the same code from the same rows, and a
         # write would be the source's change (REQ-1914), refusing the attach it serves.
-        write_from_tables(source_id, source_type, mapping, row, state.tables, ctx)
+        async with _address_vault(row):
+            write_from_tables(source_id, source_type, mapping, row, state.tables, ctx)
         return await prepare_code(source_id, source_type, mapping, ctx)
     registered_anew = _records_registered(state, source_id, source_type, mapping)  # REQ-2489
     if source_type in BUILTIN_TYPES and (
