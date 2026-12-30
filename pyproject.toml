@@ -43,7 +43,8 @@ dependencies = [
     "grpcio-tools",
     "grpcio-reflection",
     "grpcio-health-checking",  # REQ-1904: grpc.health.v1 HealthServicer for orchestrator probes
-    "pyarrow",
+    # CVE-2026-111497: the first release whose bundled Brotli decoder (1.2.1) is fixed.
+    "pyarrow>=26.0.1",
     # One IANA release on every surface: zoneinfo reads the tzdata package (provisa/__init__.py
     # empties its search path), pyarrow reads a zoned timestamp through pytz, and the Rust encoders'
     # tables are built from rust/pgwire/third_party/chrono-tz/tz. All three are 2026f; bump together
