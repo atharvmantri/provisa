@@ -6033,6 +6033,7 @@
   "ru/neo4jExportModal.json::neo4jExportModal.exportToServer": "Export to Server",
   "ru/neo4jExportModal.json::neo4jExportModal.exporting": "Exporting…",
   "ru/neo4jExportModal.json::neo4jExportModal.httpUrl": "HTTP URL",
+  "ru/neo4jExportModal.json::neo4jExportModal.keptAsText": "Kept as text, since Neo4j has no type for them: {{names}}",
   "ru/neo4jExportModal.json::neo4jExportModal.nodeCount_one": "{{count}} node",
   "ru/neo4jExportModal.json::neo4jExportModal.nodeCount_other": "{{count}} nodes",
   "ru/neo4jExportModal.json::neo4jExportModal.password": "Password",
