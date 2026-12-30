@@ -698,9 +698,14 @@ def _under_class_rules(
             return value
 
         read = table.copy()
-        read.set("alias", exp.TableAlias(this=exp.to_identifier(_CLASS_ROW, quoted=True)))
+        read.set("alias", None)
         read.set("joins", None)
-        body = exp.select("*").from_(read).where(as_governance_own(rule.transform(on_the_row)))
+        # The table's rows as the reader is served them, which the rule then reads.
+        rows = exp.Subquery(
+            this=exp.select("*").from_(read),
+            alias=exp.TableAlias(this=exp.to_identifier(_CLASS_ROW, quoted=True)),
+        )
+        body = exp.select("*").from_(rows).where(as_governance_own(rule.transform(on_the_row)))
         mark = exp.TableAlias(this=exp.to_identifier(f"{VIEW_MARK}{view}", quoted=True))
         held = exp.Subquery(
             this=exp.select("*").from_(exp.Subquery(this=body, alias=mark)),

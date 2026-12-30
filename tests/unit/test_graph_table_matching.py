@@ -104,16 +104,13 @@ async def test_an_edge_read_either_way_is_refused_where_no_key_tells_its_ends_ap
 
 
 @pytest.mark.asyncio
-async def test_a_masked_key_never_answers_an_edge_read_either_way_short(engine, serve):
-    """Refused as a condition on the masked key by hand is, or answered whole."""
+async def test_a_masked_key_does_not_shorten_an_edge_read_either_way(engine, serve):
+    """The key is compared as a registered join compares it, whatever a role is shown of it."""
+    body = "(a IS people)-[IS codes]-(b IS people) COLUMNS (a.name, b.name AS other)"
+    serve()
+    whole = await _rows(engine, body)
     serve(masks={(PEOPLE, ROLE): {"id": _constant(0, "integer")}})
-    by_hand = (
-        "SELECT a.name FROM hr.people a WHERE EXISTS "
-        "(SELECT 1 FROM hr.people b WHERE b.id = a.id AND b.name = 'Di')"
-    )
-    for sql in (_graph("(a IS people)-[IS codes]-(b IS people) COLUMNS (a.name)"), by_hand):
-        with pytest.raises(GovernanceRefused, match="V005"):
-            await _pipeline._govern_and_route(sql, ROLE)
+    assert whole and await _rows(engine, body) == whole
 
 
 # --- the search for the ways a pattern matches ----------------------------------------------------
@@ -135,15 +132,21 @@ async def test_a_pattern_whose_last_element_cannot_match_is_found_to_at_once(eng
     assert time.monotonic() - began < 5
 
 
+def _round(count: int) -> str:
+    """A path of ``count`` edges back to where it starts, over tables only customers join: one of
+    an odd number has no match, which no two of its elements beside each other show."""
+    nodes = "".join(f"-[]-(v{i} IS sales|crm)" for i in range(1, count))
+    return _graph(f"(v0 IS sales|crm){nodes}-[]-(v0) COLUMNS (v0.id)")
+
+
 @pytest.mark.asyncio
-async def test_the_search_is_held_to_the_limit_and_not_only_what_it_finds(serve):
-    """A pattern that closes on itself has ways begun that never end: they are counted."""
+async def test_the_search_is_held_to_the_limit_and_not_only_what_it_finds(engine, serve):
     serve()
-    closed = "-[]-(v0), (v0)-[IS purchased]->(z), (z)-[IS purchased]->(v0)"
-    for sql in (_hops(7), _hops(7, then=closed)):
+    assert await _answer(engine, _round(3)) == (["id"], [])
+    for sql in (_hops(7), _round(11)):
         began = time.monotonic()
         with pytest.raises(GraphTableRefused, match="256 joins, the limit graph.union_limit"):
-            await _pipeline._govern_and_route(sql, ROLE)
+            await _pipeline.govern_statement(sql, ROLE)
         assert time.monotonic() - began < 5
 
 

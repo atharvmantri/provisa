@@ -260,7 +260,12 @@ class _Properties:
             if element in pattern.nodes:
                 matched = list(dict.fromkeys(self._said(element, way) for way in ways))
                 labelled = pattern.nodes[element]
-                admitted = (matched or names.free_kinds()) if labelled is None else labelled
+                # Two labels no row has both of admit none: its properties are then either's.
+                admitted = (
+                    (matched or names.free_kinds())
+                    if labelled is None
+                    else (labelled or pattern.labelled[element])
+                )
                 self._note_nodes(of, identifier, matched, admitted)
             else:
                 found = [way.edges[element].relationship for way in ways]

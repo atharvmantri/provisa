@@ -64,6 +64,7 @@ class Pattern:
     hold what each one's labels admit, None where no occurrence names one."""
 
     nodes: dict[str, list[Kind] | None] = field(default_factory=dict)
+    labelled: dict[str, list[Kind]] = field(default_factory=dict)
     edges: dict[str, list[RelationshipMapping] | None] = field(default_factory=dict)
     hops: list[Hop] = field(default_factory=list)
     conditions: list[exp.Expr] = field(default_factory=list)
@@ -109,8 +110,10 @@ def read(table: GraphTable, names: Names) -> Pattern:
                 pattern.conditions.append(element.args["where"])
             label = element.args.get("label")
             if isinstance(element, GraphNode):
-                kinds = _held(pattern.nodes, name, names.node_kinds(label), pattern.edges)
-                pattern.nodes[name] = kinds if kinds is None else names.both(*kinds)
+                kinds = names.node_kinds(label)
+                pattern.labelled.setdefault(name, []).extend(kinds or ())
+                held = _held(pattern.nodes, name, kinds, pattern.edges)
+                pattern.nodes[name] = held if held is None else names.both(*held)
             else:
                 rels = _held(pattern.edges, name, names.relationships(label), pattern.nodes)
                 pattern.edges[name] = (
