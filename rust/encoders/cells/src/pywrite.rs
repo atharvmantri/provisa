@@ -280,7 +280,7 @@ fn td_repr(secs: i64) -> String {
 fn tz_repr(tz: Tz) -> String {
     match tz {
         Tz::Naive => String::new(),
-        Tz::Py(0) => "datetime.timezone.utc".into(),
+        Tz::Py(0) | Tz::ZoneUtc => "datetime.timezone.utc".into(),
         Tz::Py(o) => format!("datetime.timezone({})", td_repr(o as i64)),
         Tz::Named(name) => {
             let mut q = Vec::new();

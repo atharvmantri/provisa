@@ -13,7 +13,7 @@ use crate::body::{self, Fields, File};
 use crate::document::{
     Auth, Command, Document, Encoding, Endpoint, Held, Loader, Pages, Place, Sent, Table,
 };
-use crate::http::{Answer, Body, Client, Headers, Wording};
+use crate::http::{withheld, Answer, Body, Client, Headers, Wording};
 use crate::key::{key, Key};
 use crate::python::{self, Raised};
 use crate::rows::{at_path, coerced, items, Rows};
@@ -385,16 +385,29 @@ impl Source {
         call: &Prepared,
         url: &str,
     ) -> Result<Answer, Raised> {
+        // A next page's address is the answer's: elsewhere, the credential does not go with it.
+        let own = Url::parse(&call.url)?;
+        let headers = if !own.same_server(&Url::parse(url)?) {
+            call.headers.without_secrets()
+        } else {
+            call.headers.clone()
+        };
         for attempt in 1.. {
             let url = Url::parse(url)?.with_params(&call.params)?;
             let answer = client
-                .request(method, url, &call.headers, call.body.as_ref())
+                .request(method, url, &headers, call.body.as_ref())
                 .await?;
             if answer.status == 404 {
                 let shown = shown_address(&answer.url.to_string());
                 return Err(Raised::new(
                     "ApiNotFoundError",
                     format!("404 Not Found: {shown}"),
+                ));
+            }
+            if let Some(kept) = withheld(&own, &answer.url, &call.headers, answer.status) {
+                return Err(Raised::new(
+                    "HTTPStatusError",
+                    format!("{} answered {}; {kept}", answer.url.server(), answer.status),
                 ));
             }
             if answer.status != 429 && answer.status < 500 {

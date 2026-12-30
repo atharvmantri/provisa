@@ -229,10 +229,14 @@
       "no_answer_in_time": "El modelo no respondió en {{seconds}} segundos.",
       "empty_answer": "El modelo no devolvió ningún texto."
     },
+    "config": {
+      "materialize_view_required": "Materializar una vista, o cambiar la consulta de una materializada, requiere el derecho 'materialize_view' en cada dominio al que pertenece o que lee. Vistas: {{views}}. Dominios: {{domains}}"
+    },
     "environments": {
       "in_use": "{{env}} sigue siendo referido por {{count}} elemento(s). Quite o cambie cada uno y vuelva a eliminarlo.",
       "owner_not_member": "{{user}} creó el entorno {{env}}, pero no es miembro de {{org}}; actuar en él como su propietario requiere ser miembro.",
-      "token_addresses_another": "Este token se emitió para el entorno {{token_env}} y no puede actuar sobre {{env}}."
+      "token_addresses_another": "Este token se emitió para el entorno {{token_env}} y no puede actuar sobre {{env}}.",
+      "materialize_view_required": "Materializar una vista, o cambiar la consulta de una materializada, requiere el derecho 'materialize_view' en cada dominio al que pertenece o que lee. Vistas: {{views}}. Dominios: {{domains}}"
     },
     "front_door": {
       "coordinator_waking": "El entorno se está iniciando. Estará listo en unos cinco minutos.",
@@ -637,6 +641,8 @@
       "trigger_table_unread": "Disparador {{trigger}}: está en {{table}}, que su rol {{role}} no lee. Un disparador de agente actúa como usted, así que debe estar en una tabla que usted lee",
       "view_calls_agent": "No guardado: la vista {{view}} llama al agente {{agent}}, y una vista no llama a ningún agente. Pregunte al agente en la instrucción que lee la vista.",
       "view_pivot_refused": "La vista '{{view}}' no se guardó. {{reason}}",
+      "materialize_view_required": "Materializar la vista {{view}} requiere el derecho 'materialize_view' en cada dominio al que pertenece o que lee: {{domains}}",
+      "metric_rewrites_materialized": "Cambiar la métrica {{metric}} cambiaría la consulta de las vistas materializadas {{views}}, lo que requiere el derecho 'materialize_view' en cada dominio al que pertenecen o que leen.",
       "view_sql_from_entity": "El SQL de la vista '{{view}}' se genera a partir de la entidad '{{entity}}': cambie la entidad o cree una vista propia que la lea",
       "view_sql_from_entities": "El SQL de la vista '{{view}}' se genera a partir de las entidades de la organización: cambie la entidad o cree una vista propia que la lea",
       "view_sql_from_library": "El SQL de la vista '{{view}}' se genera a partir de la biblioteca de referencia: cambie sus documentos o cree una vista propia que la lea",
@@ -1033,7 +1039,8 @@
     "import": {
       "include_outside_upload": "{{path}} está fuera del proyecto subido; un proyecto solo lee sus propios archivos.",
       "filter_value_refused": "{{value}} no puede ser un valor en un filtro de permiso: un valor es una cadena, un número, true, false, null, una lista de estos o una variable de sesión.",
-      "filter_operator_refused": "{{operator}} no es un operador con el que se pueda convertir un filtro de permiso."
+      "filter_operator_refused": "{{operator}} no es un operador con el que se pueda convertir un filtro de permiso.",
+      "materialize_view_required": "Materializar una vista, o cambiar la consulta de una materializada, requiere el derecho 'materialize_view' en cada dominio al que pertenece o que lee. Vistas: {{views}}. Dominios: {{domains}}"
     },
     "relationship": {
       "name_taken": "El nombre «{{name}}» lo ocupa la relación «{{held_by}}». Dé otro nombre a esta.",
@@ -1209,11 +1216,11 @@
     "agents": {
       "database_unavailable": "No se puede acceder al plano de control",
       "not_found": "No hay ningún agente llamado {{name}}",
+      "no_chat_page": "El agente {{name}} no tiene página de chat",
       "invalid": "El agente no es válido: {{reason}}",
       "unknown_reference": "El agente nombra un elemento ({{kind}}) que no existe: {{names}}",
       "change_not_permitted": "Esto cambiaría el agente {{name}}: se necesita {{right}} en {{domains}}",
       "setting_refused": "El ajuste {{setting}} no se guardó: {{reason}}",
-      "no_chat_page": "El agente {{name}} no tiene página de chat",
       "approval_empty": "Diga con sus propias palabras lo que puede hacer sin preguntar",
       "no_question": "Aquí no hay ninguna pregunta suya pendiente como esa",
       "question_names_no_change": "Esta pregunta no pide ningún cambio",
