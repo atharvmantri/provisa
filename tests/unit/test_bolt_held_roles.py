@@ -497,9 +497,11 @@ async def test_a_refused_sign_in_leaves_nobody_signed_in(again, members):
 
 def test_a_connection_keeps_only_its_wire_outside_the_sign_in():
     """A field added to the session belongs to the sign-in, which is replaced whole, unless it is
-    the connection's own."""
+    the connection's own. ``client_address`` is: HELLO names where the connection was made to, and
+    a LOGOFF and LOGON on it send no other (#450)."""
     session = BoltSession(None, (5, 4))  # type: ignore[arg-type]
-    assert set(vars(session)) == {"writer", "bolt_version", "state", "_sign_in"}
+    own = {"writer", "bolt_version", "client_address", "state"}
+    assert set(vars(session)) == own | {"_sign_in"}
 
 
 # --- through the message loop ---------------------------------------------------------------------

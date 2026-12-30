@@ -5934,6 +5934,11 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                                 params={"table": model.table_name},
                             )
                         )
+                    from provisa.api.admin._generated_view import generated_sql_refusal
+
+                    _generated_refusal = await generated_sql_refusal(_conn, model)  # REQ-2281
+                    if _generated_refusal is not None:
+                        raise TableSaveRefused(_generated_refusal)
                     from provisa.api.admin._query_api_registration import pipeline_table_refusal
 
                     _pipeline_refusal = await pipeline_table_refusal(_conn, model)  # REQ-1980
