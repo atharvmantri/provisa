@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -38,10 +39,12 @@ from tests.integration.test_weblogs_demo import _DEMO, WeblogsStack
 
 pytestmark = [pytest.mark.integration]
 
+#: The variable the stand-in's endpoint names for its key.
+_KEY = "QUESTION_PROMPT_MODEL_KEY"
 _HEADERS = {"X-Provisa-Role": "org_admin"}
 _SDL = re.compile(r"\nSCHEMA CONTEXT \(GraphQL SDL, role-scoped\):\n(.*)\nQUESTION:\n", re.S)
 #: The customers' count over the whole table, as the sent schema spells its root field.
-_COUNT_FIELD = re.compile(r"^  (customers_?aggregate)\b", re.M | re.I)
+_COUNT_FIELD = re.compile(r"^  ((?:\w+__)?customers_?aggregate)\b", re.M | re.I)
 #: The most characters the generation's prompt holds for a question of one table. The provider
 #: refused it at 60,215 tokens; a tenth of that, at three characters a token, is ample.
 _MOST_CHARS = 18_000
@@ -129,7 +132,9 @@ def server(stack, model, tmp_path_factory):
     from tests.integration.isolated_server import IsolatedServer
 
     config: dict[str, Any] = yaml.safe_load((_DEMO / "config.yaml").read_text())
-    config["ai_endpoints"] = [{"id": "stand-in", "style": "openai", "base_url": model.url}]
+    config["ai_endpoints"] = [
+        {"id": "stand-in", "style": "openai", "base_url": model.url, "api_key_env": _KEY}
+    ]
     asked = {"vendor": "stand-in", "model": "stand-in-model"}
     config["ai_models"] = {"table_selection": asked, "sql_generation": asked}
     path = tmp_path_factory.mktemp("prompt") / "config.yaml"
@@ -141,6 +146,7 @@ def server(stack, model, tmp_path_factory):
         control_plane="own",
         env={
             **stack.env,
+            _KEY: "the-stand-in-reads-no-key",
             "PROVISA_LOGS_ALLOWED_ROOTS": str(stack.home / "logs"),
             "PROVISA_DATA_DIR": str(stack.home / "provisa"),
         },
@@ -177,18 +183,15 @@ def _ask(server: Any, question: str) -> dict[str, dict[str, Any]]:
 
 
 def _makeup(sdl: str) -> str:
-    """The largest types of ``sdl``, and its size, for a failure to say what the prompt is of."""
+    """``sdl``'s size and what it is of: the characters of each listed table's types, and of the
+    root types and the shared ones, for a failure to say what the prompt holds."""
     schema = build_schema(sdl)
-    sizes = {
-        name: len(print_type(held))
-        for name, held in schema.type_map.items()
-        if not name.startswith("__")
-    }
-    largest = sorted(sizes.items(), key=lambda s: -s[1])[:12]
-    return (
-        f"{len(sdl)} characters, {len(sizes)} types, "
-        f"{len(set(root_list_types(schema).values()))} tables listed; largest: {largest}"
-    )
+    tables = sorted(set(root_list_types(schema).values()), key=len, reverse=True)
+    sizes: Counter[str] = Counter()
+    for name, held in schema.type_map.items():
+        if not name.startswith("__"):
+            sizes[next((t for t in tables if name.startswith(t)), name)] += len(print_type(held))
+    return f"{len(sdl)} characters, {len(tables)} tables listed: {sizes.most_common(150)}"
 
 
 def test_a_question_of_one_table_sends_the_model_that_table_alone(server, model):
@@ -198,7 +201,7 @@ def test_a_question_of_one_table_sends_the_model_that_table_alone(server, model)
     assert "200" in json.dumps(sql["result"]["rows"]), sql
     assert len(model.schemas) == 1, "one generation answers it"
     makeup = _makeup(model.schemas[0])
-    listed = {t.lower() for t in root_list_types(build_schema(model.schemas[0])).values()}
-    assert listed == {"customers"}, makeup
+    listed = sorted(set(root_list_types(build_schema(model.schemas[0])).values()))
+    assert [re.sub(r"^.*_", "", t).lower() for t in listed] == ["customers"], makeup
     assert len(model.prompts[0]) < _MOST_CHARS, makeup
     assert sql["how"]["model_input"]["tables_described"] == 1
