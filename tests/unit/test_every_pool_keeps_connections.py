@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -103,6 +105,37 @@ def test_the_control_plane_pool_keeps_its_connections(tmp_path):
     _keeps_and_closes(engine, 2)
 
 
+@contextmanager
+def _background_process(control_plane) -> Iterator[Callable[[], None]]:
+    """What the yielded call starts in the control plane's database: a process of the server's own,
+    as an autovacuum worker is, which pg_stat_activity lists beside the clients. It is a parallel
+    worker, which a statement can start; the statement's own connection is open from the start."""
+    import psycopg
+
+    with (
+        psycopg.connect(control_plane.pg.dsn(control_plane.name), autocommit=True) as leader,
+        psycopg.connect(control_plane.pg.dsn(control_plane.name), autocommit=True) as look,
+        ThreadPoolExecutor(1) as runner,
+    ):
+        leader.execute("SET debug_parallel_query = on")
+
+        def _start() -> None:
+            runner.submit(leader.execute, "SELECT pg_sleep(60)")
+            until = time.monotonic() + 30
+            workers = (
+                "SELECT count(*) FROM pg_stat_activity"
+                " WHERE datname = current_database() AND backend_type = 'parallel worker'"
+            )
+            while look.execute(workers).fetchone() != (1,):
+                assert time.monotonic() < until, "no background process started"
+                time.sleep(0.02)
+
+        try:
+            yield _start
+        finally:
+            leader.cancel()
+
+
 def test_the_control_plane_pool_on_postgresql_keeps_its_connections(control_plane):
     """The same pool on the PostgreSQL control plane it runs on in production (pg_engine), its
     sessions counted on the server."""
@@ -117,10 +150,12 @@ def test_the_control_plane_pool_on_postgresql_keeps_its_connections(control_plan
         with watcher.connect() as conn:
             return conn.execute(sessions).scalar_one()
 
-    before = _sessions()
-    assert _opened_by_rounds(engine, _THREADS) == _THREADS
-    after = _sessions()
-    assert after - before == _THREADS
+    with _background_process(control_plane) as start:
+        before = _sessions()
+        start()
+        assert _opened_by_rounds(engine, _THREADS) == _THREADS
+        after = _sessions()
+        assert after - before == _THREADS
     _keeps_and_closes(engine, 2, held=0, measured=True)
 
 
