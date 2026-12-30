@@ -32,6 +32,7 @@ import contextlib
 import contextvars
 import hashlib
 import json
+import logging
 import os
 import signal
 import socket
@@ -57,6 +58,8 @@ from provisa.federation.salesforce import salesforce_login_url
 from provisa.federation.jira import jira_settings
 from provisa.federation.servicenow import servicenow_settings
 from provisa.runtime_deps import BundleResolver, BundleSpec, bundle_spec_for
+
+_log = logging.getLogger(__name__)
 
 # A pgwire-replica source type (its descriptor's ``pgwire_replica``, REQ-2251) has a bundled Calcite
 # pgwire server and is landed through this module when no engine connector reaches it.
@@ -423,8 +426,20 @@ def _files_operand(source: Any) -> dict:
         # REQ-788: a table's glob reaches only files inside the source's path that the source's
         # own glob matches; any other is refused by name (FileOutsideSourceGlob) before the
         # adapter reads it. A drive with no glob has no links to follow: its pattern is enough.
-        from provisa.file_source.files_glob import inside_pattern, matched_files
+        from provisa.file_source.files_glob import (
+            FilePatternOutsideSource,
+            inside_pattern,
+            matched_files,
+            require_inside,
+        )
 
+        try:
+            require_inside(raw_path, spec["file_glob"])
+        except FilePatternOutsideSource as refused:
+            # The source's other tables are served; this one is refused by the same check where
+            # it is attached or landed (_require_served_inside).
+            _log.error("table %r of source %r is not served: %s", spec["name"], source.id, refused)
+            continue
         pattern = inside_pattern(spec["file_glob"])
         if source_glob is not None or drive is None:
             matched_files(raw_path, spec["file_glob"], drive_storage_options(source))
@@ -1578,8 +1593,9 @@ class ConnectorReplica:  # REQ-954/955/956
         ``table`` may be a registered Table (``.table_name``) or a bare table-name string."""
         from provisa.core.landing_filter import predicate as landing_predicate
 
-        ports = self.endpoint()
         table_name = getattr(table, "table_name", table)
+        _require_served_inside(self._source, table_name)
+        ports = self.endpoint()
         # REQ-2062: a registered table's landing filter, read by the server as PostgreSQL; a bare
         # name is no registered table and has none.
         where = None if isinstance(table, str) else landing_predicate(table)
@@ -1602,8 +1618,9 @@ class ConnectorReplica:  # REQ-954/955/956
     ) -> list[dict]:
         """Exactly the rows whose ``pk_columns`` match one of ``keys`` (REQ-1865 keyed fetch) —
         the ``load_keys`` counterpart to :meth:`load`, same server-start-if-needed shape."""
-        ports = self.endpoint()
         table_name = getattr(table, "table_name", table)
+        _require_served_inside(self._source, table_name)
+        ports = self.endpoint()
         return await land_via_select_keys(
             ports,
             self._schema_of(table),
@@ -2007,7 +2024,8 @@ def await_serving(source_id: str, source_type: str, timeout: float) -> None:
 def server_start_errors() -> tuple[type[BaseException], ...]:
     """What starting a source's server, or waiting for it, raises when the source cannot be
     read through it: the server is not serving, its bundle is not available for this host, its
-    configuration is incomplete, or (AskAmerica) its key is missing or refused. An engine's
+    configuration is incomplete, a files table's pattern reaches past the source's files, or
+    (AskAmerica) its key is missing or refused. An engine's
     attach treats each as "this table is not queryable now" — logged by name and skipped, so
     one source's server never fails a statement that does not read it."""
     from provisa.federation.askamerica import (
@@ -2016,10 +2034,12 @@ def server_start_errors() -> tuple[type[BaseException], ...]:
         AskAmericaUnavailable,
         BundleSeedMissing,
     )
+    from provisa.file_source.files_glob import FileOutsideSourceGlob
     from provisa.govdata.subjects import BundleSchemasChanged
     from provisa.runtime_deps.pgwire_bundles import BundleUnavailable
 
     return (
+        FileOutsideSourceGlob,
         ServerNotServing,
         BundleSchemasChanged,
         BundleUnavailable,
@@ -2061,6 +2081,20 @@ def _reap_on_exit() -> None:
     _ATEXIT_REGISTERED = True
 
 
+def _require_served_inside(source: Any, table_name: str | None) -> None:
+    """Refuse by name ``table_name`` of a files source when the pattern it is registered with is
+    not inside the source's path (REQ-788): its server is started without it (``_files_operand``).
+    ``table_name`` is None for a caller that asks for the source's server and no one table."""
+    if table_name is None or _source_type(source) != "files":
+        return
+    from provisa.federation.served_tables import served_glob_tables
+    from provisa.file_source.files_glob import require_inside
+
+    for spec in served_glob_tables(source.id):
+        if spec["name"] == table_name:
+            require_inside(_rs(source.path), spec["file_glob"])
+
+
 def ensure_endpoint(source: Any, *, timeout: float | None = None) -> PortPair:
     """Start (once) the source's Calcite pgwire server and return the endpoint the engine attaches
     (REQ-1690). The server must be healthy before the ATTACH, so an unhealthy start is loud here.
@@ -2076,6 +2110,7 @@ def ensure_endpoint(source: Any, *, timeout: float | None = None) -> PortPair:
     once rather than holding its caller — and the engine's attach pass — for the wait. Its
     catalog is not prepared for an attach until the source is in use (``use_catalog_of``,
     ``ConnectorReplica.require_serving``, :func:`serve_for_build`)."""
+    _require_served_inside(source, getattr(source, "table_name", None))
     replica = _endpoint_replica(source)
     if _source_type(source) not in STARTED_WHEN_SAVED:
         # A server that starts in seconds is waited for -- and its catalog within the same bound.
