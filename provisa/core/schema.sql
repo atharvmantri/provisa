@@ -1341,6 +1341,9 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS class_term_id INTEGER
 -- configuration declared it or a person grounded it. A derived grounding whose term is not
 -- curated is a draft: the config export does not state it and it goes with its table.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS class_term_derived BOOLEAN NOT NULL DEFAULT FALSE;
+-- REQ-2141 (A SQL ALIAS IS NO CLASS): the business name the table had before its alias was first
+-- edited: its Class is proposed from that name, whatever the alias says since. NULL = never edited.
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS class_name TEXT;
 -- REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): TRUE when a person took technical off this
 -- table of a technical domain, bringing it back into the ontology; the removal sticks.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS technical_removed BOOLEAN NOT NULL DEFAULT FALSE;
