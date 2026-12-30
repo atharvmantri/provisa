@@ -81,6 +81,27 @@ async def test_a_star_is_the_registered_columns(monkeypatch, rule):
     assert lists._clickhouse(physical, _CLICKHOUSE) == _RULES[rule]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "(id, fare) IN (SELECT * FROM s.trips t WHERE t.fare > 15)",
+        "(id, fare) NOT IN (SELECT * FROM s.trips t WHERE t.fare < 15)",
+    ],
+)
+async def test_a_row_is_compared_by_the_registered_places(monkeypatch, rule):
+    # The table holds its columns in another order than the model registers them in.
+    rows = "(10, 1), (20, 2)"
+    physical = await lists._physical(monkeypatch, rule, lists._TRIPS)
+    duckdb = f"CREATE SCHEMA s; CREATE TABLE s.trips(fare INT, id INT); INSERT INTO s.trips VALUES {rows};"
+    assert lists._duckdb(physical, duckdb) == [2]
+    clickhouse = [
+        "CREATE TABLE s.trips(fare Int32, id Int32) ENGINE = Memory",
+        f"INSERT INTO s.trips VALUES {rows}",
+    ]
+    assert lists._clickhouse(physical, clickhouse) == [2]
+
+
 #: The columns are not the model's to say, or whole rows are compared.
 _REFUSED = [
     "id IN (SELECT x.id FROM (SELECT DISTINCT * FROM s.trips t NATURAL JOIN s.zones z) x)",

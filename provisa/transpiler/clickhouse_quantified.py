@@ -57,7 +57,7 @@ _DIALECT = "clickhouse"
 _COUNTS = "(SELECT (COUNT(), COUNT(_e)) FROM _rows AS _q(_e))"
 _EXTREMES = "(SELECT (COUNT(), COUNT(_e), MIN(_e), MAX(_e)) FROM _rows AS _q(_e))"
 #: The rows of the query a row of values is compared with: how many, and how many hold a null.
-_ROW_COUNTS = "(SELECT (COUNT(), countIf({nulls})) FROM _rows AS _q({names}))"
+_ROW_COUNTS = "(SELECT (COUNT(), countIf(__null)) FROM _rows AS _q)"
 #: What a row of values is refused with where a null leaves it unknown, as it is read.
 _ROW_NULLS = (
     "a row of values compared by IN with the rows of a query has no answer here where a value of "
@@ -301,21 +301,21 @@ def _equal_rows(one: exp.Expr, other: exp.Expr) -> exp.Expr:
     return exp.and_(*(exp.EQ(this=a.copy(), expression=b.copy()) for a, b in pairs), copy=False)
 
 
+def _any_null(values: Sequence[exp.Expr]) -> exp.Expr:
+    each = (exp.Is(this=value.copy(), expression=exp.null()) for value in values)
+    return exp.or_(*each, copy=False)
+
+
 def _row_in_rows(node: exp.In, value: exp.Tuple, rows: exp.Expr) -> exp.Expr:
     """``node``, a row of values in the rows of the query ``rows``: true and false as ClickHouse
     tells them where neither holds a null, and refused as it is read where one does."""
     names = [f"_e{at}" for at in range(len(value.expressions))]
-    counts = _ROW_COUNTS.format(
-        nulls=" OR ".join(f"{name} IS NULL" for name in names), names=", ".join(names)
-    )
-    told = _of_rows(counts, rows)
-    here = exp.or_(
-        *(exp.Is(this=each.copy(), expression=exp.null()) for each in value.expressions),
-        copy=False,
-    )
+    told = _of_rows(_ROW_COUNTS, rows, null=_any_null([exp.column(name) for name in names]))
+    counted = next(alias for alias in told.find_all(exp.TableAlias) if alias.name == "_q")
+    counted.set("columns", [exp.to_identifier(name) for name in names])
     null = _form(
         "throwIf(__here OR tupleElement(__told, 2) > 0, __why)",
-        here=exp.Paren(this=here),
+        here=exp.Paren(this=_any_null(value.expressions)),
         told=told,
         why=exp.Literal.string(_ROW_NULLS),
     )

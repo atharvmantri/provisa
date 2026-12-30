@@ -758,10 +758,11 @@ def _spell_out_told(rule: Rule, reading: _Reading) -> None:
     (:func:`_told_by_columns`). Over the physical table two rows that differ only in a column the
     model does not register would be two, and the second column might be that one. A ``*`` that no
     SELECT gives as its columns and no count(*) counts reads whole rows, which hold that column
-    too: refused."""
+    too: refused inside a subquery (outside one it is the row's: ``COLUMNS(*)``)."""
     for star in rule.find_all(exp.Star):
         column = star.parent if isinstance(star.parent, exp.Column) else star
-        if not isinstance(column.parent, (exp.Select, exp.Count)):
+        inside = column.find_ancestor(exp.Query) is not None
+        if inside and not isinstance(column.parent, (exp.Select, exp.Count)):
             said = _said(column) if isinstance(column, exp.Column) else "*"
             _refuse(
                 f"{said!r} reads a relation as whole rows, which may hold columns the model does "
@@ -778,8 +779,8 @@ def _spell_out_told(rule: Rule, reading: _Reading) -> None:
 
 def _told_by_columns(rule: Rule) -> list[exp.Select]:
     """The SELECTs of ``rule`` that give a ``*`` whose columns its answer turns on: a DISTINCT or a
-    set operation tells its rows apart by them, or matches them by place, or an ORDER BY or a
-    DISTINCT ON counts to one of them; and each that such a ``*`` reads through a derived table or
+    set operation tells its rows apart by them, or matches them by place, as a comparison with its
+    rows does, or an ORDER BY or a DISTINCT ON counts to one of them; and each that such a ``*`` reads through a derived table or
     a CTE."""
     reached = [select for select in rule.find_all(exp.Select) if _turns_on_columns(select)]
     told: dict[int, exp.Select] = {}
@@ -816,7 +817,9 @@ def _registered_in(item: exp.Expr) -> bool:
 
 
 def _turns_on_columns(select: exp.Select) -> bool:
-    if isinstance(_unwrapped_parent(select), exp.SetOperation):
+    # Elsewhere it is an operand: of a set operation, or of a comparison (IN, ANY, a row's).
+    read = (exp.From, exp.Join, exp.Lateral, exp.Subquery, exp.CTE, exp.Exists)
+    if not isinstance(_unwrapped_parent(select), read):
         return True
     distinct = select.args.get("distinct")
     if distinct is not None and distinct.args.get("on") is None:
