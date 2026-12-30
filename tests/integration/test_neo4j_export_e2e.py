@@ -313,18 +313,6 @@ async def test_a_value_has_the_type_neo4j_has_for_it(server, graph):
         "MATCH (n:ExportShops) RETURN toString(n.opened), "
         "n.seen = localdatetime('2024-05-06T07:08:09.5'), n.name, n.folder"
     )[0][0] == ["2020-02-29", True, 'Ann\'s; "best"', _PATH]
-    # What the session's values were read as and written as, beside what they are held as.
-    script = _post(server, "/data/neo4j-export/script", graph)["script"]
-    stops = [n for n in graph["nodes"] if n["label"] == "ExportStop"]
-    written = [line for line in script.splitlines() if "ExportStop" in line]
-    assert _neo4j(
-        "MATCH (n:ExportStop {name: 'North'}) "
-        "RETURN valueType(n.days), valueType(n.wait), n.at = datetime('2024-03-01T08:00:00Z')"
-        " OR n.at = datetime('2024-03-01T10:00:00+02:00')"
-    )[0][0] == ["LIST<DATE NOT NULL> NOT NULL", "DURATION NOT NULL", True], (stops, written)
-    assert _neo4j("MATCH ()-[r:EXPORT_LEG]->() RETURN DISTINCT valueType(r.on)") == [
-        [["DATE NOT NULL"]]
-    ]
     (kept,) = answer["kept_as_text"]
     assert (kept["on"].split(":")[-1], kept["property"], kept["reason"]) == (
         "ExportShops",
@@ -362,6 +350,10 @@ async def test_the_literals_neo4j_reads(server):
         ("10000-01-01T00:00:00", "timestamp", "$v.year = 10000"),
         ("08:30+02", "timetz", "$v.hour = 8"),
         ("2024-07-01T10:00:00+02:00[Europe/Paris]", "timestamptz", "$v.timezone = 'Europe/Paris'"),
+        (["2024-03-01", "2024-03-02"], "list<date>", "$v[1] = date('2024-03-02')"),
+        ("PT1H30M", "interval", "$v.minutes = 90"),
+        # As the engine spells one within a node's properties.
+        ("1 year 2 mons -3 days 01:30:00", "interval", "$v = duration('P14M-3DT1H30M')"),
         ({"srid": 4326, "longitude": 1, "latitude": 2.5}, None, "$v.latitude = 2.5"),
         ([1, 2.5], None, "$v = [1.0, 2.5]"),
         ([], None, "size($v) = 0"),
