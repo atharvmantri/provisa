@@ -227,17 +227,12 @@ async def test_the_fields_of_a_hidden_column_are_refused(monkeypatch, read):
         "SELECT q.n::varchar AS a FROM (SELECT id, meta.* FROM s.ev) q",
     ],
 )
-async def test_a_view_shows_no_field_of_a_column_hidden_from_its_reader(monkeypatch, body):
-    """A view's body may read the column, which its select lists give as NULL: a name read of
-    that NULL as of a struct's fields is refused, by governance or by the engine."""
+async def test_a_view_of_a_field_of_a_column_its_reader_is_not_served_is_refused(monkeypatch, body):
     state = _served(None, meta_for="owner")
     state.view_sql_map = {"s.said": body}
     monkeypatch.setattr(app_mod, "state", state, raising=False)
-    try:
-        shown = _on_duckdb(await _for_duckdb("SELECT v.a FROM s.said v"))
-    except (PermissionError, duckdb.BinderException):
-        return
-    assert shown == [(None,), (None,)]
+    with pytest.raises(PermissionError, match="V003"):
+        await _pipeline.govern_statement("SELECT v.a FROM s.said v", "analyst")
 
 
 @pytest.mark.asyncio
@@ -251,6 +246,144 @@ async def test_the_fields_of_a_masked_column_are_read_from_its_mask(monkeypatch,
     (relation,) = relations(governed.tree)
     assert list(relation.columns) == ["meta"]
     assert relation.columns["meta"].find(exp.Column) is None
+
+
+# -- an alias that is a struct column's name ----------------------------------------------------------
+
+#: Struct columns of ``ev`` with a field ``id``, as the tables have a column ``id``.
+_STRUCTS = ("meta", "sec", "e", "z")
+_FIELDS_OF = {"meta": 70, "sec": 1110, "e": 80, "z": 90}
+
+
+def _named_alike(served: set[str], view: str | None, rule: str | None):
+    state = _served(rule)
+    state.tables[0] = _table(
+        _EV,
+        "ev",
+        [
+            _col("id"),
+            _col("note", "varchar"),
+            *(_col(c, "json", "analyst" if c in served else "owner") for c in _STRUCTS),
+        ],
+    )
+    state.tables[2] = _table(_SAID, "said", [_col("id"), _col("kind", "varchar")])
+    state.view_sql_map = {} if view is None else {"s.said": view}
+    return state
+
+
+@pytest.fixture
+def structs_with_an_id():
+    kinds = ", ".join(f"{c} Tuple(k String, id Int32)" for c in _STRUCTS)
+    rows = ", ".join(
+        f"({i}, 'x{i}', " + ", ".join(f"('{c}{i}', {_FIELDS_OF[c] + i})" for c in _STRUCTS) + ")"
+        for i in (1, 2, 3)
+    )
+    with Session() as engine:
+        for statement in (
+            "CREATE DATABASE s ENGINE = Memory",
+            f"CREATE TABLE s.ev(id Int32, note String, {kinds}) ENGINE = Memory",
+            f"INSERT INTO s.ev VALUES {rows}",
+            "CREATE TABLE s.zones(id Int32, kind String) ENGINE = Memory",
+            "INSERT INTO s.zones VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+        ):
+            engine.query(statement)
+        try:
+            yield engine
+        finally:
+            engine.query("DROP DATABASE IF EXISTS s")
+
+
+_EVERY_ID = ["1", "2", "3"]
+_NOT_SERVED: set[str] = set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sql", "served", "view", "rule", "rows"),
+    [
+        (
+            "SELECT * FROM s.said v",
+            _NOT_SERVED,
+            "SELECT sec.* FROM s.zones sec JOIN s.ev e ON e.id = sec.id",
+            None,
+            ["1\ta", "2\tb", "3\tc"],
+        ),
+        (
+            "SELECT v.id FROM s.said v",
+            _NOT_SERVED,
+            "SELECT sec.id FROM s.ev e JOIN s.zones sec USING (id)",
+            None,
+            _EVERY_ID,
+        ),
+        ("SELECT v.id FROM s.said v", _NOT_SERVED, "SELECT e.id FROM s.ev e", None, _EVERY_ID),
+        ("SELECT max(meta.id) FROM s.ev meta", {"meta"}, None, "note = 'x1'", ["1"]),
+        ("SELECT e.id FROM s.ev e WHERE e.id < 3", {"e"}, None, None, ["1", "2"]),
+        (
+            "SELECT z.id FROM s.zones z JOIN s.ev e ON z.id = e.id",
+            {"e", "z"},
+            None,
+            None,
+            _EVERY_ID,
+        ),
+        # A field of that name read in another statement keeps it for no relation of this one.
+        (
+            "SELECT 'm', meta.id FROM s.ev meta UNION ALL SELECT meta.* FROM s.ev e",
+            {"meta"},
+            None,
+            None,
+            ["m\t1", "m\t2", "m\t3", "meta1\t71", "meta2\t72", "meta3\t73"],
+        ),
+    ],
+)
+async def test_clickhouse_reads_the_relation_an_alias_names(
+    monkeypatch, structs_with_an_id, sql, served, view, rule, rows
+):
+    monkeypatch.setattr(app_mod, "state", _named_alike(served, view, rule), raising=False)
+    governed = await _pipeline.govern_statement(sql, "analyst")
+    text = transpile.transpile(
+        lowered_to_physical(governed.tree.copy(), governed.ctx), "clickhouse", generated=False
+    )
+    answer = structs_with_an_id.query(text, "TabSeparated").bytes().decode()
+    assert sorted(answer.splitlines()) == rows
+
+
+_REL = "(SELECT e.id AS id, e.e AS e, e.meta AS meta FROM s.ev AS e)"
+
+
+@pytest.mark.parametrize(
+    ("sql", "outputs"),
+    [
+        (f"SELECT e.id FROM {_REL} AS e", {"id"}),
+        (f"SELECT E.id FROM {_REL} AS e", {"id"}),
+        (f"SELECT e.e.k FROM {_REL} AS e", {"e"}),
+        (f"SELECT s.e.id FROM {_REL} AS e", {"id"}),
+        (f"SELECT meta.id FROM {_REL} AS e JOIN zones AS meta ON meta.id = e.id", {"id"}),
+        (f"SELECT meta.* FROM {_REL} AS e JOIN zones AS meta ON meta.id = e.id", {"id"}),
+        (f"SELECT e.meta.k FROM {_REL} AS e JOIN zones AS meta ON true", {"meta"}),
+        # Where the column stands, no relation goes by the name.
+        (
+            f"SELECT e.id FROM {_REL} AS e JOIN zones AS z ON meta.k = 'a' JOIN b AS meta ON true",
+            {"id", "meta"},
+        ),
+        (f"SELECT meta.k FROM (SELECT meta.k FROM {_REL} AS e) AS q, zones AS meta", {"meta"}),
+        (
+            f"SELECT meta.x FROM zones AS meta JOIN (SELECT meta.* FROM {_REL} AS e) AS q ON true",
+            {"meta"},
+        ),
+        # A statement around it, or an item before a LATERAL one, does.
+        (f"SELECT 1 FROM zones AS meta WHERE EXISTS (SELECT meta.x FROM {_REL} AS e)", set()),
+        (f"SELECT 1 FROM zones AS meta, LATERAL (SELECT meta.x FROM {_REL} AS e) AS q", set()),
+        (f"SELECT q.x FROM {_REL} AS e, LATERAL (SELECT meta.k AS x) AS q", {"meta"}),
+        # Another statement's field is no read of this one's relation.
+        (f"SELECT e.id FROM {_REL} AS e UNION ALL SELECT meta.k FROM b", {"id"}),
+        (f"WITH q AS (SELECT meta.k FROM b) SELECT e.id FROM {_REL} AS e", {"id"}),
+        (f"SELECT meta.k FROM ({_REL} AS e JOIN zones AS z ON true) AS g", {"meta"}),
+    ],
+)
+def test_the_scope_settles_what_a_name_before_a_columns_last_part_is(sql, outputs):
+    tree = sqlglot.parse_one(sql, read="duckdb")
+    (relation,) = (r for r in relations(tree) if r.alias == "e")
+    assert read_outputs(tree, relation) == outputs
 
 
 # -- the outputs kept --------------------------------------------------------------------------------
