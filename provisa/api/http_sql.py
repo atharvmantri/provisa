@@ -352,7 +352,7 @@ async def observe(raw_request: Request) -> ObservedSql | None:
 def _check_plan(plan: Any, result: Any, state: Any, *, engines: bool = False) -> None:
     """Whether the request was one read on a PostgreSQL source's own connection, whose rows the
     encoder reads from libpq, or, with ``engines``, one the engine ran."""
-    from provisa.pgwire.served_plan import NOT_KEPT
+    from provisa.pgwire.served_plan import NOT_KEPT, tables_read
     from provisa.transpiler.router import Route
 
     kept_reads.check_answer(plan, cached=False, probed=True, sessions=True)
@@ -364,6 +364,11 @@ def _check_plan(plan: Any, result: Any, state: Any, *, engines: bool = False) ->
         or "provisa-admin" in (plan.sources or ())
     ):
         raise kept_reads.Pythons(f"its route is {plan.route}, its source {plan.source_id}")
+    hot = state.hot_manager if on_engine else None
+    if hot is not None and hot.held_or_loading(tables_read(plan)):
+        # REQ-236: SQL the engine runs is answered from the rows held hot of a small table. The
+        # read that has them loaded is not given them, and kept it never would be.
+        raise kept_reads.Pythons("a table it reads is held in memory for the engine's reads")
     # What a front checks of itself or the adapter judges on each request; pgwire's kept plans,
     # which nothing judges, hold none of them.
     judged = {"auto_deliver", "engine_landing", "replicas_read", "reads_session"}

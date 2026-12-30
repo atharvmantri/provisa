@@ -39,6 +39,7 @@ import sqlglot
 from provisa.api import http_sql, kept_reads
 from provisa.api.data import endpoint_dev
 from provisa.api.json_response import dumps
+from provisa.cache.hot_tables import HotTableManager
 from provisa.executor.drivers.duckdb_arrow import (
     LOSSLESS_ARROW,
     engine_rows,
@@ -51,6 +52,7 @@ from provisa.transpiler.router import CODE_SOURCES, Route
 from tests import source_login
 from tests.embedded_pg import PASSWORD, ROLE
 from tests.helpers import stand_in_plan
+from tests.hot_rows import ProcessMarks
 from tests.integration.worker_boot_harness import WorkerBoot, _config, kept_reads_settled
 from tests.unit import test_http_graphql_adapter as graphql
 from tests.unit.test_duckdb_arrow_rows import _SHAPES, _VALUES
@@ -699,11 +701,42 @@ def test_an_engine_read_is_kept_for_sql_and_no_other_statement_front(monkeypatch
     state = SimpleNamespace(
         source_types={"code": next(iter(CODE_SOURCES))},
         federation_engine=SimpleNamespace(kept_line=lambda: None, keeps_reads=True),
+        hot_manager=None,
     )
     with pytest.raises(kept_reads.Pythons, match="its route is"):
         http_sql._check_plan(plan, None, state)
     result = SimpleNamespace(libpq_columns=None)
     with pytest.raises(kept_reads.Pythons, match="a code source's sidecar"):
+        http_sql._check_plan(plan, result, state, engines=True)
+
+
+@pytest.mark.parametrize("place", ["tables", "promoting", "too_large"])
+def test_sql_on_the_engine_is_kept_of_no_table_held_in_memory(monkeypatch, place):
+    """REQ-236: its next answer is of the rows held. A table found too large is never held."""
+    monkeypatch.setattr("provisa.pgwire._pipeline.wakes_engine", lambda state: False)
+    hot = HotTableManager(None, auto_threshold=100, max_rows=100, marks=ProcessMarks())
+    held = getattr(hot._place(), place)
+    held.update({7: None}) if isinstance(held, dict) else held.add(7)
+    plan = stand_in_plan(
+        route=Route.ENGINE,
+        shared=True,
+        replicas_by_facts=[],
+        sources=["s"],
+        source_id=None,
+        table_ids=[3, 7],
+        read_table_ids=None,
+        views_expanded=None,
+    )
+    state = SimpleNamespace(
+        source_types={"s": "postgresql"},
+        federation_engine=SimpleNamespace(kept_line=lambda: None, keeps_reads=True),
+        hot_manager=hot,
+    )
+    result = SimpleNamespace(libpq_columns=None)
+    if place == "too_large":
+        http_sql._check_plan(plan, result, state, engines=True)
+        return
+    with pytest.raises(kept_reads.Pythons, match="held in memory for the engine's reads"):
         http_sql._check_plan(plan, result, state, engines=True)
 
 
