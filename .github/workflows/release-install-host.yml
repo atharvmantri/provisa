@@ -162,7 +162,7 @@ jobs:
       # installed offline from those wheels proves the set complete and names, through the
       # installed provisa's own wheel_requirements, the DuckDB extension wheels the install's
       # stage command fetches: provisa-duckdb-ext's parts from the run's own
-      # wheels, the core extensions' third-party projects from PyPI.
+      # wheels.
       - name: Fetch the third-party wheels the run's wheels need
         run: |
           set -euo pipefail

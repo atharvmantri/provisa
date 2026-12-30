@@ -32,7 +32,7 @@ import pytest
 
 from provisa.federation import duckdb_extensions
 from provisa.federation.duckdb_extensions import (
-    CORE_EXTENSION_WHEELS,
+    CORE_EXTENSIONS,
     EXT_PACKAGE_RELEASE,
     MANIFEST,
     StagedManifestMissing,
@@ -83,7 +83,7 @@ def _source(source_type: str, **fields):
 
 
 def _fake_bundle(tmp_path, names) -> list[Path]:
-    """The wheels the package index serves: a part with ``names``, and the core wheels."""
+    """The wheel the package index serves: a part with ``names`` and every required extension."""
     ver, plat = _version_platform()
     wheels = tmp_path / "wheels"
     wheels.mkdir()
@@ -91,7 +91,7 @@ def _fake_bundle(tmp_path, names) -> list[Path]:
     qf = f"{prefix}/repositories/query_farm"
     part = wheels / "provisa_duckdb_ext-0.3.0.1-py3-none-any.whl"
     with zipfile.ZipFile(part, "w") as wheel:
-        for name in names:
+        for name in (*CORE_EXTENSIONS, *names):
             wheel.writestr(f"{prefix}/{name}.duckdb_extension", "X")
             wheel.writestr(f"{prefix}/{name}.duckdb_extension.info", "I")
         for name in ("crypto", "airport"):
@@ -102,13 +102,7 @@ def _fake_bundle(tmp_path, names) -> list[Path]:
         wheel.writestr(f"{provisa}/postgres_scanner.duckdb_extension", "X")
         wheel.writestr(f"{provisa}/postgres_scanner.duckdb_extension.info", "I")
         wheel.writestr(f"{provisa}/provisa.duckdb_extension.repo.json", "{}")
-    found = [part]
-    for extension, package in CORE_EXTENSION_WHEELS.items():
-        path = wheels / f"{package}-2.0.0-py3-none-any.whl"
-        with zipfile.ZipFile(path, "w") as wheel:
-            wheel.writestr(f"{package}/extensions/{ver}/{extension}.duckdb_extension", "X")
-        found.append(path)
-    return found
+    return [part]
 
 
 def test_staging_writes_the_manifest_of_what_it_staged(tmp_path):
@@ -120,7 +114,7 @@ def test_staging_writes_the_manifest_of_what_it_staged(tmp_path):
         "platform": plat,
         "release": EXT_PACKAGE_RELEASE,
         "extensions": sorted(
-            {*CORE_EXTENSION_WHEELS, "mssql", "mongo", "crypto", "airport", "postgres_scanner"}
+            {*CORE_EXTENSIONS, "mssql", "mongo", "crypto", "airport", "postgres_scanner"}
         ),
     }
 

@@ -209,25 +209,41 @@ def test_the_parts_hold_every_extension_once_and_each_platform_fits():
         "firebird",
         "provisa_driver",
         "postgres_scanner",
+        "delta",
+        "iceberg",
+        "avro",
+        "azure",
+        "httpfs",
+        "sqlite_scanner",
+        "vss",
+        "inet",
     )
     assert len(set(collect.PRIORITY)) == len(collect.PRIORITY)
-    # Compressed bytes measured for DuckDB 2.0 from the publishers' .gz files, largest platform.
+    # Compressed bytes measured for DuckDB 2.0.1 from the publishers' .gz files, largest platform.
     linux_amd64 = {
-        "mssql": 20712503,
-        "snowflake": 16655074,
-        "bigquery": 33105376,
-        "mongo": 20775300,
-        "firebird": 16743763,
-        "crypto": 6553109,
-        "airport": 31106067,
+        "mssql": 21582592,
+        "snowflake": 16935125,
+        "bigquery": 33378505,
+        "mongo": 20775300,  # its 2.0.0 build: it has none for 2.0.1
+        "firebird": 17226126,
+        "crypto": 6428067,
+        "airport": 31076484,
+        "delta": 30582681,
+        "iceberg": 18420338,
+        "avro": 784363,
+        "azure": 8967772,
+        "httpfs": 8521226,
+        "sqlite_scanner": 17358677,
+        "vss": 16089630,
+        "inet": 4156644,
         # DuckDB's own build at the pinned commit; Provisa's patched build differs by a few lines.
-        "postgres_scanner": 18910802,
+        "postgres_scanner": 19427355,
         # The Rust driver of the engine's kept reads (REQ-2404), as built on macOS arm64.
         "provisa_driver": 336_352,
     }
     budget = collect.MAX_WHEEL_BYTES - collect.HEADROOM_BYTES
     for part in collect.PARTS:
-        assert sum(linux_amd64.get(name, 0) for name in part) < budget
+        assert sum(linux_amd64[name] for name in part) < budget
 
 
 def test_the_part_count_is_the_one_the_stage_command_fetches():

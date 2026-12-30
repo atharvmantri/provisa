@@ -1,12 +1,10 @@
 name: Build DuckDB Extensions
 
 # Family A: mirror the DuckDB extensions provisa-duckdb-ext carries (derived from the connector defs)
-# for the pinned DuckDB version, per platform, and prove each LOADs. No compilation — these are the
-# official community builds and Query.Farm's crypto and airport, pinned + collected into a self-hostable repo
-# layout for offline installs. Contrast build-pg-extensions.yml (Family B: native PG .so/.dylib we
-# compile). TEMPORARY for DuckDB 2.0 (REQ-1142 amendment, TEMPORARY EXTENSION SOURCES FOR DUCKDB 2.0):
-# the core extensions (postgres_scanner, httpfs, sqlite_scanner, iceberg, azure, delta, avro) come from the
-# third-party per-extension PyPI wheels the embedded extra pins, so they are not mirrored here.
+# for the pinned DuckDB version, per platform, and prove each LOADs. No compilation — these are DuckDB's
+# own core builds, the official community builds and Query.Farm's crypto and airport, pinned + collected
+# into a self-hostable repo layout for offline installs. Contrast build-pg-extensions.yml (Family B:
+# native PG .so/.dylib we compile).
 #
 # Family A's one compiled member: postgres_scanner, which Provisa builds itself from duckdb-postgres at
 # the commit DuckDB pins, with Provisa's patches applied (packaging/duckdb-ext/postgres_scanner/: the
@@ -32,6 +30,13 @@ on:
         description: >-
           Build, sign and publish the extensions Provisa patches (packaging/duckdb-ext/*/pin.json)
           as the releases their pins name, before mirroring. Once per pin or patch change.
+        type: boolean
+        default: false
+      pypi:
+        description: >-
+          Upload the wheels to PyPI, for a DuckDB or extension change that must be on the index
+          before a release: a checkout and every CI job stage from it. A version PyPI already
+          holds fails the upload.
         type: boolean
         default: false
   # A release dry run builds the wheels in its own run (release-prebuilt.yml, duckdb-extensions):
@@ -367,8 +372,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Nothing is staged: the extensions of a new DuckDB are on no index until this workflow has
+      # built them, and the mirror installs into its own scratch directory.
       - name: Set up Python
         uses: ./.github/actions/setup-python
+        with:
+          stage: "false"
 
       # packaging/duckdb-ext/pyproject.toml is the source of truth for the DuckDB version these blobs
       # are built for. The root lock resolves duckdb through the PUBLISHED provisa-duckdb-ext, so a
@@ -396,7 +405,7 @@ jobs:
           RUSTC="$(rustc --print sysroot)/bin/rustc"
           echo "PROVISA_DRIVER_RUSTC=docker run --rm --user $(id -u):$(id -g) -v $HOME:$HOME:ro -v $PWD:$PWD -v /tmp:/tmp -w $PWD $IMAGE $RUSTC" >> "$GITHUB_ENV"
 
-      # Community from DuckDB's community repository; crypto and airport from Query.Farm's (query_farm,
+      # The core ones from DuckDB's core repository, community from its community one; crypto and airport from Query.Farm's (query_farm,
       # https://duckdb-extensions.query.farm -- DuckDB 2.0 loads them from nowhere else), kept in DuckDB's
       # repositories/query_farm/ layout so the runtime LOADs it offline from the staged copy.
       - name: Mirror + prove-load DuckDB extensions
@@ -564,3 +573,36 @@ jobs:
           path: dist-ext/
           # A release publishes its dry run's: kept while it waits on its known issues.
           retention-days: 5
+
+  # PyPI outside a release, under the pypi input alone. Only a dispatch of this workflow can: PyPI
+  # refuses a trusted-publisher token issued to a reusable workflow, and workflow_call has no such
+  # input. A release uploads its own run's wheels (build-dmg.yml publish-pypi), skipping these.
+  pypi:
+    name: Publish provisa-duckdb-ext to PyPI
+    needs: wheel
+    if: ${{ inputs.pypi == true && !cancelled() && needs.wheel.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # The digest check (scripts/ci) only: this job holds the OIDC token, and runs nothing else.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci
+
+      - name: Download the wheels and their recorded SHA-256
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "{provisa-duckdb-ext-wheels,provisa-duckdb-ext-wheels-sha256}"
+          path: staged/
+
+      - name: Check each wheel against its recorded SHA-256
+        run: python3 scripts/ci/stage_local_registries.py collect --staged staged --out dist
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          attestations: true

@@ -196,6 +196,22 @@ def from_wheel(
     return found[0], found[1]
 
 
+def _write_anchor(
+    trust: dict[str, object],  # object-ok: the anchor's JSON
+    repositories: Path,
+) -> None:
+    """Write ``trust`` as the ``provisa`` anchor of ``repositories``, keeping the keys the one there
+    holds. A machine's DuckDB versions share that directory, and each release is signed with a key
+    of its own: without the earlier key, the build staged for another DuckDB no longer loads."""
+    repositories.mkdir(parents=True, exist_ok=True)
+    path = repositories / ANCHOR
+    held = json.loads(path.read_text())["public_keys"] if path.is_file() else []
+    keys = trust["public_keys"]
+    assert isinstance(keys, list)
+    merged = {**trust, "public_keys": list(dict.fromkeys([*keys, *held]))}
+    path.write_text(json.dumps(merged, indent=1) + "\n")
+
+
 def stage_repository(
     extension: Path, anchor: Path, raw_version: str, platform: str, repositories: Path
 ) -> Path:
@@ -211,15 +227,14 @@ def stage_repository(
     if trust["name"] != REPOSITORY:
         raise ValueError(f"{anchor} is the anchor of {trust['name']}, not {REPOSITORY}")
     trust["url"] = root.as_posix()
-    repositories.mkdir(parents=True, exist_ok=True)
-    (repositories / ANCHOR).write_text(json.dumps(trust, indent=1) + "\n")
+    _write_anchor(trust, repositories)
     return root
 
 
 def restore_anchor(anchor: Path, repositories: Path) -> None:
     """Put the release's own trust anchor back in ``repositories`` once the extension is installed:
     the local directory :func:`stage_repository` pointed it at is gone, and a LOAD needs only the key."""
-    shutil.copy(anchor, repositories / ANCHOR)
+    _write_anchor(json.loads(anchor.read_text()), repositories)
 
 
 def install_statements(name: str) -> list[str]:
