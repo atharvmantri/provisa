@@ -188,7 +188,7 @@ SCALARS: list[Callable[[random.Random], Any]] = [
     lambda r: dt.timedelta(days=r.randint(-9, 9), seconds=r.randint(0, 9), microseconds=_micros(r)),
     lambda r: relativedelta(months=r.randint(-20, 20), days=3),
     lambda r: infinite_date(r.choice([1, -1])),
-    lambda r: infinite_timestamp(r.choice([1, -1])),
+    lambda r: infinite_timestamp(r.choice([1, -1]), aware=r.random() < 0.5),
     lambda _: Colour.PAIR,
     lambda _: Pet(name="rex", price=Decimal("1.5")),
     lambda _: {"one"},
