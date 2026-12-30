@@ -50,12 +50,19 @@ GENERATED = [
 
 @pytest.fixture(autouse=True)
 def _typed_views(monkeypatch):
-    from provisa.api.admin import _table_ops
+    from provisa.api.admin import _table_ops, schema_common, schema_mutation
 
     async def _typed(_conn: Any, _sql: str, columns: list) -> tuple[list, None]:
         return columns, None
 
     monkeypatch.setattr(_table_ops, "_ensure_view_column_types", _typed)
+
+    async def _unbuilt(*_a: Any, **_kw: Any) -> None:
+        return None
+
+    # The save is what is tested: there is no store here to build a materialized view into.
+    monkeypatch.setattr(schema_mutation, "_sync_view_mv", _unbuilt)
+    monkeypatch.setattr(schema_common, "activate_view_mv", _unbuilt)
 
 
 @pytest.mark.parametrize("stored, kind, named", GENERATED)
