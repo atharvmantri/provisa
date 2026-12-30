@@ -328,6 +328,7 @@ _NOT_ORG_SCHEMA_DDL = {
     "hive/fetch.py": "names CREATE TABLE in a comment",
     "mv/refresh.py": "a materialized view's target (data)",
     "mv/bitemporal.py": "a materialized view's target (data)",
+    "api/rest/neo4j_statements.py": "an export's index in the reader's own Neo4j",
     "pgwire/catalog_constraints.py": "pgwire's in-process catalog",
     "pgcatalog_core/pg17.py": "the PostgreSQL catalog core's in-process catalog",
     "pgcatalog_core/pg17_procs.py": "the PostgreSQL catalog core's in-process catalog",
