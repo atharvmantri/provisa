@@ -40,6 +40,7 @@ from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_gen import compile_query
 from provisa.core.parameter_binding import (
     ParameterByEqualityOnly,
+    ParameterConflict,
     ParameterRequired,
     ParameterWrongType,
     check_value,
@@ -473,6 +474,39 @@ def test_cypher_a_real_columns_parameter_keeps_its_comparators(compiled, graph, 
     bound = bind_parameters(sql, [], types, real={"_nf_customer_id": "customer_id"}).bound({})
     assert bound.nf_args == args
     assert 'n."customer_id"' in bound.sql
+
+
+def _orders(compiled, graph, condition: str, given: dict | None = None):
+    _, ctx = compiled
+    rest = f"WHERE {condition} RETURN n.name AS name"
+    sql, values = _translated(graph, "orders_by_customer", rest, given)
+    types = ctx.native_filter_columns[ORDERS]
+    real = {"_nf_customer_id": "customer_id"}
+    return bind_parameters(sql, values, types, real=real).bound({})
+
+
+@pytest.mark.parametrize(
+    "condition, given",
+    [
+        ("n.customerId IN [3, 4]", None),
+        ("n.customerId IN $ids", {"ids": [3, 4]}),
+        ("n.customerId = 3 OR n.customerId = 4", None),
+    ],
+)
+def test_cypher_several_values_of_a_real_columns_parameter_make_a_call_each(
+    compiled, graph, condition, given
+):
+    bound = _orders(compiled, graph, condition, given)
+    assert sorted(args["customer_id"] for _table, args in bound.reads.values()) == [3, 4]
+    assert bound.nf_args == {}
+    # The rows returned still meet the condition as written.
+    assert 'n."customer_id"' in bound.sql.split(" WHERE ")[-1]
+
+
+def test_cypher_two_values_at_once_of_a_real_columns_parameter_conflict(compiled, graph):
+    with pytest.raises(ParameterConflict) as refused:
+        _orders(compiled, graph, "n.customerId = 3 AND n.customerId = 4")
+    assert (refused.value.params["first"], refused.value.params["second"]) == ("3", "4")
 
 
 def test_cypher_written_from_sql_names_a_parameter_plainly(compiled, graph):
