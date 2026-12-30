@@ -1005,9 +1005,57 @@ async def own_grain(conn: "Connection", table_id: int) -> bool:
     return True
 
 
+class _Adopted(NamedTuple):
+    """A view a domain adopted an entity's records as, and what its Class is decided by."""
+
+    term_id: int | None  # the entity's term; None when the entity is no more
+    has_attributes: bool
+
+
+async def _adopted(conn: "Connection", table_id: int) -> _Adopted | None:
+    """The adoption ``table_id`` is (``registered_tables.golden_record``), or None for every other
+    table. REQ-2281 (amended 2026-12-29, ADOPTION ADMITS THE ENTITY TO THE MODEL): its Class is its
+    entity's term when the entity has attributes, and it has none otherwise (REQ-2141, ADOPTED
+    ENTITIES); neither its name nor its lineage decides it."""
+    marker = (
+        await conn.execute_core(
+            select(registered_tables.c.golden_record).where(registered_tables.c.id == table_id)
+        )
+    ).scalar_one()
+    if marker is None:
+        return None
+    term_id = (
+        await conn.execute_core(
+            select(entities.c.term_id).where(entities.c.name == marker["entity"])
+        )
+    ).scalar_one_or_none()
+    if term_id is None:
+        return _Adopted(None, False)
+    from provisa.entities.groundings import entity_attributes
+
+    return _Adopted(term_id, bool(await entity_attributes(conn, term_id)))
+
+
+async def _derive_adopted_class(conn: "Connection", table_id: int, adopted: _Adopted) -> int | None:
+    """Make adopted view ``table_id`` a table of its entity's Class (:func:`_adopted`). None when
+    the entity has no attributes, and when its term holds attribute columns of its own, which the
+    class_and_attribute finding reports (REQ-2141)."""
+    if adopted.term_id is None or not adopted.has_attributes:
+        return None
+    if await _non_key_refs(conn, adopted.term_id, also_grounding={table_id}):
+        return None
+    await conn.execute_core(
+        update(registered_tables)
+        .where(registered_tables.c.id == table_id)
+        .values(class_term_id=adopted.term_id, class_term_derived=True)
+    )
+    return adopted.term_id
+
+
 async def _unclassed_keyed(conn: "Connection", concept: str, domain: str) -> set[int]:
     """The keyed tables of ``concept`` in ``domain`` with no Class term: each derives the
-    concept's draft Class on its own sync (REQ-2141)."""
+    concept's draft Class on its own sync (REQ-2141). An adopted view is not one: its entity
+    decides its Class (:func:`_adopted`)."""
     rows = (
         await conn.execute_core(
             select(
@@ -1019,6 +1067,7 @@ async def _unclassed_keyed(conn: "Connection", concept: str, domain: str) -> set
             ).where(
                 registered_tables.c.domain_id == domain,
                 registered_tables.c.class_term_id.is_(None),
+                registered_tables.c.golden_record.is_(None),
             )
         )
     ).fetchall()
@@ -1045,6 +1094,9 @@ async def _derive_class(conn: "Connection", table_id: int, concept: str, domain:
     # an entity view.
     if await excluded_from_ontology(conn, table_id) or await library_table(conn, table_id):
         return None
+    adopted = await _adopted(conn, table_id)
+    if adopted is not None:
+        return await _derive_adopted_class(conn, table_id, adopted)
     held = await _derivation_target(conn, concept, domain)
     # REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): a table derived by lineage from columns
     # already grounded proposes no new term: it joins its concept's Class when there is one
@@ -1318,6 +1370,23 @@ async def _sync_refs(
                 .values(class_term_id=None, class_term_derived=False)
             )
             withdrawn.add(held_class)
+    # REQ-2281 (amended 2026-12-29): an adopted view leaves a Class the system gave it when its
+    # entity stands for another term or has no attributes any more; a person's stays.
+    adopted = None if left_out else await _adopted(conn, table_id)
+    if adopted is not None:
+        held_class = await _class_term_of(conn, table_id)
+        wanted_class = adopted.term_id if adopted.has_attributes else None
+        if (
+            held_class is not None
+            and held_class != wanted_class
+            and await _class_derived(conn, table_id)
+        ):
+            await conn.execute_core(
+                update(registered_tables)
+                .where(registered_tables.c.id == table_id)
+                .values(class_term_id=None, class_term_derived=False)
+            )
+            withdrawn.add(held_class)
     lineage = await lineage_terms(conn, table_id) if columns else {}
     if lineage:
         # REQ-1387 (amended 2026-12-10): a term a person grounded on a column keeps that ref on
@@ -1344,6 +1413,7 @@ async def _sync_refs(
         held_class = await _class_term_of(conn, table_id)
         if (
             held_class is not None
+            and adopted is None
             and await _derived_here_only(conn, table_id, held_class)
             and not await _term_curated(conn, held_class)
             and not await own_grain(conn, table_id)
@@ -4424,7 +4494,8 @@ async def role_conflicts(conn: "Connection") -> dict:
     - ``terms``: each Class holding column refs a Class may not -- refs other than its tables'
       primary keys and the key columns landing on it by name -- with its tables and those columns;
     - ``tables``: each keyed table with no Class term because its concept is already a Property
-      holding non-key refs, with that term and its columns.
+      holding non-key refs, with that term and its columns; for an adopted view, because its
+      entity's term is (:func:`_adopted`).
 
     Tables and columns are named as the logical model names them (:func:`table_label`): each
     table ``{table_id, name}``, each column ``{table_id, name}`` named domain.table.column."""
@@ -4456,6 +4527,7 @@ async def role_conflicts(conn: "Connection") -> dict:
                 registered_tables.c.class_name,
                 registered_tables.c.alias,
                 registered_tables.c.view_sql,
+                registered_tables.c.golden_record,
                 *_TABLE_ADDRESS,
             )
             .where(registered_tables.c.id.in_(keyed))
@@ -4471,8 +4543,13 @@ async def role_conflicts(conn: "Connection") -> dict:
     }
     tables = []
     for t in ungrounded:
-        concept = _concept(t)
-        term_id = by_name.get(concept)
+        adopted = None if t.golden_record is None else await _adopted(conn, t.id)
+        if adopted is None:
+            concept = _concept(t)
+            term_id = by_name.get(concept)
+        else:
+            term_id = adopted.term_id if adopted.has_attributes else None
+            concept = None if term_id is None else await term_name(conn, term_id)
         if term_id is None:
             continue
         columns = await reads.non_key(term_id, also_grounding=(t.id,))
