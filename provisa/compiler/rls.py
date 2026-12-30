@@ -1462,7 +1462,7 @@ def _refuse_listed_groups(rule: Rule) -> None:  # REQ-039, REQ-263
     for item in rule.find_all(exp.Subquery):
         if item.alias_column_names and is_join_group(item):
             raise RuleNameUnanswered(
-                f"Row rule: {item.alias!r} gives a parenthesised join a list of column names, "
+                f"Row rule: {relation_said(item)!r} gives a parenthesised join a list of column names, "
                 "which a rule cannot read. Give each table an alias instead, and name its columns "
                 "by it"
             )
