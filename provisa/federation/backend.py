@@ -1964,6 +1964,7 @@ class TrinoBackend(EngineBackend):
         from provisa.core.operator_floor import floor_setting
         from provisa.federation.attach_connection import catalog_mark
         from provisa.federation.attach_record import Made
+        from provisa.federation.bundled_duckdb import refuse_brotli_read_by
         from provisa.jdbc_source.attach import attach_type, attach_view
 
         record = attach_record_of(state)
@@ -1981,6 +1982,7 @@ class TrinoBackend(EngineBackend):
                 named = attach_type(source, self.engine)
                 if named is not None:
                     source = attach_view(source, named)
+                refuse_brotli_read_by(self.engine, source)
                 held = None if record is None else record.held(name)
                 if held is not None and held.made_at > made_at:
                     return  # made since from newer rows: never pointed back
