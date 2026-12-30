@@ -351,7 +351,7 @@ def test_dependencies_install_frozen_without_scripts_through_the_organisations_r
     ("runtime", "lockfile", "command"),
     [
         ("bun", "bun.lock", ["install", "--frozen-lockfile", "--ignore-scripts"]),
-        ("deno", "deno.lock", ["install", "--frozen"]),
+        ("deno", "deno.lock", ["install", "--frozen", "--lock=deno.lock"]),
     ],
 )
 def test_each_runtime_installs_frozen_from_its_own_lockfile(tmp_path, runtime, lockfile, command):
