@@ -242,9 +242,12 @@ _RESTRICTED = {
 @pytest.mark.parametrize("form", _SAME)
 async def test_it_answers_as_the_joins_by_hand_and_as_cypher(engine, serve, form, rights):
     pattern, by_hand, cypher = _SAME[form]
-    st = serve(**_RESTRICTED[rights])
+    serve(**_RESTRICTED[rights])
     answered = await _answer(engine, _graph(pattern))
     assert answered == await _answer(engine, by_hand)
+    # Cypher's rows are what is compared here, so its joins are not held to the registered ones: a
+    # hop read either way within one table, or against its arrow, joins on more than their keys.
+    st = serve(**_RESTRICTED[rights], capabilities=("full_results", "ignore_relationships"))
     assert answered == await _answer(engine, _cypher(cypher, st))
     if "against" not in form and "at the end" not in form:
         assert answered[1]
@@ -395,6 +398,24 @@ async def test_a_name_withheld_is_refused_as_a_name_that_is_not_there(serve):
 
 
 @pytest.mark.asyncio
+async def test_a_relationship_through_a_junction_withheld_is_not_followed(engine, serve):
+    """By name it is refused as one never registered; unnamed, it is no edge the pattern finds."""
+    every = {name for name, _kind, _alias in model.TABLES[PURCHASES][3]}
+    serve(hidden={PURCHASES: every})
+    with pytest.raises(GraphTableRefused, match="purchased names no registered relationship"):
+        await _pipeline._govern_and_route(
+            _graph("(c IS sales.customers)-[IS purchased]->(x) COLUMNS (c.name)"), ROLE
+        )
+    unnamed = _graph("(c IS sales.customers)-[]->(x IS products) COLUMNS (c.name)")
+    assert (await _answer(engine, unnamed))[1] == []
+    serve(hidden={PURCHASES: {"qty"}})
+    with pytest.raises(GraphTableRefused, match="p has no property qty"):
+        await _pipeline._govern_and_route(
+            _graph("(c IS sales.customers)-[p IS purchased]->(x) COLUMNS (p.qty)"), ROLE
+        )
+
+
+@pytest.mark.asyncio
 async def test_no_label_reaches_only_what_the_role_may_read(engine, serve):
     serve(domain_access=("crm",))
     names, rows = await _answer(engine, _graph("(n) COLUMNS (n.name)"))
@@ -454,13 +475,12 @@ def test_governance_refuses_one_it_is_handed():
 async def test_a_saved_view_holds_the_joins_it_stands_for(engine, serve, materialize):
     from provisa.api.admin._table_ops import write_out_pivots
 
-    st = serve()
+    serve()
     defined = _graph(f"{_PLACED} COLUMNS (o.id, c.name)")
     saved = SimpleNamespace(view_sql=defined, table_name="placed", materialize=materialize)
     assert await write_out_pivots(None, saved) is None
     assert "GRAPH_TABLE" not in saved.view_sql
     assert await _answer(engine, saved.view_sql) == await _answer(engine, defined)
-    st.view_sql_map["sales.placed"] = saved.view_sql
 
     refused = SimpleNamespace(
         view_sql=_graph("(p IS nope) COLUMNS (p.id)"), table_name="placed", materialize=materialize
