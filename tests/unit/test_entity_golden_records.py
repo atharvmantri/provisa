@@ -447,7 +447,17 @@ async def test_the_refresh_that_first_builds_the_hub_builds_its_golden_records(
     assert built == ["views.golden_party"]
 
 
-async def test_a_column_kept_for_what_uses_it_is_named_with_its_users(adopting):
+@pytest.mark.parametrize("reads_it, used_by, others", [(True, ["fax_book"], 0), (False, [], 1)])
+async def test_a_column_kept_for_what_uses_it_is_named_with_its_users(
+    adopting, monkeypatch, reads_it, used_by, others
+):
+    """Named to a caller who reads the view using it, counted to one who does not."""
+    from provisa.api.admin.catalog_scope import CatalogScope
+
+    scope = CatalogScope(
+        whole=reads_it, reach=frozenset(), served={}, governance=False, role="adopter"
+    )
+    monkeypatch.setattr("provisa.api.admin.catalog_scope.catalog_scope", lambda _info: scope)
     db = appmod.state.model_db
     assert db is not None
     columns = [
@@ -467,6 +477,4 @@ async def test_a_column_kept_for_what_uses_it_is_named_with_its_users(adopting):
         )
     [view] = (await router.golden_records(_request("adopter"), "party"))["views"]
     [kept] = view["kept"]
-    assert kept["column"] == "fax"
-    # Named to a caller who reads the view using it, counted to one who does not.
-    assert (kept["used_by"], kept["others"]) in ((["fax_book"], 0), ([], 1))
+    assert kept == {"column": "fax", "used_by": used_by, "others": others}
