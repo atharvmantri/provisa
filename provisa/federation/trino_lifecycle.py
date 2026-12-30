@@ -607,17 +607,36 @@ class TooManyStages(ReadRefused):  # REQ-778, REQ-603
         self.params = {}
 
 
+class NestedTooDeep(ReadRefused):  # REQ-778, REQ-348
+    """A statement nested deeper than Trino can plan. It writes a recursive walk out to its hop
+    limit, one level a hop, and a walk with no limit to the maximum depth."""
+
+    code = "cypher.nested_too_deep"
+    status = 400
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The query is nested too deeply for this engine to plan. Each hop of a path adds a "
+            "level: give the path a hop limit, or a lower one"
+        )
+        self.params = {}
+
+
+_REFUSED_BY_NAME: dict[str, type[TooManyStages] | type[NestedTooDeep]] = {
+    "QUERY_HAS_TOO_MANY_STAGES": TooManyStages,
+    "STACK_OVERFLOW": NestedTooDeep,
+}
+
+
 def refusal_of(exc: Exception) -> ReadRefused | None:
     """What Trino cannot answer because of what it is, by the driver's error or the one a read
     through the proxy raises."""
     from provisa.executor.errors import FederationError
 
-    if (
-        isinstance(exc, (trino.exceptions.TrinoQueryError, FederationError))
-        and exc.error_name == "QUERY_HAS_TOO_MANY_STAGES"
-    ):
-        return TooManyStages()
-    return None
+    if not isinstance(exc, (trino.exceptions.TrinoQueryError, FederationError)):
+        return None
+    refused = _REFUSED_BY_NAME.get(exc.error_name or "")
+    return refused() if refused is not None else None
 
 
 # -- error classification (was cypher/neo4j `trino.exceptions` isinstance checks) --------------

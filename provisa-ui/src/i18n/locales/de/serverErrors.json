@@ -762,6 +762,7 @@
       "undefined_variable_property": "{{clause}} liest {{variable}}, aber nichts in der Anweisung bindet diese Variable: Eine Variable wird durch ein MATCH-Muster, WITH, UNWIND oder CALL gebunden. Hier gebunden: {{bound}}. Meinten Sie {{suggestion}}? {{owner}} ist an :{{label}} gebunden, das eine Eigenschaft {{variable}} hat.",
       "undefined_variable_properties": "{{clause}} liest {{variable}}, aber nichts in der Anweisung bindet diese Variable: Eine Variable wird durch ein MATCH-Muster, WITH, UNWIND oder CALL gebunden. Hier gebunden: {{bound}}. Meinten Sie {{suggestions}}? Jede ist an ein Label mit einer Eigenschaft {{variable}} gebunden.",
       "non_finite_number": "Die Antwort enthält eine Zahl, die JSON nicht darstellen kann: {{column}} ist {{value}}.",
+      "nested_too_deep": "Die Abfrage ist zu tief verschachtelt, als dass diese Engine sie planen könnte. Jeder Hop eines Pfads fügt eine Ebene hinzu: Geben Sie dem Pfad ein Hop-Limit oder ein niedrigeres.",
       "too_many_stages": "Die Abfrage hat mehr Stufen, als diese Engine in einer Abfrage ausführt. Jeder Hop eines Pfads fügt Stufen hinzu: Geben Sie dem Pfad ein niedrigeres Hop-Limit oder nennen Sie weniger Beziehungstypen.",
       "try_cast_needs_postgres_16": "toInteger, toFloat und toBoolean für einen Wert, der sich möglicherweise nicht umwandeln lässt, erfordern auf dieser Engine PostgreSQL 16 oder neuer.",
       "relationship_unread": "Eine Beziehung konnte nicht gelesen werden, daher werden ihre Kanten nicht angezeigt: {{statement}}: {{reason}}",

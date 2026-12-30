@@ -117,6 +117,7 @@ def client_failure(exc: BaseException, engine: Any) -> tuple[str, str] | None:
 
     from provisa.bolt.databases import DatabaseCommandError
     from provisa.bolt.fulltext import FulltextCallFailed
+    from provisa.executor.errors import FederationError
 
     if isinstance(exc, FulltextCallFailed):
         # REQ-2167: a full-text procedure call Neo4j fails, with Neo4j's code.
@@ -126,16 +127,20 @@ def client_failure(exc: BaseException, engine: Any) -> tuple[str, str] | None:
         return _BOLT_CODE_FOR_STATUS.get(exc.status_code, ARGUMENT_ERROR), str(exc.detail)
     if isinstance(exc, DatabaseCommandError):
         return exc.code, str(exc)
-    refused = engine.refusal_of(exc) if isinstance(exc, Exception) else None
-    if refused is not None:
-        # What the engine cannot answer because of what it is, said by name (REQ-778): before the
-        # table, which holds the error a read through Trino's proxy raises.
-        return STATEMENT_REFUSED, str(refused)
+    if isinstance(exc, FederationError):
+        # The table holds the error a read through Trino's proxy raises: the engine is asked first.
+        refused = engine.refusal_of(exc)
+        if refused is not None:
+            return STATEMENT_REFUSED, str(refused)
     for classes, code in _table():
         if isinstance(exc, classes):
             return code, _message(exc)
     if not isinstance(exc, Exception):
         return None
+    refused = engine.refusal_of(exc)
+    if refused is not None:
+        # What the engine cannot answer because of what it is, said by name (REQ-778).
+        return STATEMENT_REFUSED, str(refused)
     if engine.classify_error(exc) is not None:
         # The engine refused the statement, or could not be reached for it: HTTP's 400 and
         # 503, each in the engine's own words.
