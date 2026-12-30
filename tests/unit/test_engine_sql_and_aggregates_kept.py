@@ -162,7 +162,12 @@ def _launched(postgres: Any, engine: str) -> Iterator[WorkerBoot]:
     config = _config("127.0.0.1", postgres.port, database)
     sales = config["sources"][0]
     fares = {**sales, "id": "fares-pg", "gql_naming_convention": "hasura-default"}
-    env = {"PROVISA_REDIRECT_ENABLED": "false", "PROVISA_SOURCE_INDEXES_MINUTES": "1440"}
+    env = {
+        "PROVISA_REDIRECT_ENABLED": "false",
+        "PROVISA_SOURCE_INDEXES_MINUTES": "1440",
+        # More than one batch: an aggregate's one row is no fewer for it.
+        "PROVISA_DEFAULT_ROW_LIMIT": "100000",
+    }
     if engine == "pg":
         env["PROVISA_ENGINE_URL"] = env["PROVISA_MATERIALIZE_URL"] = postgres.dsn(database)
     boot = WorkerBoot(
@@ -234,7 +239,9 @@ def _launched(postgres: Any, engine: str) -> Iterator[WorkerBoot]:
         kept_reads_settled(boot)
         yield boot
     finally:
-        print(boot.log_text()[-6000:])
+        said = boot.log_text()
+        print(*sorted({s for s in said.splitlines() if " is not kept: " in s}), sep="\n")
+        print(said[-3000:])
         boot.cleanup()
         boot.drop_database()
 
@@ -331,13 +338,8 @@ AGGREGATES: dict[str, tuple[str, dict[str, Any] | None]] = {
         "{ aggregate { count sum { fare } } } }",
         {"n": 2},
     ),
-    "of a table read at its source": (
-        '{ live_trips_aggregate(where: {zone: {name: {_eq: "north"}}}) '
-        "{ aggregate { count sum { fare } } } }",
-        None,
-    ),
-    "with its rows": (
-        "{ trips_aggregate(order_by: {id: asc}) { aggregate { count } nodes { id fare } } }",
+    "of no row": (
+        "{ trips_aggregate(where: {id: {_gt: 99}}) { aggregate { count sum { fare } max { id } } } }",
         None,
     ),
 }
@@ -393,6 +395,13 @@ def test_each_kind_of_value_is_written_as_python_writes_it(on, kind):
     served = _state(on.boot)["served"]
     assert _ask(on.boot, sql) == pythons
     print(f"{on.engine}: {kind}: kept: {_state(on.boot)['served'] > served}: {pythons.body!r}")
+
+
+def test_an_aggregate_with_its_rows_is_pythons(on):
+    """As on every source: it is no streamed read."""
+    query = "{ trips_aggregate(order_by: {id: asc}) { aggregate { count } nodes { id fare } } }"
+    pythons = graphql._ask(on.boot, query, **_PYTHONS)
+    assert _never_kept(on.boot, query, ask=graphql._ask) == pythons
 
 
 def test_a_parameters_other_values_are_answered_from_the_same_read(on):

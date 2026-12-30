@@ -2506,7 +2506,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         Databricks view, which is pointed at its table's snapshot before each statement
         (:meth:`refresh_live_relations`)."""
         most = _stated_bound(statement)
-        if (most is None or most > _STREAM_BATCH_ROWS) and not _of_one_row(statement):
+        if most is None or most > _STREAM_BATCH_ROWS:
             return False
         with self._dbx_lock:
             lowered = statement.text.lower()
