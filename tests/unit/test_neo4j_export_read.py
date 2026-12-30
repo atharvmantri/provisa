@@ -235,7 +235,11 @@ def test_the_script_holds_the_statements_the_server_is_sent(server, neo4j):
         ("CALL db.labels()", 400, "cypher.export_no_graph"),
         ("MATCH (n:Trips) WHERE n.zone = 'none' RETURN n", 400, "cypher.export_empty"),
         ("CREATE (n:Kept {name: 'x'}) RETURN n", 400, "cypher.export_writes"),
-        ("MATCH (a:Trips), (b:Trips) RETURN a, b", 413, "cypher.export_over_limit"),
+        (
+            "MATCH (a:Trips), (b:Trips) WHERE a.id <> b.id RETURN a, b",
+            413,
+            "cypher.export_over_limit",
+        ),
     ],
 )
 def test_what_cannot_be_exported_is_refused_with_the_reason(
@@ -352,25 +356,28 @@ def test_the_session_is_exported_with_the_model_nodes_it_touches(server, neo4j, 
         if text in given
     }
     assert len(nodes) == len(by_text) == 6, nodes
-    assert by_text['"g"'].startswith(":Gizmo SET n:Extra")
+    assert by_text['"g"'].startswith(":`Gizmo` SET n:`Extra`")
     assert by_text['"bare"'].startswith(" SET")
     # A model node is known by its own label, as an export of the model writes it.
-    assert ":Flagged" in by_text['"z1"'] and not by_text['"z1"'].startswith(":Flagged")
+    assert ":`Flagged`" in by_text['"z1"'] and not by_text['"z1"'].startswith(":`Flagged`")
     assert '"noted"' in by_text['"z2"']
     related = _related(neo4j)
     assert len(related) == 2, related
-    assert sum(":NEXT" in r and "1" in r for r in related) == 1
-    assert sum(":ABOUT" in r and "2" in r for r in related) == 1
+    assert sum(":`NEXT`" in r and "1" in r for r in related) == 1
+    assert sum(":`ABOUT`" in r and "2" in r for r in related) == 1
 
 
 def test_a_node_read_by_a_session_label_and_by_its_own_is_one_node(server, neo4j, session):
     _cypher(server, "MATCH (t:Trips) WHERE t.id = 1 SET t:Flagged")
-    asked = _query("MATCH (f:Flagged) MATCH (f2:Trips)-[r]->(:Orders) WHERE f2.id = 1 RETURN f, r")
+    asked = _query(
+        "MATCH (f:Flagged) MATCH (f2:Trips)-[r]->(:Orders) WHERE f2.id = f.id RETURN f, r"
+    )
     status, said = _export(server, neo4j, asked)
-    assert (status, said["imported"]) == (200, 3), said
+    assert status == 200, said
+    assert said["imported"] == 3
     (related,) = _related(neo4j)
-    assert ":Flagged" not in related
-    assert sum(":Flagged" in given for _, given in _merged(neo4j).values()) == 1
+    assert ":`Flagged`" not in related
+    assert sum(":`Flagged`" in given for _, given in _merged(neo4j).values()) == 1
 
 
 def test_a_query_is_read_as_its_session_sees_it(server, neo4j, session):
@@ -378,7 +385,7 @@ def test_a_query_is_read_as_its_session_sees_it(server, neo4j, session):
     status, said = _export(server, neo4j, _query("MATCH (g:Gizmo) RETURN g"))
     assert (status, said["imported"]) == (200, 1), said
     ((named, _),) = _merged(neo4j).values()
-    assert named == ":Gizmo"
+    assert named == ":`Gizmo`"
 
 
 def test_the_session_is_read_as_the_role(server, neo4j, session):
