@@ -60,6 +60,7 @@ from provisa.compiler.rls import (
     name_tables_as_registered,
     names_held,
     own_names,
+    own_relations_reserved,
     qualified_filter,
     row_names,
     written_as_said,
@@ -3880,6 +3881,8 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
     rule = rule_as_applied(rule, gov_ctx)
     # REQ-1676: each qualifier, and each bare name (a whole row of the table), as written.
     names = own_names(names_held(gov_ctx.table_map, tid), rule)
+    # REQ-039: a read and a write bind a rule's names alike, before the row's take ``alias``.
+    rule = own_relations_reserved(rule)
     column_types = {name: dtype for name, dtype in gov_ctx.all_columns.get(tid, [])}
 
     # REQ-263: a table the rule reads, however it reaches it, holds only its stored columns ...
