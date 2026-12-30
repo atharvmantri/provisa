@@ -214,7 +214,7 @@ def test_a_file_pattern_reads_only_inside_its_source(served):
     if srv._engine == "duckdb":
         # The source's other table is read as before, and the pattern put right is too.
         _wait_ids(srv, "kept", [1, 2])
-    saved = _save(srv, {"live": ("a_*.csv", {}), "copied": ("a_1.csv", copy)})
+    saved = _save(srv, {"live": ("a_*.csv", {}), "copied": ("a_1*.csv", copy)})
     assert all(o["success"] for o in saved.values()), saved
     if srv._engine == "duckdb":
         _wait_ids(srv, "live", [1, 2])
