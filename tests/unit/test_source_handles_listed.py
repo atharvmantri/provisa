@@ -81,7 +81,7 @@ _AS_IT_STANDS = {
     ),
     ("api/admin/schema_query.py", "available_functions", "the Sources page lists routines"),
     ("api/admin/schema_query.py", "available_schemas", "the Sources page lists schemas"),
-    ("api/admin/schema_query.py", "offered_tables", "the Sources page lists tables"),
+    ("api/admin/schema_query.py", "_tables_as_listed", "the Sources page lists tables"),
     ("api/admin/table_search_router.py", "_candidates_live", "the Sources page lists tables"),
     ("api/app_loaders.py", "_read_source_enums", "the enum types it declares"),
     ("api/startup_seed.py", "_resolve_pk_from_sources", "the seed reads declared keys"),
