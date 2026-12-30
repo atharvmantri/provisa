@@ -260,21 +260,57 @@ def _fixed_part(pattern: str) -> list[str]:
     return list(takewhile(lambda part: not _glob.has_magic(part), pattern.split("/")))
 
 
+#: What the file adapter reads in a file's name as more than itself, besides ``.``, ``*`` and
+#: ``?``: it matches names with a regular expression it writes from the pattern.
+_ADAPTER_READS = frozenset("[](){}|+^$\\")
+
+
+def _adapter_names(base: str, pattern: str) -> list[str]:
+    """Every path under ``base``, relative to it, the file adapter may read for ``pattern``: it
+    lists the directory before the last separator -- the whole tree under it, when the pattern
+    holds ``**`` -- and matches names alone. A pattern whose name it reads another way than
+    :mod:`glob` does (:data:`_ADAPTER_READS`) is taken to match every name it lists."""
+    import os
+    from fnmatch import fnmatchcase
+
+    directory, _, name = pattern.rpartition("/")
+    top = os.path.join(base, directory)
+    if not os.path.isdir(top):
+        return []
+    if "**" in pattern:
+        listed = [os.path.join(at, n) for at, _dirs, names in os.walk(top) for n in names]
+    else:
+        listed = [os.path.join(top, n) for n in os.listdir(top)]
+    any_name = not _ADAPTER_READS.isdisjoint(name)
+    return [
+        os.path.relpath(path, base)
+        for path in listed
+        if any_name or fnmatchcase(os.path.basename(path), name)
+    ]
+
+
 def _require_no_link_out(base: str, file_glob: str, pattern: str) -> None:
-    """Every file ``pattern`` matches under the local directory ``base``, and the directory it
-    starts from, is inside ``base`` once its symbolic links are followed. The directory is
-    checked on its own and names starting with a dot are matched too: the file adapter lists the
-    directory whatever :mod:`glob` matches in it, and its ``*`` takes a leading dot."""
+    """Every file ``pattern`` matches under the local directory ``base``, here
+    (:mod:`glob`) or in the file adapter (:func:`_adapter_names`), and the directory it starts
+    from, is inside ``base`` once its symbolic links are followed."""
     import glob as _glob
     import os
 
     root = os.path.normcase(os.path.realpath(base))
-    found = _glob.glob(pattern, root_dir=base, recursive=True, include_hidden=True)
-    for name in (os.path.join("", *_fixed_part(pattern)), *found):
-        path = os.path.join(base, name)
-        real = os.path.normcase(os.path.realpath(path))
-        if real != root and not real.startswith(root.rstrip(os.sep) + os.sep):
-            raise FilePatternOutsideSource(file_glob, link=os.path.relpath(path, base))
+
+    def _inside(name: str) -> bool:
+        real = os.path.normcase(os.path.realpath(os.path.join(base, name)))
+        return real == root or real.startswith(root.rstrip(os.sep) + os.sep)
+
+    for form in dict.fromkeys((pattern, pattern.replace("\\", "/"))):
+        start = os.path.join("", *_fixed_part(form))
+        # The directory first: one that leads out is not listed.
+        if not _inside(start):
+            raise FilePatternOutsideSource(file_glob, link=start)
+        found = _glob.glob(form, root_dir=base, recursive=True, include_hidden=True)
+        for name in (*found, *sorted(_adapter_names(base, form))):
+            if not _inside(name):
+                raise FilePatternOutsideSource(file_glob, link=name)
 
 
 #: The transports whose folders may hold symbolic links, which their server follows.

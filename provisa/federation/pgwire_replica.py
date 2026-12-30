@@ -2090,9 +2090,12 @@ def _require_served_inside(source: Any, table_name: str | None) -> None:
     from provisa.federation.served_tables import served_glob_tables
     from provisa.file_source.files_glob import require_inside
 
+    path = _rs(source.path)
+    if not path:  # a source of mapping.storage_type names no path and serves no glob table
+        return
     for spec in served_glob_tables(source.id):
         if spec["name"] == table_name:
-            require_inside(_rs(source.path), spec["file_glob"])
+            require_inside(path, spec["file_glob"])
 
 
 def ensure_endpoint(source: Any, *, timeout: float | None = None) -> PortPair:

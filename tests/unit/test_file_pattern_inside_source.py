@@ -121,12 +121,19 @@ def test_the_answer_does_not_depend_on_what_is_outside(folder):
         ("l*.csv", "lone.csv"),
         ("*.txt", ".dotted.txt"),  # the adapter's * takes a leading dot
         ("*/c.csv", "linked/c.csv"),
+        # The adapter matches names with a regular expression, so these may be any name it
+        # lists, and any ** walks the tree.
+        ("[^z]*.csv", ".dotted.txt"),
+        ("(a|lone).csv", ".dotted.txt"),
+        ("d**.txt", "sub/deep.txt"),
+        ("linked\\*.csv", ".dotted.txt"),
     ],
 )
 def test_a_link_that_leads_out_of_the_source_is_refused_by_its_name(folder, scheme, pattern, link):
     (folder / "linked").symlink_to(folder.parent / "beside")
     (folder / "lone.csv").symlink_to(folder.parent / "beside" / "c.csv")
     (folder / ".dotted.txt").symlink_to(folder.parent / "beside" / "c.csv")
+    (folder / "sub" / "deep.txt").symlink_to(folder.parent / "beside" / "c.csv")
     with pytest.raises(FilePatternOutsideSource) as refused:
         matched_files(f"{scheme}{folder}", pattern)
     assert repr(link) in str(refused.value)
