@@ -150,10 +150,17 @@ async def test_the_update_view_command_is_refused_alike(editor, monkeypatch, sto
 
 
 @pytest.fixture
-def store(monkeypatch):
-    """The engine's store, whose schema a materialized view is registered in: the views' own."""
+def store(editor, monkeypatch):  # noqa: F811
+    """The engine's store, whose schema a materialized view is registered in: the views' own; and
+    the editor holding the right to materialize one (REQ-2516) in the domains these read."""
     from provisa.api import app as appmod
 
+    held = appmod.state.roles["table_editor"]
+    materializer = {
+        "capabilities": [*held["capabilities"], "materialize_view"],
+        "domain_access": ["sales", "finance"],
+    }
+    monkeypatch.setitem(appmod.state.roles, "table_editor", materializer)
     monkeypatch.setattr(
         appmod.state.federation_engine,
         "materialize_store_target",
