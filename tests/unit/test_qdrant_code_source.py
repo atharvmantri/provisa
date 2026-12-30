@@ -267,7 +267,7 @@ async def _saved(monkeypatch, source_type: str, host: str, password: str):
     from provisa.federation.engine import build_duckdb_engine
 
     engine = SimpleNamespace(engine=build_duckdb_engine())
-    monkeypatch.setattr(app, "state", SimpleNamespace(federation_engine=engine))
+    monkeypatch.setattr(app.state, "federation_engine", engine, raising=False)
     row = {
         "host": host,
         "port": 0,
