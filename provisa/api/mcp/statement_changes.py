@@ -24,9 +24,11 @@ as the surface that runs it reads it, never from words in the text:
 
 A command that reads may be handed a statement as an argument (``provisa.describe``'s ``sql``, a
 relation given as a query, a graph projection's queries): that statement is held to the same rule,
-as deep as it goes. A text its language does not hold is not judged here: what runs it refuses it,
-with the reason. As a command's argument it is refused, since the command writes it into a
-statement of its own.
+as deep as it goes, with the values it will be run with: a projection's queries are given the
+parameters of that projection's own configuration, never the statement's that calls it. One whose
+value is not known here is refused (:class:`NotJudged`). A text its language does not hold is not
+judged here: what runs it refuses it, with the reason. As a command's argument it is refused, since
+the command writes it into a statement of its own.
 
 The rule is the chat's. Every other MCP client's call runs as before. An export of a Cypher
 query's answer (REQ-713) asks a stricter one (:func:`refuse_no_query_commands`): it runs no command
@@ -42,6 +44,8 @@ from collections.abc import Callable, Iterator, Mapping
 from types import MappingProxyType
 from typing import Any
 
+from graphql import Undefined
+
 from provisa.api.mcp import command_tools
 
 
@@ -49,12 +53,31 @@ class ChangeNotRun(ValueError):
     """A statement that changes something, sent through a tool that runs it at once."""
 
 
+class NotJudged(ChangeNotRun):
+    """A statement handed to a command, of which it cannot be told whether it changes anything."""
+
+
 class _Unreadable(Exception):
     """A text its language does not hold."""
 
 
-#: Which commands a statement may not call.
-_Refused = Callable[[dict], bool]
+#: The value of an argument that is not known before the statement runs. It is graphql-core's own
+#: value of a variable that is given none, which a document's arguments hold as it reads them.
+_UNKNOWN = Undefined
+
+#: How many queries the projections of one statement may hold, one within another. A parameter
+#: hands a query on without writing it again, so a query can hold itself.
+_PROJECTED_QUERIES = 32
+
+
+@dataclasses.dataclass
+class _Rule:
+    """What one statement is held to, those it hands to commands included."""
+
+    #: Which commands it may not call.
+    refused: Callable[[dict], bool]
+    #: The queries of projections judged so far.
+    projected: int = 0
 
 
 _ON_PAGE = {
@@ -69,7 +92,7 @@ def refuse_change(state: Any, role: str, language: str, text: str) -> None:
     """Raise :class:`ChangeNotRun` when ``text``, a statement of ``language`` (sql, cypher, graphql
     or sparql) run as ``role``, changes anything."""
     try:
-        _JUDGES[language](state, role, text)
+        _JUDGES[language](state, role, text, _Rule(command_tools.is_change))
     except _Unreadable:
         return  # by design: what runs it refuses it, saying why its language does not hold it
 
@@ -81,37 +104,75 @@ def refuse_no_query_commands(
     a command that is no query, at any depth: composed, in a subquery, or in a statement it hands
     to a command that is one."""
     try:
-        _judge_cypher(state, role, query, refused=command_tools.is_no_query, params=params)
+        _judge_cypher(state, role, query, _Rule(command_tools.is_no_query), params=params)
     except _Unreadable:
         return  # by design: what runs it reads it with the same parser, and refuses it
 
 
 def refuse_changing_arguments(
-    state: Any,
-    role: str,
-    command: dict,
-    arguments: Mapping[str, Any],
-    refused: _Refused = command_tools.is_change,
+    state: Any, role: str, command: dict, arguments: Mapping[str, Any]
 ) -> None:
     """Raise :class:`ChangeNotRun` when a statement ``command`` is handed in ``arguments`` (by name)
     is not one query that reads."""
+    _judge_arguments(state, role, command, arguments, _Rule(command_tools.is_change))
+
+
+def _judge_arguments(
+    state: Any, role: str, command: dict, arguments: Mapping[str, Any], rule: _Rule
+) -> None:
     if command["name"] == "provisa.query_metric" and arguments.get("filters") is not None:
-        _refuse_changing_filter(state, role, arguments, refused)
+        _refuse_changing_filter(state, role, arguments, rule)
     for name, value in arguments.items():
         language = _statement_language(command, name, value)
         if language is None:
             continue
+        if value is _UNKNOWN:
+            raise _not_known(command, name)
+        given = {}
+        if language == "cypher":
+            given = {"params": _projection_parameters(command, arguments)}
+            rule.projected += 1
+            if rule.projected > _PROJECTED_QUERIES:
+                raise NotJudged(
+                    f"{command['name']} projects more than {_PROJECTED_QUERIES} queries here, one "
+                    "within another"
+                )
         try:
-            _JUDGES[language](state, role, str(value), whole=True, refused=refused)
+            _JUDGES[language](state, role, str(value), rule, whole=True, **given)
         except _Unreadable as why:
-            raise ChangeNotRun(
+            raise NotJudged(
                 f"{command['name']} takes one {language} query that reads as {name}, and this is "
                 f"not one: {why}"
             ) from None
 
 
+def _not_known(command: dict, name: str) -> NotJudged:
+    return NotJudged(
+        f"The value of the argument {name} of {command['name']} is not known before the statement "
+        "runs, so it cannot be told what it would run: write the value in the call, or give the "
+        "parameter it names"
+    )
+
+
+def _projection_parameters(command: dict, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    """The parameters the queries of a projection are run with, which its configuration gives them
+    (graph_analytics/projection.project_cypher)."""
+    configuration = arguments.get("configuration")
+    if configuration is None:
+        return {}
+    parameters = configuration.get("parameters") if isinstance(configuration, dict) else _UNKNOWN
+    if parameters is None:
+        return {}
+    if not isinstance(parameters, dict):
+        raise NotJudged(
+            f"{command['name']} takes a map as its configuration, and in it a map as parameters, "
+            "each written in the call or given as a parameter"
+        )
+    return parameters
+
+
 def _refuse_changing_filter(
-    state: Any, role: str, arguments: Mapping[str, Any], refused: _Refused
+    state: Any, role: str, arguments: Mapping[str, Any], rule: _Rule
 ) -> None:
     """``provisa.query_metric``'s ``filters`` is a condition the command writes into a statement of
     its own, so the statement judged is the one it writes."""
@@ -120,6 +181,9 @@ def _refuse_changing_filter(
     from provisa.api.metric_commands import dimension_names
     from provisa.compiler.metric_expand import metric_semantic_statement
 
+    for name in ("metric", "dimensions", "filters"):
+        if arguments.get(name) is _UNKNOWN:
+            raise _not_known({"name": "provisa.query_metric"}, name)
     try:
         written = metric_semantic_statement(
             str(arguments["metric"]),
@@ -128,9 +192,9 @@ def _refuse_changing_filter(
         )
         # A called command keeps its own name, which the generator would write in capitals.
         text = written.sql(dialect="postgres", normalize_functions=False)
-        _judge_sql(state, role, text, whole=True, refused=refused)
+        _judge_sql(state, role, text, rule, whole=True)
     except (SqlglotError, _Unreadable) as why:
-        raise ChangeNotRun(
+        raise NotJudged(
             f"provisa.query_metric takes one SQL condition as filters, and this is not one: {why}"
         ) from None
 
@@ -142,9 +206,9 @@ def _refuse_write(what: str, language: str) -> None:
     )
 
 
-def _refuse_command(state: Any, role: str, command: dict, language: str, refused: _Refused) -> None:
-    """Refuse a call of ``command`` when it is ``refused``, naming how it is put to the person."""
-    if not refused(command):
+def _refuse_command(state: Any, role: str, command: dict, language: str, rule: _Rule) -> None:
+    """Refuse a call of ``command`` when ``rule`` does, naming how it is put to the person."""
+    if not rule.refused(command):
         return
     offered = command_tools.name_offered(state, role, command)
     how = (
@@ -175,7 +239,8 @@ def _statement_language(command: dict, name: str, value: Any) -> str | None:
     declared = next((a for a in command.get("arguments") or [] if a["name"] == name), None)
     if declared is None or declared.get("arg_kind") != "result_set":
         return None
-    return "sql" if _relation_form(value) == "query" else None
+    # A value that is not known may be a query.
+    return "sql" if value is _UNKNOWN or _relation_form(value) == "query" else None
 
 
 def _by_position(command: dict, values: list[Any]) -> dict[str, Any]:
@@ -190,23 +255,16 @@ def _judge_command(
     command: dict,
     arguments: Mapping[str, Any],
     language: str,
-    refused: _Refused = command_tools.is_change,
+    rule: _Rule,
 ) -> None:
-    _refuse_command(state, role, command, language, refused)
-    refuse_changing_arguments(state, role, command, arguments, refused)
+    _refuse_command(state, role, command, language, rule)
+    _judge_arguments(state, role, command, arguments, rule)
 
 
 # --- SQL ---------------------------------------------------------------------------------------
 
 
-def _judge_sql(
-    state: Any,
-    role: str,
-    text: str,
-    *,
-    whole: bool = False,
-    refused: _Refused = command_tools.is_change,
-) -> None:
+def _judge_sql(state: Any, role: str, text: str, rule: _Rule, *, whole: bool = False) -> None:
     """``whole``: the text is one query, a command's argument."""
     from sqlglot.errors import SqlglotError
 
@@ -227,7 +285,7 @@ def _judge_sql(
             # The statements after it are judged too: which of them would run is not known here.
             unread = _Unreadable(str(statement.error()))
             continue
-        _judge_sql_statement(state, role, statement, tree, own, refused)
+        _judge_sql_statement(state, role, statement, tree, own, rule)
     if unread is not None:
         raise unread
     if whole and len(statements) != 1:
@@ -235,7 +293,7 @@ def _judge_sql(
 
 
 def _judge_sql_statement(
-    state: Any, role: str, statement: Any, tree: Any, own: set[str] | None, refused: _Refused
+    state: Any, role: str, statement: Any, tree: Any, own: set[str] | None, rule: _Rule
 ) -> None:
     import sqlglot.expressions as exp
 
@@ -254,7 +312,7 @@ def _judge_sql_statement(
         name, values = call
         command = next(c for c in commands.values() if c["name"] == name)
         given = _by_position(command, [_sql_value(v) for v in values])
-        _judge_command(state, role, command, given, "sql", refused)
+        _judge_command(state, role, command, given, "sql", rule)
         return
     temporary = own is not None and _writes_own_temporary(tree, own)
     for node in tree.walk():
@@ -265,7 +323,7 @@ def _judge_sql_statement(
         if isinstance(node, exp.Anonymous) and (called := called_name(node, commands)):
             command = commands[called]
             values = [_sql_value(v) for v in node.expressions]
-            _judge_command(state, role, command, _by_position(command, values), "sql", refused)
+            _judge_command(state, role, command, _by_position(command, values), "sql", rule)
     if temporary or isinstance(tree, (exp.Query, exp.Values)):
         return
     raise ChangeNotRun(
@@ -345,52 +403,71 @@ def _judge_cypher(
     state: Any,
     role: str,
     text: str,
+    rule: _Rule,
     *,
     whole: bool = False,
-    refused: _Refused = command_tools.is_change,
     params: Mapping[str, Any] = MappingProxyType({}),
 ) -> None:
     """``params``: the values ``text`` is run with, where its caller has them."""
     from provisa.cypher.command_call import parse_command_call
     from provisa.cypher.parser import CypherParseError, parse_cypher_statement
-    from provisa.gql.expr_ast import Literal, Parameter
     from provisa.gql.ir import ProcedureCall
     from provisa.gql.translator_types import CypherTranslateError
 
     # A call that cannot be read as one is refused as itself (CommandCallRefused, a ValueError).
     alone = parse_command_call(text, dict(params))
     if alone is not None:
-        values = alone.values if isinstance(alone.values, list) else []
-        _judge_cypher_call(state, role, alone.name, values, refused)
+        _judge_cypher_call(state, role, alone.name, alone.values, rule)
         return
     try:
         ast = parse_cypher_statement(text)
     except (CypherParseError, CypherTranslateError) as exc:
         raise _Unreadable(str(exc)) from None
-
-    def value(argument: Any) -> Any:
-        if isinstance(argument, Literal):
-            return argument.value
-        if isinstance(argument, Parameter) and argument.name in params:
-            return params[argument.name]
-        return ""  # no statement a command can be handed here
-
     for part in _nodes(ast):
         if isinstance(part, ProcedureCall):
-            _judge_cypher_call(state, role, part.name, [value(a) for a in part.args], refused)
+            values = [_cypher_value(a, params) for a in part.args]
+            _judge_cypher_call(state, role, part.name, values, rule)
     writes = [w for part in _nodes(ast) if hasattr(part, "writes") for w in part.writes]
     if writes:
         _refuse_write(type(writes[0]).__name__.removesuffix("Clause").upper(), "cypher")
 
 
+def _cypher_value(argument: Any, params: Mapping[str, Any]) -> Any:
+    """A composed call's argument as the command is handed it (gql/translator._call_value): a
+    value, a parameter's, or a list or map of them. Any other, a node the statement matched or an
+    expression, is not known here."""
+    from provisa.gql.expr_ast import ListLiteral, Literal, MapLiteral, Parameter
+
+    if isinstance(argument, Literal):
+        return argument.value
+    if isinstance(argument, Parameter):
+        return params.get(argument.name, _UNKNOWN)
+    if isinstance(argument, ListLiteral):
+        return [_cypher_value(item, params) for item in argument.items]
+    if isinstance(argument, MapLiteral):
+        return {key: _cypher_value(held, params) for key, held in argument.entries}
+    return _UNKNOWN
+
+
 def _judge_cypher_call(
-    state: Any, role: str, name: str, values: list[Any], refused: _Refused
+    state: Any, role: str, name: str, values: list[Any] | dict[str, Any], rule: _Rule
 ) -> None:
+    """``values``: by position, or the parameters a call without parentheses takes each of its
+    arguments from, by name (REQ-2001)."""
     from provisa.api.data.action_exec import usable_commands
 
     command = usable_commands(state, role, language="cypher").get(name)
-    if command is not None:  # any other name is answered, or refused, where it runs
-        _judge_command(state, role, command, _by_position(command, values), "cypher", refused)
+    if command is None:
+        return  # any other name is answered, or refused, where it runs
+    if isinstance(values, dict):
+        given = {
+            a["name"]: values.get(a["name"], _UNKNOWN)
+            for a in command["arguments"]
+            if a["name"] in values or "default" not in a
+        }
+    else:
+        given = _by_position(command, values)
+    _judge_command(state, role, command, given, "cypher", rule)
 
 
 def _nodes(value: Any) -> Iterator[Any]:
@@ -410,7 +487,7 @@ def _nodes(value: Any) -> Iterator[Any]:
 # --- GraphQL -----------------------------------------------------------------------------------
 
 
-def _judge_graphql(state: Any, role: str, text: str, *, whole: bool = False) -> None:
+def _judge_graphql(state: Any, role: str, text: str, rule: _Rule, *, whole: bool = False) -> None:
     """The document's fields are read off the role's schema, whose command fields say which command
     each is (compiler/actions_schema.py)."""
     from graphql import (
@@ -447,7 +524,7 @@ def _judge_graphql(state: Any, role: str, text: str, *, whole: bool = False) -> 
                 arguments = {
                     a.name.value: value_from_ast_untyped(a.value, given) for a in field.arguments
                 }
-                _judge_command(state, role, command, arguments, "graphql")
+                _judge_command(state, role, command, arguments, "graphql", rule)
             elif mutation:
                 _refuse_write(f"The mutation {field.name.value}", "graphql")
 
@@ -485,7 +562,7 @@ def _root_fields(selecting: Any, fragments: dict[str, Any], read: set[str]) -> I
 # --- SPARQL ------------------------------------------------------------------------------------
 
 
-def _judge_sparql(state: Any, role: str, text: str, *, whole: bool = False) -> None:
+def _judge_sparql(state: Any, role: str, text: str, rule: _Rule, *, whole: bool = False) -> None:
     """A SERVICE clause calls only a command that reads (api/data/sparql_commands.py), so an update
     is the one change SPARQL makes."""
     import provisa.sparql_query.compiler  # noqa: F401  # makes rdflib's grammar safe to share

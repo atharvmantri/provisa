@@ -650,7 +650,7 @@ class TestAProjectionsOwnParameters:
     async def test_a_relation_whose_value_is_not_given_is_refused(
         self, org, projected, configuration
     ):
-        with pytest.raises(ValueError, match="orders of score_orders .* is not known"):
+        with pytest.raises(ValueError, match="orders of score_orders is not known"):
             await self._call(org, configuration)
         assert projected == []
 

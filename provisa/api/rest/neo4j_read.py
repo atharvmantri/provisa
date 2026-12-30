@@ -240,8 +240,13 @@ async def gather(
 
 
 async def _of_query(reader: _Reader, asked: WholeQuery) -> _Elements:
-    from provisa.api.mcp.statement_changes import ChangeNotRun, refuse_no_query_commands
+    from provisa.api.mcp.statement_changes import (
+        ChangeNotRun,
+        NotJudged,
+        refuse_no_query_commands,
+    )
     from provisa.api.rest.registered_call import is_call
+    from provisa.cypher.command_call import CommandCallRefused
     from provisa.cypher.parser import split_cypher_statements, writes_in
 
     # The one statement, less what ends or surrounds it, as the graph page's own run of it is
@@ -261,6 +266,9 @@ async def _of_query(reader: _Reader, asked: WholeQuery) -> _Elements:
     try:
         # Planning a query runs the commands it calls, so they are looked for before it is planned.
         refuse_no_query_commands(reader.state, reader.role_id, query, asked.params)
+    except (CommandCallRefused, NotJudged) as exc:
+        # A call that cannot be made, or that hands a command what cannot be told to be a read.
+        raise ApiError(400, "cypher.command_call_refused", str(exc), reason=str(exc)) from exc
     except ChangeNotRun as exc:
         raise ApiError(
             400,
