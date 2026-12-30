@@ -16,19 +16,23 @@ was sent. tests/integration/test_neo4j_export_e2e.py runs them against Neo4j its
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import re
 import socket
 import threading
 import time
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+import psycopg
 import pytest
 
 from tests.integration.worker_boot_harness import WorkerBoot
 from tests.unit.test_http_graphql_adapter import (
+    Records,
     _connect,
     _launched,
     _send,
@@ -43,8 +47,30 @@ INSERT INTO public.trips
     SELECT n, n, NULL, NULL, DATE '2024-01-01', 1.5, n, true, 'z' || n
     FROM generate_series(1, 1200) AS n;
 DELETE FROM public.orders;
-INSERT INTO public.orders VALUES (1, 'east'), (2, 'west'), (3, 'north')
+INSERT INTO public.orders VALUES (1, 'east'), (2, 'west'), (3, 'north');
+CREATE TABLE public.counted (n integer);
+INSERT INTO public.counted VALUES (0);
+CREATE FUNCTION public.count_up(i integer) RETURNS TABLE(done integer)
+    LANGUAGE sql SECURITY DEFINER AS
+    $$ UPDATE public.counted SET n = n + 1 RETURNING n $$
 """
+
+_DB = "provisa_neo4j_read"
+
+
+def _command(name: str, kind: str) -> dict[str, Any]:
+    return {
+        "name": name,
+        "source_id": "sales-pg",
+        "schema": "public",
+        "function_name": "count_up",
+        "returns": "",
+        "kind": kind,
+        "domain_id": "sales",
+        "visible_to": ["org_admin"],
+        "arguments": [{"name": "i", "type": "Int"}],
+        "output_columns": [{"name": "done", "type": "integer"}],
+    }
 
 
 class Neo4j:
@@ -56,6 +82,9 @@ class Neo4j:
         #: The statement it refuses, by a text in it; the seconds it takes over one.
         self.refuses: str | None = None
         self.takes = 0.0
+        #: What it does with a commit in place of answering it.
+        self.on_commit: Callable[[], None] | None = None
+        self.refuses_commit = False
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -68,8 +97,14 @@ class Neo4j:
                 errors = []
                 if outer.refuses is not None and any(outer.refuses in s for s in said):
                     errors = [{"code": "Neo.ClientError", "message": f"no {outer.refuses}"}]
+                if outer.refuses_commit and self.path.endswith("/7/commit"):
+                    errors = [{"code": "Neo.ClientError", "message": "no commit"}]
                 if said and "/tx/7" in self.path:
                     time.sleep(outer.takes)
+                if outer.on_commit is not None and self.path.endswith("/7/commit"):
+                    outer.on_commit()
+                    self.close_connection = True
+                    return
                 body = json.dumps(
                     # An address of its own: the login goes to the one the user gave alone.
                     {"commit": "http://elsewhere.invalid/db/neo4j/tx/7/commit", "errors": errors}
@@ -116,9 +151,10 @@ def neo4j():
 def server(postgres):  # noqa: F811
     with _launched(
         postgres,
-        "provisa_neo4j_read",
+        _DB,
         env={"PROVISA_DEFAULT_ROW_LIMIT": "1000"},
         setup=_SETUP,
+        functions=[_command("count_up", "mutation"), _command("count_read", "query")],
         relationships=[
             {
                 "id": "trip-order",
@@ -283,6 +319,136 @@ def test_what_cannot_be_exported_is_refused_with_the_reason(
     assert "Kept" not in json.dumps(held), "a refused statement ran"
 
 
+@pytest.fixture
+def counted(postgres):  # noqa: F811
+    """How many times the commands ran."""
+    with psycopg.connect(postgres.dsn(_DB), autocommit=True) as conn:
+
+        def ran() -> int:
+            row = conn.execute("SELECT n FROM public.counted").fetchone()
+            assert row is not None
+            return row[0]
+
+        yield ran
+
+
+@pytest.mark.parametrize("path", ["/data/neo4j-export", "/data/neo4j-export/script"])
+@pytest.mark.parametrize(
+    "query",
+    [
+        "MATCH (n:Orders) CALL count_up(1) YIELD done RETURN n",
+        "CALL count_up(1) YIELD done MATCH (n:Orders) RETURN n",
+        "CALL count_up($i) YIELD done WITH done MATCH (n:Orders) RETURN n",
+        "CALL { CALL count_up(1) YIELD done RETURN done } MATCH (n:Orders) RETURN n",
+        "MATCH (n:Orders) WHERE EXISTS { CALL count_up(1) YIELD done RETURN done } RETURN n",
+        "MATCH (n:Orders) RETURN n UNION CALL count_up(1) YIELD done MATCH (n:Orders) RETURN n",
+        # Refused for another reason too: the command does not run first.
+        "MATCH (n:Orders) CALL count_up(1) YIELD done RETURN count(n) AS c, done",
+        "MATCH (n:Orders) WHERE n.id = 99 CALL count_up(1) YIELD done RETURN n",
+        "MATCH (a:Trips), (b:Trips) CALL count_up(1) YIELD done RETURN a, b",
+        # A command that acts on the caller's own graph session alone.
+        "CALL provisa.graph_clear() YIELD cleared MATCH (n:Orders) RETURN n",
+    ],
+)
+def test_a_query_that_calls_a_command_that_is_no_query_runs_nothing(
+    server, neo4j, session, counted, path, query
+):
+    _cypher(server, "CREATE (:Gizmo {name: 'kept'})")
+    before = counted()
+    asked = _query(query, i=1)
+    if not path.endswith("script"):
+        asked |= {**_LOGIN, "url": neo4j.url}
+    status, said = _sent(server, path, asked)
+    assert counted() == before, said
+    assert (status, said["code"]) == (400, "cypher.export_runs_command"), said
+    assert neo4j.calls == []
+    held = _sent(server, "/data/cypher/session", {}, method="GET")[1]
+    assert "Gizmo" in json.dumps(held)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "MATCH (n:Orders) RETURN n, count_up(1) AS c",
+        "MATCH (n:Orders) WHERE count_up(1) = 1 RETURN n",
+    ],
+)
+def test_a_command_named_as_a_function_does_not_run(server, neo4j, counted, query):
+    before = counted()
+    status, said = _export(server, neo4j, _query(query))
+    assert status == 400, said
+    assert counted() == before and neo4j.calls == []
+
+
+def test_a_query_that_calls_a_query_command_is_exported(server, neo4j, counted):
+    before = counted()
+    asked = _query("MATCH (n:Orders) CALL count_read(1) YIELD done RETURN n, done")
+    status, said = _export(server, neo4j, asked)
+    assert (status, said["imported"]) == (200, 3), said
+    assert counted() > before
+
+
+def _recorded(records: Records) -> list[tuple[int, str, Any, list[str]]]:
+    rows = [
+        (r["status_code"], r["source"], r["enforced"].get("exported_to"), r["table_names"])
+        for r in records.rest()
+    ]
+    records.settled()
+    return rows
+
+
+@pytest.mark.parametrize(
+    ("role", "query", "code"),
+    [
+        ("masked", "MATCH (n:Orders) RETURN n", 200),
+        ("reader", "MATCH (o:Orders) WHERE o.region = 'east' RETURN o", 403),
+    ],
+)
+def test_the_audit_says_a_read_was_exported_and_where_to(server, neo4j, role, query, code):
+    records = Records(server)
+    status, said = _sent(server, "/data/cypher", {"query": query}, role)
+    ((recorded, source, to, tables),) = _recorded(records)
+    assert (recorded, source, to) == (code, "http", None), said
+    address = neo4j.url.removeprefix("http://")
+    with_login = {**_query(query), **_LOGIN, "url": f"http://ann:hidden-login@{address}"}
+    assert _sent(server, "/data/neo4j-export", with_login, role)[0] == status
+    assert _recorded(records) == [(code, "neo4j-export", neo4j.url, tables)]
+    assert _sent(server, "/data/neo4j-export/script", _query(query), role)[0] == status
+    assert _recorded(records) == [(code, "neo4j-export", "script", tables)]
+
+
+def test_an_answer_a_remote_read_cut_is_not_whole(monkeypatch):
+    from types import SimpleNamespace
+
+    from provisa.api.errors import ApiError
+    from provisa.api.rest import cypher_router, neo4j_read
+    from provisa.core.statement_warnings import warn
+    from provisa.graphql_remote.executor import answer_row_cut_warning
+
+    async def planned(*_a, **_k):
+        return SimpleNamespace(drawn={"n": "node"})
+
+    async def answered(*_a, **_k):
+        warn(answer_row_cut_warning("issues", 10))
+        return cypher_router.JSONResponse(content={"columns": ["n"], "rows": []})
+
+    monkeypatch.setattr(cypher_router, "planned_read", planned)
+    monkeypatch.setattr(cypher_router, "_answered_read", answered)
+    reader = neo4j_read._Reader(
+        request=None,  # pyright: ignore[reportArgumentType]
+        state=SimpleNamespace(roles={}),
+        role_id="reader",
+        model=None,
+        label_map=None,
+        session=None,
+    )
+    taken: list[Any] = []
+    with pytest.raises(ApiError) as refused:
+        asyncio.run(neo4j_read._take_answer(reader, "MATCH (n) RETURN n", {}, taken.append))
+    assert (refused.value.status_code, refused.value.code) == (413, "cypher.export_cut")
+    assert "max_rows=10" in str(refused.value.detail) and taken == []
+
+
 def test_an_answer_a_row_limit_cut_exports_nothing(server, neo4j):
     asked = _query("MATCH (n:Trips) RETURN n")
     status, said = _export(server, neo4j, asked, role="masked")
@@ -331,6 +497,75 @@ def test_a_client_that_leaves_ends_the_export_and_undoes_it(server, neo4j):
         _until(lambda: ("POST", "/db/neo4j/tx/7") in neo4j.paths)
     _until(lambda: ("DELETE", "/db/neo4j/tx/7") in neo4j.paths)
     assert not any(path.endswith("/7/commit") for _, path in neo4j.paths)
+
+
+def test_a_commit_the_server_did_not_answer_may_have_been_stored(server, neo4j):
+    neo4j.on_commit = lambda: None  # it closes the connection
+    status, said = _export(server, neo4j, _query("MATCH (n:Orders) RETURN n"))
+    assert (status, said["code"]) == (504, "cypher.neo4j_commit_unanswered"), said
+    assert "may have been stored" in said["detail"]
+    assert neo4j.paths[-1] == ("DELETE", "/db/neo4j/tx/7")
+
+
+def test_a_commit_the_server_refuses_stored_nothing(server, neo4j):
+    neo4j.refuses_commit = True
+    status, said = _export(server, neo4j, _query("MATCH (n:Orders) RETURN n"))
+    assert (status, said["code"]) == (502, "cypher.neo4j_rejected"), said
+
+
+def test_a_client_that_leaves_during_the_commit_is_logged_as_maybe_stored(server, neo4j):
+    neo4j.on_commit = lambda: time.sleep(3)
+    body = {**_query("MATCH (n:Orders) RETURN n"), **_LOGIN, "url": neo4j.url}
+    sent = json.dumps(body).encode()
+    before = server.log_text().count("went unanswered")
+    with socket.create_connection(("127.0.0.1", server.ports["http"]), timeout=60) as sock:
+        sock.sendall(
+            b"POST /data/neo4j-export HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Provisa-Role: org_admin\r\n"
+            b"Content-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(sent) + sent
+        )
+        _until(lambda: ("POST", "/db/neo4j/tx/7/commit") in neo4j.paths)
+    _until(lambda: server.log_text().count("went unanswered") > before)
+
+
+@pytest.mark.parametrize(
+    ("slow", "maybe_stored"), [("commit", True), ("statement", False)], ids=["commit", "before"]
+)
+def test_an_export_whose_time_runs_out(neo4j, monkeypatch, slow, maybe_stored):
+    from starlette.requests import Request
+
+    from provisa.api.rest import graph_tools_router
+    from provisa.api.rest.neo4j_read import Graph
+    from provisa.api.rest.neo4j_statements import ExportedNode, ModelTypes
+    from provisa.audit.context import audit_identity_scope
+
+    if slow == "commit":
+        neo4j.on_commit = lambda: time.sleep(5)
+    else:
+        neo4j.takes = 5.0
+
+    async def gather(*_a, **_k):
+        node = ExportedNode(id=1, label="Orders", tableLabel="", labels=[], properties={"id": 1})
+        return Graph([node], [], ModelTypes({}, {}))
+
+    monkeypatch.setattr(graph_tools_router, "gather", gather)
+    monkeypatch.setattr(graph_tools_router, "_EXPORT_SECONDS", 1.5)
+    body = graph_tools_router.Neo4jQueryExport(
+        read="query", query="MATCH (n:Orders) RETURN n", url=neo4j.url, **_LOGIN
+    )
+
+    async def exported():
+        request = Request({"type": "http", "headers": []})
+        with audit_identity_scope("ann", "http"):
+            return await graph_tools_router.neo4j_export(request, body)
+
+    if not maybe_stored:
+        with pytest.raises(TimeoutError):
+            asyncio.run(exported())
+        return
+    answer = asyncio.run(exported())
+    said = json.loads(bytes(answer.body))
+    assert (answer.status_code, said["code"]) == (504, "cypher.neo4j_commit_unanswered")
+    assert "may have been stored" in said["detail"]
 
 
 def _until(true) -> None:

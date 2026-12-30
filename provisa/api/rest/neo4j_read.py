@@ -50,6 +50,7 @@ _PARTIAL = frozenset(
         "statement.list_at_ceiling",
         "statement.path_cut",
         "api.answer_cut",
+        "api.answer_row_cut",
     }
 )
 
@@ -239,6 +240,7 @@ async def gather(
 
 
 async def _of_query(reader: _Reader, asked: WholeQuery) -> _Elements:
+    from provisa.api.mcp.statement_changes import ChangeNotRun, refuse_no_query_commands
     from provisa.api.rest.registered_call import is_call
     from provisa.cypher.parser import split_cypher_statements, writes_in
 
@@ -256,6 +258,16 @@ async def _of_query(reader: _Reader, asked: WholeQuery) -> _Elements:
         )
     if is_call(query, asked.params):
         raise _no_graph()
+    try:
+        # Planning a query runs the commands it calls, so they are looked for before it is planned.
+        refuse_no_query_commands(reader.state, reader.role_id, query, asked.params)
+    except ChangeNotRun as exc:
+        raise ApiError(
+            400,
+            "cypher.export_runs_command",
+            "This query calls a command that is not a query, and an export only reads. Nothing "
+            "was run. Export a query that calls no such command.",
+        ) from exc
     elements = _Elements()
     await _take_answer(reader, query, asked.params, elements.take)
     return elements

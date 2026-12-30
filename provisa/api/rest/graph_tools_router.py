@@ -25,7 +25,7 @@ import re
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from typing import Annotated, Any
 from urllib.parse import quote
 
@@ -39,9 +39,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from provisa.api.engine_error_names import client_text
+from provisa.audit.context import exporting
 from provisa.core import request_deadline
 from provisa.core.limits import request_timeout_for
 from provisa.core.schema_org import node_ids
+from provisa.core.url_redaction import shown_address
 from provisa.api.json_response import AppJSONResponse as JSONResponse, loads
 from provisa.api.rest import cypher_router
 from provisa.api.rest.cypher_router import cypher_error, router
@@ -293,6 +295,10 @@ class Neo4jServer(BaseModel):
     password: str = Field(repr=False)
     database: str = "neo4j"
 
+    def shown(self) -> str:
+        """The server's address as a record names it: without a login or a credential in it."""
+        return shown_address(self.url)
+
     def endpoint(self, path: str) -> str:
         """The address of ``path`` of the server's HTTP transactional API."""
         return f"{self.url.rstrip('/')}/db/{quote(self.database, safe='')}/{path}"
@@ -309,6 +315,11 @@ class Neo4jQueryExport(Neo4jServer, WholeQuery):
 class Neo4jSessionExport(Neo4jServer, OwnSession):
     pass
 
+
+#: What the audit log names an export's reads by (its ``source``), whichever way it leaves; the
+#: record's ``enforced`` says where to: the server, or a script.
+_AUDITED_AS = "neo4j-export"
+_TO_A_SCRIPT = "script"
 
 #: Seconds an export may take, its reads and its writes; each read has its own timeout within it.
 _EXPORT_SECONDS = 1800.0
@@ -381,7 +392,8 @@ async def neo4j_export_script(  # REQ-713
             content={"script": written.script(), "kept_as_text": _kept_as_text(written)}
         )
     async with _while_the_client_waits(request):
-        graph = await gather(request, body, domains)
+        with exporting(_AUDITED_AS, _TO_A_SCRIPT):
+            graph = await gather(request, body, domains)
         if isinstance(graph, Response):
             return graph
         written = statements(graph.nodes, graph.edges, graph.types, many=True)
@@ -402,11 +414,38 @@ async def neo4j_export(  # REQ-713
         if isinstance(types, JSONResponse):
             return types
         return await send_to_neo4j(body, types)
-    async with _while_the_client_waits(request):
-        graph = await gather(request, body, domains)
-        if isinstance(graph, Response):
-            return graph
-        return await send_whole(body, statements(graph.nodes, graph.edges, graph.types, many=True))
+    commit = _Commit()
+    try:
+        async with _while_the_client_waits(request):
+            with exporting(_AUDITED_AS, body.shown()):
+                graph = await gather(request, body, domains)
+            if isinstance(graph, Response):
+                return graph
+            written = statements(graph.nodes, graph.edges, graph.types, many=True)
+            return await send_whole(body, written, commit)
+    except TimeoutError as exc:  # the export's time ran out, or its client left
+        if not commit.under_way:
+            raise
+        return _maybe_stored(body, repr(exc))
+
+
+@dataclass
+class _Commit:
+    """Whether an export's commit was sent and not refused: the server may have stored the data,
+    whatever then became of the request."""
+
+    under_way: bool = False
+
+
+def _maybe_stored(server: Neo4jServer, why: str) -> JSONResponse:
+    # Logged as well: where the client left, nobody reads the answer.
+    log.warning("neo4j-export: the commit to %s went unanswered: %s", server.shown(), why)
+    return cypher_error(
+        504,
+        "cypher.neo4j_commit_unanswered",
+        "The export ended while Neo4j was storing it, so the data may have been stored. Look in "
+        "Neo4j before you export it again.",
+    )
 
 
 class _Neo4jRefused(Exception):
@@ -514,14 +553,18 @@ async def send_to_neo4j(body: Neo4jExportRequest, types: ModelTypes) -> JSONResp
     return _import_answer(len(written.data), errors, _kept_as_text(written))
 
 
-async def send_whole(server: Neo4jServer, written: Statements) -> JSONResponse:  # REQ-713
+async def send_whole(  # REQ-713
+    server: Neo4jServer, written: Statements, commit: _Commit
+) -> JSONResponse:
     """``written`` in ``server``, all of it or none: some statements at a time, in the one
-    transaction."""
+    transaction. ``commit`` is told when that is no longer known."""
     try:
         async with _neo4j(server) as client:
             unindexed = await _index(client, written)
-            await _write_whole(client, written.data)
+            await _write_whole(client, written.data, commit)
     except _Neo4jRefused as refused:
+        if commit.under_way:  # it was not reached, or did not answer in time
+            return _maybe_stored(server, loads(bytes(refused.response.body))["detail"])
         return refused.response
     # Every statement of the graph was imported: an index that could not be made is said beside it.
     return _import_answer(len(written.data) + len(unindexed), unindexed, _kept_as_text(written))
@@ -532,7 +575,7 @@ async def send_whole(server: Neo4jServer, written: Statements) -> JSONResponse: 
 _TRANSACTION = re.compile(r"/tx/(\d+)/commit$")
 
 
-async def _write_whole(client: _Neo4jClient, data: list[str]) -> None:
+async def _write_whole(client: _Neo4jClient, data: list[str], commit: _Commit) -> None:
     answered = _taken(await client.post("tx", []))
     began = _TRANSACTION.search(answered["commit"])
     if began is None:
@@ -542,9 +585,15 @@ async def _write_whole(client: _Neo4jClient, data: list[str]) -> None:
         for at in range(0, len(data), BATCH):
             request_deadline.check()  # the client may have left between two batches
             _all_taken(await client.post(transaction, data[at : at + BATCH]))
-        _all_taken(await client.post(f"{transaction}/commit", []))
+        request_deadline.check()
+        commit.under_way = True
+        committed = await client.post(f"{transaction}/commit", [])
+        commit.under_way = False
+        _all_taken(committed)
+        commit.under_way = True  # it is stored, should the request end before it says so
     except BaseException:
-        # Whatever ended it, a cancelled request included, nothing of it stays.
+        # Whatever ended it, a cancelled request included, nothing of it stays, unless its commit
+        # had reached the server.
         await request_deadline.to_its_end(_undone(client, transaction))
         raise
 

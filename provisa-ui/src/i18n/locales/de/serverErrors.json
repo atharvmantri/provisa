@@ -781,9 +781,11 @@
       "export_empty": "Es gibt nichts zu exportieren: Es wurde kein Knoten und keine Beziehung gefunden.",
       "export_no_graph": "Diese Abfrage gibt keinen Knoten, keine Beziehung und keinen Pfad zurück, es gibt also nichts zu exportieren. Geben Sie eines davon in einer eigenen Spalte zurück.",
       "export_writes": "Diese Anweisung ändert Daten, und ein Export liest nur. Exportieren Sie eine Abfrage, die liest, was sie geschrieben hat.",
+      "export_runs_command": "Diese Abfrage ruft einen Befehl auf, der keine Abfrage ist, und ein Export liest nur. Es wurde nichts ausgeführt. Exportieren Sie eine Abfrage, die keinen solchen Befehl aufruft.",
       "export_call_blocks": "Unabhängige CALL-Blöcke führen je eine Anweisung aus: Exportieren Sie jede einzeln.",
       "neo4j_unreachable": "Neo4j ist nicht erreichbar: {{error}}",
       "neo4j_timed_out": "Die Anfrage an Neo4j hat zu lange gedauert",
+      "neo4j_commit_unanswered": "Der Export endete, während Neo4j ihn speicherte; die Daten wurden also möglicherweise gespeichert. Sehen Sie in Neo4j nach, bevor Sie erneut exportieren.",
       "neo4j_auth_failed": "Die Anmeldung bei Neo4j ist fehlgeschlagen",
       "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
       "neo4j_rejected": "Neo4j hat den Export abgelehnt, und es wurde nichts geschrieben: {{error}}"

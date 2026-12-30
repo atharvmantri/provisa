@@ -781,9 +781,11 @@
       "export_empty": "沒有可匯出的內容：找不到任何節點或關係。",
       "export_no_graph": "此查詢未傳回節點、關係或路徑，因此沒有可匯出的內容。請在單獨的欄中傳回其中之一。",
       "export_writes": "此陳述式會變更資料，而匯出只讀取資料。請匯出一個讀取其寫入內容的查詢。",
+      "export_runs_command": "此查詢呼叫了一個不是查詢的命令，而匯出只讀取資料。未執行任何內容。請匯出一個不呼叫此類命令的查詢。",
       "export_call_blocks": "獨立的 CALL 區塊各執行一個陳述式：請分別匯出每一個。",
       "neo4j_unreachable": "無法連線至 Neo4j：{{error}}",
       "neo4j_timed_out": "Neo4j 請求逾時",
+      "neo4j_commit_unanswered": "匯出在 Neo4j 儲存資料時結束，因此資料可能已被儲存。再次匯出之前，請先在 Neo4j 中查看。",
       "neo4j_auth_failed": "Neo4j 驗證失敗",
       "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
       "neo4j_rejected": "Neo4j 拒絕了此次匯出，未寫入任何內容：{{error}}"

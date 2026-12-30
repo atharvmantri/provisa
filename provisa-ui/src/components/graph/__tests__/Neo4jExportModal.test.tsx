@@ -184,7 +184,7 @@ describe("the Neo4j export dialog", () => {
       fireEvent.click(await screen.findByTestId("neo4j-cancel-btn"));
       expect(signal.aborted).toBe(true);
       expect(await screen.findByTestId("neo4j-export-message")).toHaveTextContent(
-        "Export cancelled.",
+        "Export cancelled. If Neo4j was already storing it, the data may have been stored there.",
       );
       expect(screen.queryByTestId("neo4j-cancel-btn")).toBeNull();
     });

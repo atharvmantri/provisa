@@ -587,3 +587,45 @@ class TestAGraphqlDocumentsFragments:
         )
         with pytest.raises(statement_changes.ChangeNotRun, match="DELETE changes data"):
             statement_changes.refuse_change(org, "analyst", "graphql", document)
+
+
+class TestNoCommandButAQuery:
+    """REQ-713: the stricter rule an export of a query's answer asks."""
+
+    @pytest.mark.parametrize(
+        ("query", "params"),
+        [
+            ("MATCH (o:Orders) CALL archive_orders('x') YIELD done RETURN o", {}),
+            ("CALL provisa.graph_clear() YIELD cleared MATCH (o:Orders) RETURN o", {}),
+            # A statement handed to a command that is a query, written out or as a parameter.
+            (f'CALL score_orders("SELECT {_ARCHIVE}") YIELD score MATCH (o:Orders) RETURN o', {}),
+            (
+                "CALL score_orders($asked) YIELD score MATCH (o:Orders) RETURN o",
+                {"asked": f"SELECT {_ARCHIVE}"},
+            ),
+            (
+                "CALL score_orders($asked) YIELD score MATCH (o:Orders) RETURN o",
+                {"asked": "SELECT * FROM provisa.graph_clear()"},
+            ),
+        ],
+    )
+    def test_is_called(self, org, query, params):
+        with pytest.raises(statement_changes.ChangeNotRun):
+            statement_changes.refuse_no_query_commands(org, "analyst", query, params)
+
+    @pytest.mark.parametrize(
+        ("query", "params"),
+        [
+            ("MATCH (o:Orders) RETURN o", {}),
+            (
+                "CALL score_orders($asked) YIELD score MATCH (o:Orders) RETURN o",
+                {"asked": "SELECT * FROM sales.orders"},
+            ),
+        ],
+    )
+    def test_a_query_that_reads_is_let_through(self, org, query, params):
+        statement_changes.refuse_no_query_commands(org, "analyst", query, params)
+
+    def test_the_chat_still_runs_what_acts_on_the_persons_own_session(self, org):
+        query = "CALL provisa.graph_clear() YIELD cleared MATCH (o:Orders) RETURN o"
+        statement_changes.refuse_change(org, "analyst", "cypher", query)

@@ -781,9 +781,11 @@
       "export_empty": "没有可导出的内容：未找到任何节点或关系。",
       "export_no_graph": "此查询未返回节点、关系或路径，因此没有可导出的内容。请在单独的列中返回其中之一。",
       "export_writes": "此语句会更改数据，而导出只读取数据。请导出一个读取其写入内容的查询。",
+      "export_runs_command": "此查询调用了一个不是查询的命令，而导出只读取数据。未运行任何内容。请导出一个不调用此类命令的查询。",
       "export_call_blocks": "独立的 CALL 块各运行一条语句：请分别导出每一条。",
       "neo4j_unreachable": "无法连接到 Neo4j：{{error}}",
       "neo4j_timed_out": "Neo4j 请求超时",
+      "neo4j_commit_unanswered": "导出在 Neo4j 存储数据时结束，因此数据可能已被存储。再次导出之前，请先在 Neo4j 中查看。",
       "neo4j_auth_failed": "Neo4j 身份验证失败",
       "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
       "neo4j_rejected": "Neo4j 拒绝了此次导出，未写入任何内容：{{error}}"

@@ -781,9 +781,11 @@
       "export_empty": "Er is niets te exporteren: er is geen knooppunt of relatie gevonden.",
       "export_no_graph": "Deze query geeft geen knooppunt, relatie of pad terug, dus er is niets te exporteren. Geef er een terug in een eigen kolom.",
       "export_writes": "Deze instructie wijzigt gegevens, en een export leest alleen. Exporteer een query die leest wat ze heeft geschreven.",
+      "export_runs_command": "Deze query roept een opdracht aan die geen query is, en een export leest alleen. Er is niets uitgevoerd. Exporteer een query die geen dergelijke opdracht aanroept.",
       "export_call_blocks": "Onafhankelijke CALL-blokken voeren elk één instructie uit: exporteer elk afzonderlijk.",
       "neo4j_unreachable": "Kan geen verbinding maken met Neo4j: {{error}}",
       "neo4j_timed_out": "Het verzoek aan Neo4j duurde te lang",
+      "neo4j_commit_unanswered": "De export eindigde terwijl Neo4j hem opsloeg, dus de gegevens zijn mogelijk opgeslagen. Kijk in Neo4j voordat u opnieuw exporteert.",
       "neo4j_auth_failed": "Aanmelding bij Neo4j mislukt",
       "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
       "neo4j_rejected": "Neo4j heeft de export geweigerd en er is niets geschreven: {{error}}"

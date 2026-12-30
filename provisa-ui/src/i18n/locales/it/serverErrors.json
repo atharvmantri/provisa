@@ -781,9 +781,11 @@
       "export_empty": "Non c'è nulla da esportare: non è stato trovato alcun nodo né alcuna relazione.",
       "export_no_graph": "Questa query non restituisce alcun nodo, relazione o percorso, quindi non c'è nulla da esportare. Ne restituisca uno in una colonna propria.",
       "export_writes": "Questa istruzione modifica i dati, e un'esportazione si limita a leggere. Esporti una query che legga ciò che ha scritto.",
+      "export_runs_command": "Questa query chiama un comando che non è una query, e un'esportazione si limita a leggere. Non è stato eseguito nulla. Esporti una query che non chiami comandi di questo tipo.",
       "export_call_blocks": "I blocchi CALL indipendenti eseguono un'istruzione ciascuno: esporti ognuna separatamente.",
       "neo4j_unreachable": "Impossibile connettersi a Neo4j: {{error}}",
       "neo4j_timed_out": "La richiesta a Neo4j è scaduta",
+      "neo4j_commit_unanswered": "L'esportazione è terminata mentre Neo4j la stava salvando, quindi i dati potrebbero essere stati salvati. Controlli in Neo4j prima di esportare di nuovo.",
       "neo4j_auth_failed": "Autenticazione a Neo4j non riuscita",
       "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
       "neo4j_rejected": "Neo4j ha rifiutato l'esportazione e non è stato scritto nulla: {{error}}"

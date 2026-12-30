@@ -95,7 +95,10 @@ export function Neo4jExportModal({
     } catch (e) {
       if (stop.signal.aborted) {
         setStatus("done");
-        setMessage(t("neo4jExportModal.cancelled"));
+        // An export may be stopped after its data reached Neo4j; a script goes nowhere.
+        setMessage(
+          t(`neo4jExportModal.${doing === "exporting" ? "exportCancelled" : "cancelled"}`),
+        );
         return;
       }
       setStatus("error");
