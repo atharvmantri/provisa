@@ -45,7 +45,7 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, NoReturn
 
 if TYPE_CHECKING:
@@ -53,11 +53,20 @@ if TYPE_CHECKING:
 
 #: Rows per batch read from the source and written to the spool.
 BATCH_ROWS = 50_000
+#: The longest text of a filter its record keeps.
+FILTER_TEXT_CHARS = 8000
 
 
 def filter_hash(predicate: str) -> str:
     """The key a filter is recorded and locked under: a digest of its canonical text."""
     return hashlib.sha256(predicate.encode()).hexdigest()[:32]
+
+
+def value_fetch(column: str, value: Any) -> tuple[str, str]:
+    """The key and the text the fetch of every row holding ``value`` in ``column`` is recorded
+    under, beside the filters' (REQ-1865): what a join reads a row-level table by. The NUL keeps
+    it apart from every filter's text."""
+    return filter_hash(f"{column}\0{value}"), f"{column}: {value}"[:FILTER_TEXT_CHARS]
 
 
 def _store_dialect(dsn: str) -> str | None:
@@ -95,6 +104,7 @@ def _stamped(batch: Any, columns: list[tuple[str, str]], fetched_at: datetime, r
     longest TTL any reader accepts (``reap``)."""
     import pyarrow as pa
 
+    from provisa.core.cache_ttl import expires_after
     from provisa.federation.materialize_exec import _ROW_CACHED_AT, _ROW_EXPIRES_AT
 
     n = batch.num_rows
@@ -104,7 +114,7 @@ def _stamped(batch: Any, columns: list[tuple[str, str]], fetched_at: datetime, r
     naive = fetched_at.replace(tzinfo=None)
     arrays += [
         pa.array([naive] * n, stamp),
-        pa.array([naive + timedelta(seconds=reap)] * n, stamp),
+        pa.array([expires_after(naive, reap)] * n, stamp),  # REQ-2031: -1 never
     ]
     return pa.RecordBatch.from_arrays(
         arrays, names=[c for c, _ in columns] + [_ROW_CACHED_AT, _ROW_EXPIRES_AT]
@@ -202,7 +212,7 @@ def _record_table(schema: str, table: str, dialect: str | None) -> Any:
         filter_record_table(table),
         MetaData(),
         Column("filter_hash", String(64), primary_key=True),
-        Column("filter_sql", String(8000)),
+        Column("filter_sql", String(FILTER_TEXT_CHARS)),
         Column("fetched_at", DateTime(timezone=True)),
         schema=schema or None,
     )
@@ -218,35 +228,46 @@ async def _ensure_record_table(conn: Any, schema: str, record: Any) -> None:
     await conn.execute_core(CreateTable(record, if_not_exists=True))
 
 
-async def filter_fetched_at(
-    state: Any, backend: Any, engine: Any, schema: str, table: str, digest: str
-) -> datetime | None:
-    """When the filter ``digest`` was last fetched into the replica ``schema.table`` (UTC), or
-    None when it never was."""
+async def filters_fetched_at(
+    state: Any, backend: Any, engine: Any, schema: str, table: str, digests: list[str]
+) -> dict[str, datetime]:
+    """When each of ``digests`` was last fetched whole into the replica ``schema.table`` (UTC);
+    one that never was is absent."""
     from provisa.federation.query_residency import _duckdb_runtime, _is_duckdb_store
 
+    found: dict[str, datetime] = {}
     if _is_duckdb_store(backend, state):
         runtime = _duckdb_runtime(backend, state)
         runtime.ensure_materialize_attached()
-        at = runtime._store_broker.filter_fetched_at(schema, table, digest)
+        found = runtime._store_broker.filters_fetched_at(schema, table, digests)
     else:
         from sqlalchemy import select
 
         from provisa.federation import store_writer
+        from provisa.federation.materialize_exec import LAND_BATCH_ROWS
 
         dsn = engine.engine.materialize_store()
         record = _record_table(schema, table, _store_dialect(dsn))
         async with store_writer.store_connection(dsn) as conn:
             await _ensure_record_table(conn, schema, record)
-            row = (
-                await conn.execute_core(
-                    select(record.c.fetched_at).where(record.c.filter_hash == digest)
+            for start in range(0, len(digests), LAND_BATCH_ROWS):
+                asked = record.c.filter_hash.in_(digests[start : start + LAND_BATCH_ROWS])
+                rows = await conn.execute_core(
+                    select(record.c.filter_hash, record.c.fetched_at).where(asked)
                 )
-            ).fetchone()
-            at = None if row is None else row[0]
-    if at is None:
-        return None
-    return at if at.tzinfo is not None else at.replace(tzinfo=UTC)
+                found.update((digest, at) for digest, at in rows.fetchall())
+    return {
+        digest: at if at.tzinfo is not None else at.replace(tzinfo=UTC)
+        for digest, at in found.items()
+    }
+
+
+async def filter_fetched_at(
+    state: Any, backend: Any, engine: Any, schema: str, table: str, digest: str
+) -> datetime | None:
+    """When the filter ``digest`` was last fetched into the replica ``schema.table`` (UTC), or
+    None when it never was."""
+    return (await filters_fetched_at(state, backend, engine, schema, table, [digest])).get(digest)
 
 
 async def replace_filtered_rows(
@@ -322,13 +343,31 @@ async def replace_filtered_rows(
                         conn, cache_table, pk_columns, rows, resolved_cache_ttl=reap, now=fetched_at
                     )
                     landed += len(rows)
-            await conn.execute_core(delete(record).where(record.c.filter_hash == digest))
-            await conn.execute_core(
-                record.insert().values(
-                    filter_hash=digest, filter_sql=predicate, fetched_at=fetched_at
-                )
-            )
+            await record_fetched(conn, record, [(digest, predicate)], fetched_at)
     return landed
+
+
+async def record_fetched(
+    conn: Any, record: Any, fetched: list[tuple[str, str]], fetched_at: datetime
+) -> None:
+    """Record in ``record`` that each of ``fetched``, (digest, text), was fetched whole at
+    ``fetched_at``, in place of what it said of them, a batch a statement."""
+    from sqlalchemy import delete
+
+    from provisa.federation.materialize_exec import LAND_BATCH_ROWS
+
+    for start in range(0, len(fetched), LAND_BATCH_ROWS):
+        batch = fetched[start : start + LAND_BATCH_ROWS]
+        await conn.execute_core(
+            delete(record).where(record.c.filter_hash.in_([digest for digest, _ in batch]))
+        )
+        await conn.bulk_copy(
+            record,
+            [
+                {"filter_hash": digest, "filter_sql": text, "fetched_at": fetched_at}
+                for digest, text in batch
+            ],
+        )
 
 
 # -- the entry point ------------------------------------------------------------------------------
@@ -346,6 +385,7 @@ async def ensure_filtered_rows_resident(
         _ensure_row_cache_table,
         _node,
         _row_cache_ttls,
+        _row_stale,
         row_cache_address,
         row_cache_version,
     )
@@ -379,9 +419,7 @@ async def ensure_filtered_rows_resident(
         digest = filter_hash(bound.predicate)
 
         def fresh(at: datetime | None) -> bool:
-            # A change feed refreshes the rows already cached, never rows that start to match
-            # a filter: a filter's freshness is its TTL alone.
-            return at is not None and (datetime.now(UTC) - at).total_seconds() <= reader_ttl
+            return at is not None and not _row_stale(at, datetime.now(UTC), reader_ttl)
 
         if fresh(await filter_fetched_at(state, backend, engine, schema, name, digest)):
             results.append((source.id, table.table_name, 0))

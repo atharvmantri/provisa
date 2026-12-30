@@ -43,9 +43,10 @@ dependencies = [
     "grpcio-tools",
     "grpcio-reflection",
     "grpcio-health-checking",  # REQ-1904: grpc.health.v1 HealthServicer for orchestrator probes
-    "pyarrow",
+    # CVE-2026-111497: the first release whose bundled Brotli decoder (1.2.1) is fixed.
+    "pyarrow>=26.0.1",
     # One IANA release on every surface: zoneinfo reads the tzdata package (provisa/__init__.py
-    # empties its search path), pyarrow reads a zoned timestamp through pytz, and the Rust encoders'
+    # empties its search path), DuckDB's own rows name a zone by pytz, and the Rust encoders'
     # tables are built from rust/pgwire/third_party/chrono-tz/tz. All three are 2026f; bump together
     # (rust/pgwire/RESULTS.md, tests/unit/test_tz_agreement.py).
     "tzdata==2026.6",
@@ -437,6 +438,10 @@ cache-keys = [
     { file = "rust/encoders/Cargo.toml" },
     { file = "rust/encoders/Cargo.lock" },
     { file = "rust/encoders/src/**/*.rs" },
+    { file = "rust/encoders/cells/Cargo.toml" },
+    { file = "rust/encoders/cells/src/**/*.rs" },
+    { file = "rust/encoders/packstream/Cargo.toml" },
+    { file = "rust/encoders/packstream/src/**/*.rs" },
     { file = "rust/encoders/json/Cargo.toml" },
     { file = "rust/encoders/json/src/**/*.rs" },
     { file = "rust/encoders/grpc/Cargo.toml" },

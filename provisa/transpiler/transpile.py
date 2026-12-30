@@ -341,8 +341,8 @@ def _json_order_key(
     openCypher's orderability (Cypher Manual, "Ordering and comparison of values"; openCypher 9
     spec, "Orderability"), ascending: MAP, NODE, RELATIONSHIP, LIST, PATH, STRING, BOOLEAN,
     NUMBER, then null last. A node, a relationship and a path are each a JSON object, told from a
-    map by the keys the result assembler (gql/assembler.py) and Bolt packstream
-    (bolt/packstream.py: _is_node_dict, _is_rel_dict, _is_path_dict) recognise them by. An
+    map by the keys the result assembler (gql/assembler.py) and the PackStream
+    encoder (rust/encoders/packstream, Values::dict) recognise them by. An
     object's field is read by ``field``; ``number`` is the value as a number, null for any other
     kind (by default its TRY_CAST to a double)."""
     first = exp.Anonymous(
@@ -2848,6 +2848,32 @@ def _traced(target_dialect: str, result: str) -> None:
     trace_stage(f"transpile.{target_dialect}", result)
 
 
+class JoinGroupRefused(ValueError):  # REQ-039, REQ-263
+    """A parenthesised join group with no flat form, or in a FROM with a condition that reads a name
+    from outside its join, on ClickHouse. It would read a name of the group's (``trips.fare``) as a
+    column of a relation around the statement, and a name of the row around as one of a relation
+    beside the join."""
+
+    sqlstate = "0A000"  # feature_not_supported
+
+    def __init__(self) -> None:
+        super().__init__(
+            "this parenthesised join has no form on ClickHouse: join each table with no "
+            "parentheses, and qualify each column of an ON by a table that join reads"
+        )
+
+
+def _groups_unparenthesised(tree: exp.Expr) -> None:  # REQ-039, REQ-263
+    """Each join group of ``tree`` with no alias as the flat join it is, in place, or refused:
+    ClickHouse reads one as ``(SELECT * FROM ..)``."""
+    from provisa.compiler.join_groups import groups_flattened, groups_left, groups_pair_every_row
+
+    groups_flattened(tree)
+    if groups_left(tree):
+        raise JoinGroupRefused
+    groups_pair_every_row(tree)
+
+
 def _lowered(
     tree: exp.Expr,
     said: str,
@@ -2866,6 +2892,9 @@ def _lowered(
     # REQ-2236: the statement as given, whose columns pgwire describes (a NULL column's type on
     # ClickHouse, typed_null_columns): the steps below change the tree in place.
     before = hash(tree)
+    # REQ-2204: first, while each call still holds the name it is called by.
+    tree = keyword_calls.named_as_called(said, tree, target_dialect, _is_a_value)
+    said, before = _said_now(tree, said, before)
     # REQ-2320: an operation of a natively array column, as any other array's from here.
     tree = resolve_native_arrays(said, tree, target_dialect)
     said, before = _said_now(tree, said, before)
@@ -2875,6 +2904,13 @@ def _lowered(
         from provisa.transpiler.polyfill.instants import refuse_past_range
 
         refuse_past_range(said, tree)
+        _groups_unparenthesised(tree)
+        # REQ-263: a CTE read through a column alias list, which ClickHouse ignores on a name,
+        # read by place before any step reads its columns by name.
+        from provisa.transpiler.clickhouse_column_lists import placed
+
+        tree = placed(tree)
+        said, before = _said_now(tree, said, before)
     # REQ-2167: a call ClickHouse answers in DuckDB's form, held out of what follows.
     tree, ported = polyfill_ported.held_out(said, tree, target_dialect, generated=generated)
     # From here each step's mention test reads what the steps before it wrote (REQ-913:

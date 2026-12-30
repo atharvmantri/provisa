@@ -8,13 +8,14 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+#[cfg(feature = "python")]
 use ops_mysqlexec::python::PyRawResult;
 use ops_mysqlexec::value::{decimal_parts, read, Value};
 use ops_mysqlexec::{RawResult, Rule};
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
 
-use crate::pyrows::{clock_us, days, DAY_US};
-use crate::pyval::{err, Dec, Dt, Res, Tz, P};
+use crate::pyval::{clock_us, days, err, Dec, Dt, Res, Tz, DAY_US, P};
 
 /// A MySQL read's results, handed to an encoder as the driver holds them: `MyBatches(results)`,
 /// each a `mysqlexec.RawResult` of the one statement's rows.
@@ -22,11 +23,13 @@ use crate::pyval::{err, Dec, Dt, Res, Tz, P};
 /// The results are held here, so while this object is alive, as it is for the whole encoder call
 /// it is passed to, their buffers stay put: the cells are read with the GIL released, and text and
 /// bytes are borrowed, not copied.
+#[cfg(feature = "python")]
 #[pyclass(frozen, module = "provisa._encoders.json")]
 pub struct MyBatches {
     results: Vec<Arc<RawResult>>,
 }
 
+#[cfg(feature = "python")]
 #[pymethods]
 impl MyBatches {
     #[new]
@@ -45,9 +48,17 @@ pub struct MyRead {
     results: Vec<Arc<RawResult>>,
 }
 
+impl MyRead {
+    /// The results the Rust driver made, for a caller with no Python.
+    pub fn of(results: Vec<Arc<RawResult>>) -> Self {
+        MyRead { results }
+    }
+}
+
+#[cfg(feature = "python")]
 impl MyBatches {
     pub fn read(&self) -> MyRead {
-        MyRead { results: self.results.clone() }
+        MyRead::of(self.results.clone())
     }
 }
 

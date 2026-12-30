@@ -18,7 +18,7 @@ pipeline (compiler/stage2) ANDs each table's filter into every SELECT that reads
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 import functools
@@ -41,8 +41,13 @@ from provisa.compiler.cte_utils import (
     table_read,
     unregistered,
 )
+from provisa.compiler.join_groups import is_join_group, open_columns
 from provisa.core.domain_policy import trusted_mark
 from provisa.core.pg_data_type import pg_data_type
+
+#: The stored columns the model registers for a table of a rule, in registered order; None where
+#: it registers no such table.
+InOrder = Callable[[exp.Table], Sequence[str] | None]
 
 #: A row rule: a predicate over one relation's columns, carried as an expression (REQ-913).
 Rule = exp.Expr  # pyright: ignore[reportPrivateImportUsage]  # sqlglot omits __all__
@@ -1219,6 +1224,34 @@ def _qualified_predicate(
     return pred
 
 
+def _refuse_listed_groups(rule: Rule) -> None:  # REQ-039, REQ-263
+    """Refused (:class:`RuleNameUnanswered`): a column alias list on a join group. It names the
+    group's columns by their places in the physical tables, which may hold columns the model does
+    not register."""
+    for item in rule.find_all(exp.Subquery):
+        if item.alias_column_names and is_join_group(item):
+            raise RuleNameUnanswered(
+                f"Row rule: {item.alias!r} gives a parenthesised join a list of column names, "
+                "which a rule cannot read. Give each table an alias instead, and name its columns "
+                "by it"
+            )
+
+
+def _refuse_open_groups(pred: Rule) -> None:  # REQ-039, REQ-263
+    """Refused (:class:`RuleNameUnanswered`): a condition in a join group that reads a column by
+    none of the group's relations it joins. A relation beside the group could answer the name in
+    the row's place, and the rule would admit rows it excludes."""
+    for item in pred.find_all(exp.Subquery):
+        around = open_columns(item) if is_join_group(item) else []
+        if around:
+            raise RuleNameUnanswered(
+                f"Row rule: {_said(around[0])!r}, in an ON of a parenthesised join, is qualified by "
+                "none of the tables that ON joins, so a table beside the parentheses could answer "
+                "it. Qualify a column of theirs by its table, and move a condition on any other "
+                "column to the WHERE"
+            )
+
+
 def qualified_filter(
     rule: Rule,
     alias: str,
@@ -1229,6 +1262,7 @@ def qualified_filter(
     model_only: Mapping[str, str] | None = None,
     answers_of: ColumnsOf = unregistered,
     served: Collection[str] | None = None,
+    in_order: InOrder = unregistered,
 ) -> Rule:  # REQ-913
     """A copy of ``rule`` -- an administrator's rule, read once where it entered -- with its bare
     columns qualified by ``alias``, and so each column it qualifies by one of ``names``, the names
@@ -1245,11 +1279,19 @@ def qualified_filter(
     :class:`AnyCaseNames`). Both judge the rule as it will
     be written: every identifier quoted as written, and each column of a subquery of the rule
     marked (:data:`RULE_NAME_AS_JUDGED`) so the published-name lowering leaves it as judged.
+    A table read through a column alias list is read by its stored columns, ``in_order`` those
+    the model registers for each table (:func:`rule_column_lists.read_by_place`), and each name of
+    such a rule is read as PostgreSQL folds it (:func:`rule_column_lists.names_written_out`).
     A save judges a rule here too (``rls_validate.validate_rls_predicate``), so a rule that
     saves applies (REQ-1676).
     """
+    from provisa.compiler.rule_column_lists import names_written_out, read_by_place
+
     refuse_unresolved_tables(rule)
+    _refuse_listed_groups(rule)
+    rule = names_written_out(rule)
     pred = _qualified_predicate(rule, alias, names, list(column_types or ()))
+    _refuse_open_groups(pred)
     problem = unanswered(pred, names, columns_of, answers_of)
     if problem is not None:
         # REQ-263: a registered table the relation reaches holds only its stored names.
@@ -1262,6 +1304,7 @@ def qualified_filter(
         raise RuleNameUnanswered(f"Row rule: {problem}{advice}")
     _refuse_open_names(pred, alias, row, columns_of, model_only, answers_of, names, served)
     _qualify_row_names(pred, alias)
+    read_by_place(pred, in_order)
     for column in pred.find_all(exp.Column):
         if column.find_ancestor(exp.Query) is not None:
             column.meta[RULE_NAME_AS_JUDGED] = True
