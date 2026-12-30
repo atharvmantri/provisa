@@ -229,7 +229,7 @@ pub struct Asking<'a> {
 
 /// A statement bound, its values as its source is sent them, to be begun once. None when it runs
 /// no more.
-pub type Ready = Box<dyn FnOnce(Asking<'_>) -> Option<Box<dyn Reading>>>;
+pub type Ready = Box<dyn FnOnce(Asking<'_>) -> Option<Box<dyn Reading>> + Send>;
 
 pub type Later<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 
@@ -465,10 +465,10 @@ impl From<Unwritten> for Stopped {
     }
 }
 
-/// `template` with the request's values, for what `run` is; None when the binder leaves one to
+/// `template` with the request's values, for what runs it; None when the binder leaves one to
 /// Python.
-pub fn bind(template: &Template, run: &Run, inputs: &impl Inputs) -> Option<Ready> {
-    run.statements.clone().ready(Binder.bind(template, inputs).ok()?)
+pub fn bind(template: &Template, statements: &Arc<dyn Statements>, inputs: &impl Inputs) -> Option<Ready> {
+    statements.clone().ready(Binder.bind(template, inputs).ok()?)
 }
 
 /// How a statement's answer ends, its rows all given.

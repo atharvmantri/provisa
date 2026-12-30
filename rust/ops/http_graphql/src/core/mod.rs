@@ -3,9 +3,11 @@
 // It finds a kept read by the name its front gives the request, for a caller its front resolved;
 // binds each statement from the values its front reads; runs it on its source; writes its rows
 // with the encoder its front gave, in the frames its front writes; and hands its audit records to
-// the queue before the first byte is sent. It names no protocol: each front reads its own
+// the queue before the first byte is sent. A front whose requests come on threads of their own
+// calls it from them (call.rs). It names no protocol: each front reads its own
 // requests and writes its own documents around the rows.
 
+pub mod call;
 pub mod file;
 pub mod org;
 pub mod out;
@@ -16,6 +18,7 @@ pub mod run;
 pub mod source;
 pub mod why;
 
+pub use call::{Answering, Call, RowEncoder, RowLimit, RowWriting, Stop, Taken};
 pub use file::{param, FileStatements};
 pub use org::{Caller, Named, Org, Servable};
 pub use out::{Frame, Out};
@@ -234,7 +237,7 @@ mod tests {
         let mut limits = Limits { until: started + Duration::from_secs(5), client: &mut client, stopping, over: false };
         let mut out = Out::new(Lengths);
         let held = &plan.served;
-        let ready = bind(&held.template, &held.run, &asked).expect("bound");
+        let ready = bind(&held.template, &held.run.statements, &asked).expect("bound");
         let mut source = Source::new(65_536, false);
         out.text.extend_from_slice(b"{");
         let (said, read) =
@@ -350,7 +353,7 @@ mod tests {
         for (refuses, cut_at) in [(false, None), (false, Some(3)), (true, None)] {
             let run = Run { statements: Arc::new(Pages { refuses }), encoder: Arc::new(Packed) };
             assert_eq!((run.is_list(), run.closed(), run.cut_short(true)), (true, false, &b"!"[..]));
-            let ready = bind(&template, &run, &Asked { text: "", values: Vec::new() }).expect("bound");
+            let ready = bind(&template, &run.statements, &Asked { text: "", values: Vec::new() }).expect("bound");
             let mut client = Stays(Vec::new());
             let stopping = pin!(std::future::pending::<()>());
             let until = Instant::now() + Duration::from_secs(5);
