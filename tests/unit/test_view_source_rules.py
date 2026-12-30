@@ -258,20 +258,21 @@ async def test_a_role_only_the_domain_of_a_source_stops_is_not_restricted_by_it(
     assert (await _held(conn, "mail"))["email"][1] == BOTH
 
 
+_PLATFORM = {
+    "regions": [
+        {"id": r, "description": f"The {r} region", "purposes": ["residency"]} for r in ("eu", "us")
+    ]
+}
+
+
 @pytest.fixture
 def _in_region_eu():
     """A platform of regions, this node in eu."""
     from provisa.core import process_region
     from tests.region_launch import kept_launch
 
-    regions = {
-        "regions": [
-            {"id": r, "description": f"The {r} region", "purposes": ["residency"]}
-            for r in ("eu", "us")
-        ]
-    }
     with kept_launch():
-        process_region.bind_launch(regions, requested="eu")
+        process_region.bind_launch(_PLATFORM, requested="eu")
         yield
 
 
@@ -283,7 +284,8 @@ def _homed(source: dict, *columns: dict, sql: str) -> dict[str, Any]:
         **dict.fromkeys(("engine", "replicas", "views", "state", "record"), "db"),
         "cache": "cache",
     }
-    return raw | {"stores": stores, "regions": [{"id": r, **held} for r in ("eu", "us")]}
+    regions = [{"id": r, **held} for r in ("eu", "us")]
+    return raw | {"platform": _PLATFORM, "stores": stores, "regions": regions}
 
 
 HIDDEN = _table("customers", _column("id", readers=["steward"]),
