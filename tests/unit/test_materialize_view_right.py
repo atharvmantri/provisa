@@ -401,7 +401,11 @@ async def test_a_view_with_its_own_rules_made_plain_is_read_through_again(org):
     """REQ-1922: a plain view is judged by its sources."""
     await _materialized_over_finance(org, "v_ledger")
     made = await _update(
-        org, "org_admin", table_name="v_ledger", view_sql="SELECT id FROM finance.ledger"
+        org,
+        "org_admin",
+        table_name="v_ledger",
+        view_sql="SELECT id FROM finance.ledger",
+        materialize=False,
     )
     assert made.success and not (await _stored(org, "v_ledger"))["materialize"], made.message
     async with org.acquire() as conn:
