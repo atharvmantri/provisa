@@ -31,7 +31,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import APIRouter, Request
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import (
@@ -227,19 +227,35 @@ def _interval(value: Any) -> int:
 
 
 async def _require_free(conn: "Connection", name: str, domain_id: str) -> None:
-    """Refuse a name a table of the domain, or any view (views share one store schema), holds: an
-    adoption makes a view and never takes another's place."""
+    """Refuse a name a table of the domain is stored or served under, or any view is stored under
+    (views share one store schema): an adoption makes a view and never takes another's place. A
+    view another domain serves under the name, as an entity's hub is, holds it there alone, where
+    GraphQL names are prefixed with their domain. Where they are not, the two would be served in
+    GraphQL under one name, which no build allows (REQ-194), so any domain's table holds it."""
+    from provisa.api.app_schema_build import org_domain_prefix
+
+    anywhere = (
+        []
+        if org_domain_prefix()
+        else [registered_tables.c.table_name == name, registered_tables.c.alias == name]
+    )
     held = (
         await conn.execute_core(
             select(registered_tables.c.id)
             .where(
                 or_(
-                    registered_tables.c.table_name == name,
-                    registered_tables.c.alias == name,
-                ),
-                or_(
-                    registered_tables.c.domain_id == domain_id,
-                    registered_tables.c.source_id == DERIVED_SOURCE_ID,
+                    *anywhere,
+                    and_(
+                        registered_tables.c.domain_id == domain_id,
+                        registered_tables.c.alias == name,
+                    ),
+                    and_(
+                        registered_tables.c.table_name == name,
+                        or_(
+                            registered_tables.c.domain_id == domain_id,
+                            registered_tables.c.source_id == DERIVED_SOURCE_ID,
+                        ),
+                    ),
                 ),
             )
             .limit(1)

@@ -112,6 +112,29 @@ def test_trino_source_is_attached_through_the_code_host(build):
     assert isinstance(engine.connector_for_source(_source("trino")), CodeHost)
 
 
+def test_trino_reads_prometheus_with_its_own_connector():
+    """REQ-2491: Prometheus is a built-in code source, and Trino keeps its prometheus connector
+    (REQ-2486 amendment 2026-12-26): its code host is dropped there, with nothing patched."""
+    connectors = trino_connectors.build_trino_connectors()
+    reaches = [c for c in connectors if c.source_type == "prometheus"]
+    assert [type(c) for c in reaches] == [trino_connectors.TrinoPrometheusConnector]
+    engine = engine_module.build_trino_engine()
+    assert "prometheus" not in engine.code_host_types
+    assert engine.reads_natively("prometheus")
+    chosen = engine.connector_for_source(_source("prometheus"))
+    assert isinstance(chosen, trino_connectors.TrinoPrometheusConnector)
+
+
+@pytest.mark.parametrize("build", ["build_pg_engine", "build_duckdb_engine"])
+def test_an_engine_with_no_prometheus_connector_attaches_its_code_host(build):
+    """REQ-2491: DuckDB and the PostgreSQL engine have no Prometheus connector of their own, so
+    a Prometheus source is attached through its built-in code source there."""
+    engine = getattr(engine_module, build)()
+    assert "prometheus" in engine.code_host_types
+    assert not engine.reads_natively("prometheus")
+    assert isinstance(engine.connector_for_source(_source("prometheus")), CodeHost)
+
+
 def test_trino_reads_pinot_with_its_own_connector():
     """REQ-2491 (2): Pinot is a built-in code type, and Trino keeps its Pinot connector for it."""
     assert "pinot" in ATTACHED_CODE_TYPES

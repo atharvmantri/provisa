@@ -129,8 +129,16 @@ CHANGES_A = {
     "a write that does not say its table": _by_session("INSERT INTO mat_store.s.a VALUES (9, 99)"),
     "a tree that writes it": _by_tree(exp.insert(ROW, _node("a"))),
     "one of several trees": _by_tree(exp.delete(_node("b")), exp.insert(ROW, _node("a"))),
-    "a change event": lambda b: b.upsert_arrow(
-        "s", "a", COLUMNS, ["id"], pa.table({"id": [9], "amount": [99]})
+    "rows landed by a join": lambda b: b.replace_joined_rows(
+        "s",
+        "a",
+        COLUMNS,
+        ["id"],
+        by="id",
+        values=[9],
+        data=pa.table({"id": [9], "amount": [99]}),
+        recorded=[],
+        fetched_at=None,
     ),
 }
 
