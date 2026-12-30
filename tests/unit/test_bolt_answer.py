@@ -47,6 +47,8 @@ _SETUP = ";".join(
     [
         _TRIPS_TABLE,
         _PARCELS_TABLE,
+        # A whole number past 64 bits has no form in Bolt: it ends the connection.
+        "UPDATE public.parcels SET worth = id * 1000000000000 WHERE worth IS NOT NULL",
         "ALTER TABLE public.trips ADD paid money, ADD tags text[], ADD seen timestamptz[]",
         "UPDATE public.trips SET paid = 12.5, tags = '{a,NULL,\"b c\"}', "
         "seen = '{2024-07-01 00:00:00+00,NULL}' WHERE id = 1",
@@ -154,6 +156,7 @@ class Client:
 
     def __init__(self, boot: WorkerBoot, role: str, version: tuple[int, int]) -> None:
         self.version = version
+        self._boot = boot
         self._sock = socket.create_connection(("127.0.0.1", boot.ports["bolt"]), timeout=60)
         self._file = self._sock.makefile("rb")
         self._sock.sendall(msg.MAGIC + msg.encode_version(*version) + bytes(12))
@@ -175,17 +178,22 @@ class Client:
     def said(self, tag: int, *fields: Any) -> list[bytes]:
         """The messages that answer this one, to the one that ends them."""
         packed = pack_message(tag, *fields, version=self.version)
-        for at in range(0, len(packed), 0xFFFF):
-            chunk = packed[at : at + 0xFFFF]
-            self._sock.sendall(struct.pack("!H", len(chunk)) + chunk)
-        self._sock.sendall(b"\0\0")
+        assert len(packed) <= 0xFFFF, "a message of one chunk"
+        self._sock.sendall(struct.pack("!H", len(packed)) + packed + b"\0\0")
         messages: list[bytes] = []
         while not messages or messages[-1][1] == msg.RECORD:
             held = b""
-            while size := struct.unpack("!H", self._file.read(2))[0]:
+            while size := struct.unpack("!H", self._head())[0]:
                 held += self._file.read(size)
             messages.append(held)
         return messages
+
+    def _head(self) -> bytes:
+        head = self._file.read(2)
+        assert len(head) == 2, "the server closed the connection: " + "\n".join(
+            self._boot.log_text().splitlines()[-60:]
+        )
+        return head
 
     def asked(self, query: str, pull: int = -1, **given: Any) -> tuple[Any, list[bytes]]:
         """What the RUN was answered, and the records of the PULLs of ``pull`` each."""
@@ -269,6 +277,7 @@ def test_an_answer_from_batches_is_the_one_from_rows(server, role, version):
         for query in _PACKED:
             before, after, how = _both(server, client, query)
             if before != after or not isinstance(after[0], dict):
+                print(server.log_text()[-3000:])
                 wrong.append((query, before, after))
             elif how != {"cursor": 1, "packed": 1}:
                 wrong.append((query, how))
