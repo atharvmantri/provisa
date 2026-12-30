@@ -23,6 +23,7 @@ after-answer pass, and the org is gone whole with nothing raised on either side.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import os
 
 import pytest
@@ -138,6 +139,7 @@ async def test_an_org_deleted_mid_rebuild_goes_once_the_rebuild_is_done(built_or
     from provisa.api import model_reload
     from provisa.api.admin import orgs_router
     from provisa.core import config_stamp, org_provisioning
+    from provisa.core.connection_loop import spawn_background
     from provisa.core.schema_admin import orgs
     from provisa.subscriptions import pg_triggers
 
@@ -168,13 +170,26 @@ async def test_an_org_deleted_mid_rebuild_goes_once_the_rebuild_is_done(built_or
     monkeypatch.setattr(org_provisioning, "deprovision_org", _recorded_deprovision)
 
     # A change of the org's model, made on another worker: its build stamp moves, and the config
-    # watcher's reload of the org rebuilds its runtime.
+    # watcher's reload of the org rebuilds its runtime. The app's own watcher sees the stamp move too:
+    # either reload may be the one held, and the other then waits for its rebuild lock.
     rt = state.org_registry.get(_ORG)
     assert rt is not None and rt.model_db is not None
     async with rt.model_db.acquire() as conn:
         await config_stamp.advance(conn, config_stamp.BUILD)
 
-    rebuilding = asyncio.create_task(model_reload.reload_model(rt))
+    # The reload runs as the watcher's does, on a loop of another thread, and its outcome is kept
+    # here: a background task's failure is only logged.
+    reloaded: concurrent.futures.Future[object] = concurrent.futures.Future()
+
+    async def _reload() -> None:
+        try:
+            reloaded.set_result(await model_reload.reload_model(rt))
+        except BaseException as failure:
+            reloaded.set_exception(failure)
+            raise
+
+    spawn_background(_reload(), name="test reload of the org")
+    rebuilding = asyncio.wrap_future(reloaded)
     await asyncio.wait_for(at_install.wait(), _WAIT_S)
     destroying = asyncio.create_task(orgs_router.destroy_org(_ORG))
     # Time enough for the destroy to reach the drop, had it not waited for the rebuild.
