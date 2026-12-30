@@ -351,6 +351,66 @@ async def test_a_domains_library_table_beneath_stands_for_its_own_domain(org):
         assert await _right().domains_behind(conn, f"SELECT * FROM {named}") == {"sales"}
 
 
+async def test_an_entitys_stored_views_beneath_are_read_through(org):
+    """Their rules are those of the sources that feed the entity (REQ-2281)."""
+    from provisa.entities import served, views
+
+    plan: Any = types.SimpleNamespace(
+        entity=types.SimpleNamespace(name="party"), domains=frozenset({"sales"})
+    )
+    links = "SELECT id AS hub_key, 'party' AS entity FROM pg.public.ledger"
+    async with org.acquire() as conn:
+        await conn.execute_core(insert(domains).values(id="entities"))
+        for view, sql in (
+            (served.link_table("sales"), links),
+            (served.hub_table("party"), views._sql(views.hub_definition(plan))),
+            (served.values_table("party"), views._sql(views.values_definition("party"))),
+        ):
+            await conn.execute_core(
+                insert(registered_tables).values(
+                    source_id=DERIVED_SOURCE_ID,
+                    domain_id="sales" if view.kind == served.LINKS else "entities",
+                    schema_name=served.VIEW_SCHEMA,
+                    table_name=view.table_name,
+                    view_sql=sql,
+                    materialize=True,
+                )
+            )
+        behind = {
+            view.kind: await _right().domains_behind(conn, f"SELECT * FROM views.{view.table_name}")
+            for view in (served.hub_table("party"), served.values_table("party"))
+        }
+    every = {"entities", "finance", "sales"}
+    assert behind == {served.HUB: every, served.VALUES: every}
+
+
+async def test_an_import_redefining_a_library_table_is_asked_by_what_it_reads(org):
+    """What a configuration declares stands for what is stored under its name."""
+    from provisa.core.config_loader import parse_config_dict
+    from provisa.reference_library import domain_tables as library
+
+    kind = library.DOCUMENTS
+    name = library.table_name(kind, "sales")
+    async with org.acquire() as conn:
+        await conn.execute_core(
+            insert(registered_tables).values(
+                source_id=DERIVED_SOURCE_ID,
+                domain_id="sales",
+                schema_name=library.VIEW_SCHEMA,
+                table_name=name,
+                view_sql=library.view_sql(kind, "sales"),
+                materialize=True,
+            )
+        )
+        raw = _config(materialize=True, view_sql=f"SELECT id FROM {library.VIEW_SCHEMA}.{name}")
+        plain = {"table": name, "view_sql": "SELECT id FROM finance.ledger", "materialize": False}
+        raw["tables"].append({**raw["tables"][0], "schema": library.VIEW_SCHEMA, **plain})
+        refusal = await _right().config_refusal(
+            conn, _identity("sales_materializer"), appmod.state, parse_config_dict(raw)
+        )
+    assert refusal is not None and "v_new (finance, sales)" in refusal
+
+
 #: A finance table named in an argument of a function, and a function called under finance.
 FINANCE_CALLS = [
     "SELECT id FROM f('finance.ledger')",
@@ -363,6 +423,7 @@ FINANCE_CALLS = [
     "SELECT o.id FROM sales.orders o CROSS JOIN LATERAL f('finance.ledger') l",
     "SELECT o.id FROM sales.orders o CROSS JOIN LATERAL sales.f('finance.ledger') l",
     "SELECT o.id FROM sales.orders o, LATERAL finance.rates(o.id) l",
+    "SELECT o.id FROM sales.orders o, LATERAL finance.sum(o.id) l",
     "SELECT finance.rate(id) AS id FROM sales.orders",
 ]
 
