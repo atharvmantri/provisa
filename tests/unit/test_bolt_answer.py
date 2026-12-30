@@ -316,6 +316,10 @@ def test_a_client_pulls_as_many_records_as_it_asks_for(server, pull):
         "MATCH (t:Trips) RETURN t",
         "MATCH (t:Trips)-[r]->(d:Rides) RETURN t, d.zone AS zone",
         "MATCH (t:Trips) RETURN collect(t.id) AS ids",
+        # Cut at the role's row limit, and refused by the source and by the engine.
+        "MATCH (m:Many) RETURN m.id AS id",
+        "MATCH (t:Trips) RETURN 1 / (t.id - 1) AS x",
+        "MATCH (t:Trips)-[r]->(d:Rides) RETURN 1 / (t.id - d.id) AS x",
     ],
 )
 def test_the_audit_record_is_the_same(server, query):
@@ -324,6 +328,13 @@ def test_the_audit_record_is_the_same(server, query):
         _both(server, client, query)
         before, after = records.take(2)
     assert before == after
+
+
+def test_an_answer_cut_at_the_row_limit_says_so(server):
+    with Client(server, "analyst", (5, 4)) as client:
+        told, records = client.asked("MATCH (m:Many) RETURN m.id AS id")
+    assert len(records) == 100
+    assert [n["title"] for n in told["notifications"]] == ["statement.rows_cut"]
 
 
 def test_records_are_sent_from_any_row_to_the_end_of_its_batch():
