@@ -1660,6 +1660,10 @@ class TranslatorExprContext:
             return _anon("cardinality", held) if name == "length" else held
         nm = (t._var_table.get(var) or (None, None))[1]
         if name == "length":
+            if var in t._path_vars and t._path_vars[var][2] and var in t._walk_hops:
+                # A walk of the model counts its hops (#309). Its relationships counted would be
+                # their rows' columns, which the relationship guard reads as two rows compared.
+                return t._walk_hops[var].copy()
             if var in t._path_vars and var in t._walk_trails:
                 # A path of a session's pattern of several hops: its relationships, counted.
                 return _anon("cardinality", t._walk_trails[var][1].copy())

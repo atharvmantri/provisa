@@ -21,12 +21,14 @@ import functools
 import itertools
 import json
 import re
+import time
 from collections import Counter
 
 import duckdb
 import pytest
 import sqlglot
 
+from provisa.gql import shortest_by_length
 from tests.unit.shortest_path_graphs import (
     PEOPLE,
     Graph,
@@ -259,3 +261,44 @@ def test_a_role_s_row_rule_and_mask_hold_for_everyone_on_the_way(direction: str,
             assert {n["properties"]["name"] for n in people} == {"***"}
             met += len(people)
     assert met
+
+
+@pytest.mark.parametrize("function", ["shortestPath", "allShortestPaths"])
+@pytest.mark.parametrize("kinds", [":KNOWS", ""])
+@pytest.mark.parametrize("ends", ["a.id = 2", "a.id = 2 AND b.id = 5"])
+@pytest.mark.parametrize("most", [100, 400, 5000])
+def test_a_search_too_long_to_write_is_told_before_any_of_it_is_written(
+    monkeypatch, function, kinds, ends, most
+):
+    """A statement compiles while other requests wait: a high hop limit is the recursive walk's at
+    once, not a search of thousands of steps written and thrown away."""
+
+    def written(*_args: object) -> None:
+        raise AssertionError("a step was written")
+
+    monkeypatch.setattr(shortest_by_length._Search, "walk", written)
+    query = f"MATCH p = {function}((a:Person)-[{kinds}*..{most}]->(b:Person)) WHERE {ends} RETURN p"
+    started = time.perf_counter()
+    sql, _ = sql_of(query)
+    assert time.perf_counter() - started < 5
+    assert "RECURSIVE" in sql and "_near_t" not in sql
+
+
+@pytest.mark.parametrize("kinds", [":KNOWS", ""])
+@pytest.mark.parametrize("ends", ["a.id = 2", "a.id = 2 AND b.id = 5"])
+def test_ten_hops_are_searched_by_length(kinds, ends):
+    query = f"MATCH p = shortestPath((a:Person)-[{kinds}*..10]->(b:Person)) WHERE {ends} RETURN p"
+    assert "RECURSIVE" not in sql_of(query)[0]
+
+
+@pytest.mark.parametrize("second", ["(b)-[:KNOWS*..4]->(c:Person)", "(b)-[:KNOWS*]->(c:Person)"])
+def test_the_length_of_each_of_two_paths_is_its_own(second):
+    """1 -> 2 -> 3 -> 4: each path's length is counted by its own search or walk."""
+    links = tuple(("KNOWS", n, n + 1) for n in (1, 2, 3))
+    con = Graph(0, links, dict.fromkeys(range(1, 5)), {1: None}).tables()
+    sql, values = sql_of(
+        "MATCH p = shortestPath((a:Person {id: 1})-[:KNOWS*..4]->(b:Person)) "
+        f"MATCH q = shortestPath({second}) RETURN b.id, c.id, length(p), length(q)"
+    )
+    rows = [row[:4] for row in con.execute(sql, values).fetchall()]
+    assert sorted(rows) == [(2, 3, 1, 1), (2, 4, 1, 2), (3, 4, 2, 1)]

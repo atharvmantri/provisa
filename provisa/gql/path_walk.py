@@ -348,6 +348,7 @@ class SessionWalkMixin:  # REQ-348
     _ast: Any  # the statement translated (gql.ir.CypherAST)
     # path or relationship variable -> its walk's (nodes, relationships) lists, as RETURN names them
     _walk_trails: dict
+    _walk_hops: dict
     _all_rels_ends: dict
     _all_rels_mappings: list
     _all_rels_node_vars: set
@@ -901,6 +902,7 @@ class SessionWalkMixin:  # REQ-348
                     null_propagation=False, this=path_rels, expressions=[hop_rels.copy()]
                 )
             self._walk_trails[clause.variable] = (path_nodes, path_rels)
+            self._walk_hops.pop(clause.variable, None)
             self._path_vars[clause.variable] = (
                 nodes[0].variable or "",
                 nodes[-1].variable or "",
@@ -1136,6 +1138,7 @@ class SessionWalkMixin:  # REQ-348
                 self._walk_trails[rel.variable] = trail_cols
         if clause.variable:
             self._path_vars[clause.variable] = (src_node.variable, tgt_node.variable, True)
+            self._walk_hops.pop(clause.variable, None)
             if nodes is not None:
                 # The path: every node and relationship of the walk's trail.
                 self._walk_trails[clause.variable] = trail_cols

@@ -1402,6 +1402,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # REQ-751: a session walk's path or relationship variable -> the walk's trail, its nodes'
         # and its relationships' lists (path_walk)
         self._walk_trails: dict[str, tuple[exp.Expression, exp.Expression]] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        # REQ-348: a model walk's path variable -> the walk's own count of its hops
+        # (path_functions, shortest_by_length)
+        self._walk_hops: dict[str, exp.Expression] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         # REQ-348: the node unions that name each node's graph identity (translator_union)
         self._graph_id_unions: set[str] = set()
         # path_var → (step_nodes, step_edges) for flat-JOIN paths

@@ -621,6 +621,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
     _var_table: dict
     _recursive_ctes: list  # list[(cte_name, exp.Expression)]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     _one_shape: bool
+    _walk_hops: dict  # path_var → the walk's column of its hops
     _path_vars: dict  # path_var → (src_var, tgt_var, is_recursive)
     _cut_checks: list  # list[exp.Expression]: true when a walk was cut at the depth limit
 
@@ -1688,6 +1689,10 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             *([tgt_join] if tgt_join is not None else []),
         ]
 
+        if clause.variable is not None:
+            self._walk_hops[clause.variable] = exp.Column(
+                this=exp.Identifier(this="hops", quoted=True), table=exp.Identifier(this=walk)
+            )
         if trail is not None:
             assert clause.variable is not None
             # The path: every node and relationship of the walk's trail (REQ-348).

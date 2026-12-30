@@ -142,3 +142,52 @@ def test_a_shortest_path_passes_the_relationship_guard(function, returned, patte
     query = f"MATCH p = {function}({pattern}) {where} RETURN {returned}"
     tree, _, _ = cypher_to_sql(parse_cypher(query), lm, {})
     assert _guard(tree, ctx, gov) == [], tree.sql(dialect="postgres")
+
+
+_BOSSES = "(a:Staff)-[:BOSS*..3]->(b:Staff)"
+
+
+@pytest.mark.parametrize("function", ["shortestPath", "allShortestPaths"])
+@pytest.mark.parametrize("condition", ["length(p) >= 2", "length(p) = 1", "length(p) > 0"])
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        _BOSSES,
+        "(a:Staff {id: 3})-[:BOSS*..3]->(:Staff)",
+        "(:Staff)-[:BOSS*..3]->(b:Staff {id: 1})",
+        "(a:Staff {id: 3})-[:BOSS*]->(b:Staff {id: 1})",
+    ],
+)
+def test_a_condition_on_a_paths_length_passes_the_relationship_guard(function, condition, pattern):
+    """REQ-348: a path's length is the count its walk keeps, a number and no column of a table."""
+    ctx, gov, lm = _model()
+    query = f"MATCH p = {function}({pattern}) WHERE {condition} RETURN length(p) AS hops"
+    tree, _, _ = cypher_to_sql(parse_cypher(query), lm, {})
+    assert _guard(tree, ctx, gov) == [], tree.sql(dialect="postgres")
+
+
+@pytest.mark.parametrize("path", [f"shortestPath({_BOSSES})", f"allShortestPaths({_BOSSES})"])
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "a.dept_id = b.dept_id",
+        "length(p) >= 1 AND a.dept_id = b.dept_id",
+        "length(p) = 2 OR a.name = b.name",
+        "a.dept_id + length(p) = b.dept_id",
+    ],
+)
+def test_a_paths_length_lets_no_other_match_of_its_ends_through(path, condition):
+    ctx, gov, lm = _model()
+    query = f"MATCH p = {path} WHERE {condition} RETURN length(p) AS hops"
+    tree, _, _ = cypher_to_sql(parse_cypher(query), lm, {})
+    assert _guard(tree, ctx, gov) != [], tree.sql(dialect="postgres")
+
+
+def test_a_paths_length_relates_no_other_table():
+    ctx, gov, lm = _model()
+    query = (
+        f"MATCH p = shortestPath({_BOSSES}) WITH length(p) AS n, a "
+        "MATCH (c:Depts) WHERE c.id = n RETURN c.name, a.name"
+    )
+    tree, _, _ = cypher_to_sql(parse_cypher(query), lm, {})
+    assert _guard(tree, ctx, gov) != [], tree.sql(dialect="postgres")

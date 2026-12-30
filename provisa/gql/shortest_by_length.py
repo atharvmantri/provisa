@@ -25,6 +25,7 @@ A node has no shortest path to itself, as in Neo4j; ``*0..n`` answers it its pat
 from __future__ import annotations
 
 import dataclasses
+import itertools
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
@@ -34,6 +35,8 @@ from provisa.gql.ir import MatchStep
 from provisa.gql.path_walk import _expressions, _json_list, reads_trail
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from provisa.gql.ir import MatchClause, RelPattern
     from provisa.gql.label_map import NodeMapping, RelationshipMapping
     from provisa.gql.path_functions import Trail
@@ -41,9 +44,10 @@ if TYPE_CHECKING:
 #: Marks a statement's CTE that does not read itself: a WITH of such alone is not RECURSIVE.
 PLAIN_CTE = "plain_cte"
 
-#: The joins one search may be written in. Past it the statement costs more to plan than the
-#: recursive walk, which names each relationship once, costs to run.
-_MOST_HOPS = 64
+#: The reads one search's steps may be written in: the hops each takes, and for each hop the nearer
+#: steps it leaves out, so they grow by the square of the hop limit. This many take half a second to
+#: compile; a search of more is the recursive walk's, which names each relationship once.
+_MOST_READS = 180
 
 _FUNCTIONS = frozenset({"shortestpath", "allshortestpaths"})
 
@@ -179,7 +183,20 @@ class _Search:
     #: Every shortest path of a pair (allShortestPaths), or one of them.
     every: bool
     ctes: list[tuple[str, Any]] = dataclasses.field(default_factory=list)
-    hops: int = 0
+    #: The hops into each step, by its CTE's name.
+    into: dict[str, Any] = dataclasses.field(default_factory=dict)
+
+    def reads(self, side: _Side, count: int) -> Iterator[int]:
+        """What each of ``side``'s steps up to ``count`` reads, told before any is written."""
+        from provisa.gql.path_functions import _one_hop_per_junction
+
+        for n, label in ((n, label) for n in range(1, count + 1) for label in sorted(side.at[n])):
+            taken = [
+                r for r in side.rels if r.target_label == label and r.source_label in side.at[n - 1]
+            ]
+            hops = _one_hop_per_junction(taken, frozenset(), side.against_stored)
+            self.into[side.step(n, label)] = hops
+            yield len(hops.rels) * (1 + sum(label in side.at[before] for before in range(n)))
 
     def add(self, name: str, rows: Any, by: tuple[str, ...], keep: tuple[str, ...]) -> None:
         """``rows`` as the CTE ``name``: every one, or one for each value of ``by``."""
@@ -204,7 +221,6 @@ class _Search:
 
     def walk(self, side: _Side, count: int) -> None:
         """Write ``side``'s steps, up to ``count``."""
-        from provisa.gql.path_functions import _one_hop_per_junction
         from provisa.gql.select_builder import node_json
 
         seed = exp.select(
@@ -219,11 +235,7 @@ class _Search:
             columns += ("nodes", "rels")
         self.ctes.append((side.step(0, side.start.type_name), seed))
         for n, label in ((n, label) for n in range(1, count + 1) for label in sorted(side.at[n])):
-            taken = [
-                r for r in side.rels if r.target_label == label and r.source_label in side.at[n - 1]
-            ]
-            hops = _one_hop_per_junction(taken, frozenset(), side.against_stored)
-            self.hops += len(hops.rels)
+            hops = self.into[side.step(n, label)]
             sources = len({r.source_label for r in hops.rels})
             rows = _union([self.way(side, n, rel, hops, sources) for rel in hops.rels])
             self.add(side.step(n, label), rows, ("end_id", "cur_id"), columns)
@@ -292,13 +304,14 @@ def shortest_by_length(
 
     None where the recursive walk answers it instead: a condition on the path or its
     relationships, which a longer path may meet and the shortest not; neither end narrowed; one
-    node named as both ends; or a search of more joins than ``_MOST_HOPS``."""
+    node named as both ends; or a search of more reads than ``_MOST_READS``, which is told before any
+    of it is written."""
     from provisa.gql.path_functions import _far_alias, _reversed
 
     t = translator
     (src_var, src_nm), (tgt_var, tgt_nm) = ends
     least, most = hops
-    if function.lower() not in _FUNCTIONS or least > 1 or most < 1:
+    if function.lower() not in _FUNCTIONS or least > 1 or not 1 <= most <= _MOST_READS:
         return None
     if src_var is not None and src_var == tgt_var:
         return None
@@ -331,9 +344,9 @@ def shortest_by_length(
     in_order: Trail = "prepend" if against_walk else "append"
     reverse: Trail = "append" if against_walk else "prepend"
     # The nodes and relationships are carried only where the statement reads them; its length is
-    # the hops of the first walk's rows (expr_context), so a later walk carries them for it.
+    # the walk's own hops (expr_context).
     named = clause.variable is not None and (
-        walk != "_t" or rel_named or any(reads_trail(held, clause.variable) for held in t._reads())
+        rel_named or any(reads_trail(held, clause.variable) for held in t._reads())
     )
     search = _Search(t, function.lower() == "allshortestpaths")
     from_start = _Side(
@@ -358,17 +371,28 @@ def shortest_by_length(
         holds_reached=src_filter is None,
         at=tgt_at,
     )
+    both = src_filter is not None and tgt_filter is not None
+    if both:
+        steps = [(from_start, (most + 1) // 2), (from_end, most // 2)]
+        meets = [sorted(src_at[(n + 1) // 2] & tgt_at[n // 2]) for n in range(most + 1)]
+    else:
+        steps = [(from_start if tgt_filter is None else from_end, most)]
+        meets = []
+    reads = 0
+    for more in itertools.chain(*(search.reads(side, count) for side, count in steps)):
+        reads += more
+        if reads > _MOST_READS:
+            return None
+    for side, count in steps:
+        search.walk(side, count)
     columns = ("src_id", "cur_id", "hops", *(("nodes", "rels") if named else ()))
     answers: list[exp.Select] = []
-    if src_filter is not None and tgt_filter is not None:
-        search.walk(from_start, (most + 1) // 2)
-        search.walk(from_end, most // 2)
+    if both:
         one_pair = _names_one(where, src_var, src_nm) and _names_one(where, tgt_var, tgt_nm)
         halves = [("_a", "_b"), ("_b", "_a")][against_walk]
         found: list[str] = []
-        for length in range(most + 1):
+        for length, meet in enumerate(meets):
             i, j = (length + 1) // 2, length // 2
-            meet = sorted(src_at[i] & tgt_at[j])
             ways = []
             for label in meet:
                 way = (
@@ -411,7 +435,6 @@ def shortest_by_length(
                 )
     else:
         side, other = (from_start, tgt_nm) if tgt_filter is None else (from_end, src_nm)
-        search.walk(side, most)
         start, end = ("end_id", "cur_id") if side is from_start else ("cur_id", "end_id")
         answers = [
             exp.select(
@@ -423,7 +446,7 @@ def shortest_by_length(
             for length in range(least, most + 1)
             if other.type_name in side.at[length]
         ]
-    if not answers or search.hops > _MOST_HOPS:
+    if not answers:
         return None
     search.ctes.append((name, _union(answers)))
     for cte, query in search.ctes:
@@ -441,6 +464,10 @@ def shortest_by_length(
     joins = [{"table": _read(name, walk), "on": met_at, "join_type": join_type}]
     if not end_held:
         joins.append({"table": _table(tgt_nm, tgt_alias), "on": to_end, "join_type": join_type})
+    if clause.variable is not None:
+        t._walk_hops[clause.variable] = exp.Column(
+            this=exp.Identifier(this="hops", quoted=True), table=exp.Identifier(this=walk)
+        )
     if named:
         t._walk_trails[clause.variable] = (_col("nodes", walk), _col("rels", walk))
     return _table(src_nm, src_alias), joins
