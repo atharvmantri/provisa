@@ -25,7 +25,7 @@ enum Next {
     Last(Vec<i64>),
     Fails,
     Text,
-    /// Nothing, until it is cancelled.
+    /// Nothing, until it is cancelled; then its other rows, as a server gives those on their way.
     Hangs,
     Panics,
 }
@@ -61,18 +61,18 @@ impl Statements for Source {
 impl Reading for Running {
     fn next(&mut self) -> Later<'_, Result<Part, Stopped>> {
         Box::pin(async move {
-            if let Some(why) = self.cancelled {
-                return Err(Stopped::Source(cut_off(why)));
-            }
             if matches!(self.script.front(), Some(Next::Hangs)) {
-                std::future::pending::<()>().await;
+                if self.cancelled.is_none() {
+                    std::future::pending::<()>().await;
+                }
+                self.script.pop_front();
             }
             match self.script.pop_front().expect("nothing is asked of it past its end") {
                 Next::Rows(numbers) => Ok(Part::Rows(rows(&numbers))),
                 Next::Last(numbers) => Ok(Part::Last(rows(&numbers))),
                 Next::Fails => Err(Stopped::Source(Failure::Lost("gone".into()))),
                 Next::Text => Ok(Part::Text(b"[1]".to_vec(), 1)),
-                Next::Hangs => unreachable!("waited for"),
+                Next::Hangs => unreachable!("it hangs once"),
                 Next::Panics => panic!("the source's panic"),
             }
         })
@@ -94,7 +94,7 @@ impl Reading for Running {
     }
 }
 
-/// Two rows at a time, each `n;`. A 13 is one only Python writes.
+/// Two rows at a time, each `n;`. One below zero is one only Python writes.
 struct Semicolons;
 
 impl RowEncoder for Semicolons {
@@ -113,7 +113,7 @@ impl RowWriting for Semicolons {
         let Rows::Cells(columns) = rows else { return Err(Unwritten::Python) };
         for cell in &columns[0] {
             let Cell::Int(n) = cell else { return Err(Unwritten::Python) };
-            if *n == 13 {
+            if *n < 0 {
                 return Err(Unwritten::Python);
             }
             out.extend_from_slice(format!("{n};").as_bytes());
@@ -336,10 +336,10 @@ fn cut_short(stopped: &Stopped, why: Failure) -> bool {
 /// Nobody takes its rows: the connection is given back at the deadline all the same.
 #[test]
 fn an_answer_left_untaken_lets_its_connection_go_at_its_deadline() {
-    let (request, heard) = source([Next::Rows(vec![1, 2]), Next::Rows(vec![3, 4]), Next::Rows(vec![5, 6]), Next::Hangs]);
+    let (request, heard) = source([Next::Rows(vec![1, 2]), Next::Rows(vec![3, 4]), Next::Rows(vec![5, 6]), Next::Hangs, Next::Last(vec![7])]);
     let request = Request { lasts: Duration::from_millis(100), ..request };
     let answer = began(&request);
-    assert_eq!(said(&heard), ["cancelled", "ended", "let go"]);
+    assert_eq!(said(&heard), ["cancelled", "let go"]);
     // Rows it holds are given no more, as a PULL that comes late sends none.
     assert!(answer.take(1).err().is_some_and(|why| cut_short(&why, Failure::Deadline)));
     assert_eq!(request.records(), [("whole", 500, Some(0))]);
@@ -347,7 +347,7 @@ fn an_answer_left_untaken_lets_its_connection_go_at_its_deadline() {
 
 #[test]
 fn a_stop_ends_a_statement_that_is_running_or_waits_for_its_rows_to_be_taken() {
-    let (request, heard) = source([Next::Hangs]);
+    let (request, heard) = source([Next::Hangs, Next::Rows(vec![1, 2]), Next::Last(vec![])]);
     let stop = request.stop.clone();
     let stops = thread::spawn(move || {
         thread::sleep(Duration::from_millis(50));
@@ -356,15 +356,27 @@ fn a_stop_ends_a_statement_that_is_running_or_waits_for_its_rows_to_be_taken() {
     });
     assert!(matches!(request.answer(), Err(Short::Failed(0, Fault::Statement(Failure::ClientGone)))));
     stops.join().unwrap();
-    assert_eq!(said(&heard), ["cancelled", "ended", "let go"]);
+    assert_eq!(said(&heard), ["cancelled", "let go"]);
     assert!(request.records().is_empty(), "Python records a read that gave nothing");
 
-    let (request, heard) = source([Next::Rows(vec![1, 2]), Next::Rows(vec![3, 4]), Next::Rows(vec![5, 6]), Next::Hangs]);
+    let (request, heard) = source([Next::Rows(vec![1, 2]), Next::Rows(vec![3, 4]), Next::Rows(vec![5, 6]), Next::Hangs, Next::Last(vec![7])]);
     let rest = began(&request).take(1).ok().unwrap().rest.expect("more");
     request.stop.cancel(Cancelled::Deadline);
-    assert_eq!(said(&heard), ["cancelled", "ended", "let go"]);
+    assert_eq!(said(&heard), ["cancelled", "let go"]);
     assert!(rest.take(1).err().is_some_and(|why| cut_short(&why, Failure::Deadline)));
     assert_eq!(request.records(), [("whole", 500, Some(1))]);
+}
+
+/// PostgreSQL's connection is closed when a cancel is sent for a statement it has ended.
+#[test]
+fn a_stop_sends_no_cancel_for_a_statement_that_has_ended() {
+    let (request, heard) = source([Next::Rows(vec![1, 2]), Next::Rows(vec![3, 4]), Next::Rows(vec![5, 6]), Next::Last(vec![7])]);
+    let answer = began(&request);
+    // Two batches wait to be taken, and the source has said its last.
+    thread::sleep(Duration::from_millis(50));
+    request.stop.cancel(Cancelled::ClientGone);
+    assert_eq!(said(&heard), ["let go"]);
+    assert!(answer.take(1).err().is_some_and(|why| cut_short(&why, Failure::ClientGone)));
 }
 
 /// A source with no connection free, which says when nobody waits for one any more.
@@ -422,14 +434,14 @@ fn rows_read_before_a_failure_are_given_first() {
 
 #[test]
 fn what_only_python_reads_is_pythons_and_leaves_no_record_while_nothing_was_given() {
-    for (script, why) in [(vec![Next::Text], Why::Rows), (vec![Next::Last(vec![13])], Why::Rows)] {
+    for (script, why) in [(vec![Next::Text], Why::Rows), (vec![Next::Last(vec![-1])], Why::Rows)] {
         let (request, heard) = source(script);
         assert!(matches!(request.answer(), Err(Short::Python(said)) if said == why));
         assert_eq!(said(&heard).last(), Some(&"let go"));
         assert!(request.records().is_empty());
     }
     // Its second batch is one only Python writes: known before the first is given.
-    let (request, _heard) = source([Next::Rows(vec![1, 2]), Next::Last(vec![13])]);
+    let (request, _heard) = source([Next::Rows(vec![1, 2]), Next::Last(vec![-1])]);
     let taken = began(&request).take(0).ok().unwrap();
     assert_eq!(taken.rows, 0);
     let taken = taken.rest.unwrap().take(2).ok().unwrap();
@@ -455,13 +467,15 @@ fn a_read_that_breaks_ends_alone() {
 }
 
 /// A file read by the adapter's own driver, by many threads at once: a real source behind the call.
+/// It lends each a connection, since a read that finds none free is Python's.
 #[test]
 fn many_threads_read_a_file_through_one_loop() {
+    const THREADS: i64 = 16;
     const COUNTED: &str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $1) SELECT i FROM n";
     let path = std::env::temp_dir().join(format!("adapter-call-{}.sqlite", std::process::id()));
     std::fs::write(&path, b"").unwrap();
-    let file = Arc::new(File::new(path.clone(), 4).unwrap());
-    let reads: Vec<_> = (1..=16)
+    let file = Arc::new(File::new(path.clone(), THREADS as usize).unwrap());
+    let reads: Vec<_> = (1..=THREADS)
         .map(|value| {
             let request = Request { text: COUNTED, value, ..Request::of(Arc::new(FileStatements::new(file.clone()))) };
             thread::spawn(move || {

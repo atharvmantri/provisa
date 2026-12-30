@@ -76,7 +76,9 @@ pub trait RowEncoder: Send + Sync {
 
 /// One answer, written as its rows arrive, by the thread that asked for it.
 pub trait RowWriting: Send {
-    /// Appends each of `rows` to `out`, and where it ends there to `ends`.
+    /// Appends each of `rows` to `out`, and where it ends there to `ends`. On the thread that asked,
+    /// which may take the GIL here for what only Python knows. `Unwritten::Python` hands the read to
+    /// Python only while its client has no rows: after that it fails the answer.
     fn push(&mut self, rows: Rows, out: &mut Vec<u8>, ends: &mut Vec<usize>) -> Result<(), Unwritten>;
 }
 
@@ -333,12 +335,14 @@ async fn run(ready: Ready, most: i32, until: Instant, stop: Stop, give: Sender<R
         Err((over, running)) => {
             // One that has ended is not cancelled: the request would outlive it, and take its
             // connection with it.
-            if running {
-                if let Over::Stopped(why) = over {
+            match over {
+                _ if !running => {}
+                // Cancelled, it says how it ended, after what was on its way.
+                Over::Stopped(why) => {
                     reading.cancel(why);
                     while let Ok(Part::Rows(_)) = reading.next().await {}
                 }
-                reading.end().await;
+                Over::Failed(_) | Over::Dropped => reading.end().await,
             }
             match over {
                 Over::Failed(stopped) => Some(Err(stopped)),
