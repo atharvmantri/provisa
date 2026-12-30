@@ -634,8 +634,8 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     from provisa.api.app import state
     from provisa.codesource.attach import reads_natively
 
-    # REQ-2491: a Cosmos DB source's code is written by the schema build where an engine attaches
-    # it, from its registered tables, never at the apply.
+    # REQ-2491: a Cosmos DB or Qdrant source's code is written by the schema build where an engine
+    # attaches it, from its registered tables, never at the apply.
     declared = [
         src
         for src in config.written.sources

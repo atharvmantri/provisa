@@ -50,6 +50,7 @@ from provisa.core.http_failure import describe_http_failure
 from provisa.core.url_redaction import shown_address  # REQ-1575
 from provisa.codesource.bundle import BundleRefused, content_hash, unpack
 from provisa.core.package_registries import GIT, Resolved
+from provisa.security.next_address import headers_for, withheld
 
 #: Written last into a complete install: the cache's mark that it may be used.
 INSTALLED_MARK = ".provisa-installed"
@@ -208,6 +209,7 @@ def http_get(url: str, headers: dict[str, str], ca_bundle: str | None = None) ->
             "fetch_failed",
             f"could not fetch {shown_address(url)}: HTTP {response.status_code}",
             url=shown_address(url),
+            status=str(response.status_code),
         )
     return response.content
 
@@ -215,6 +217,23 @@ def http_get(url: str, headers: dict[str, str], ca_bundle: str | None = None) ->
 def get(http: Http, url: str, headers: dict[str, str], ca_bundle: str | None) -> bytes:
     """``http`` for a fetch through a registry: with its certificate authority when it has one."""
     return http(url, headers) if ca_bundle is None else http(url, headers, ca_bundle=ca_bundle)
+
+
+def get_answered(
+    http: Http, base: str, url: str, headers: dict[str, str], ca_bundle: str | None
+) -> bytes:
+    """:func:`get` of ``url``, an address the registry at ``base`` answered: ``headers`` go with it
+    only at the registry's own server, and a refusal elsewhere says they were withheld."""
+    try:
+        return get(http, url, headers_for(base, url, headers), ca_bundle)
+    except BundleRefused as exc:
+        status = exc.params.get("status")  # none: no answer came
+        kept = withheld(base, url, headers, int(status)) if status else None
+        if kept is None:
+            raise
+        raise BundleRefused(
+            exc.code.removeprefix("codesource."), f"{exc}; {kept}", **exc.params
+        ) from exc
 
 
 def _run(argv: Sequence[str], shown: Sequence[str], cwd: Path, env: dict[str, str]) -> None:
