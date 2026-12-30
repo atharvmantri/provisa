@@ -107,6 +107,8 @@ def _state() -> SimpleNamespace:
         relationships=[],
         schema_build_cache={"tables": [], "relationships": [], "column_types": {}},
         source_catalogs={},
+        # A driver with no cursor: a DIRECT read is answered whole, by the pipeline terminal.
+        source_pools=SimpleNamespace(has=lambda _sid: True, supports_stream=lambda _sid: False),
         schema_boot_id="boot",
         schema_version=1,
         compiled_query_cache=CompiledQueryCache(),
@@ -537,8 +539,9 @@ async def test_http_hands_the_pipeline_the_translated_tree_with_its_values(monke
 
 
 def test_flight_serves_a_direct_routed_cypher_statement(monkeypatch, builds):
-    """A single-source statement routes DIRECT (no engine-physical SQL): Flight runs it through the
-    pipeline terminal like every other transport, instead of refusing the route."""
+    """A single-source statement routes DIRECT (no engine-physical SQL): Flight runs it, where its
+    source's driver has no cursor, through the pipeline terminal like every other transport,
+    instead of refusing the route (from a cursor: test_flight_cypher_stream.py)."""
     from provisa.api.flight.server import ProvisaFlightServer
 
     state = _state()
@@ -564,7 +567,7 @@ def test_flight_serves_a_direct_routed_cypher_statement(monkeypatch, builds):
     ticket = {"query": _CYPHER, "role": "analyst", "params": {"min": 1}}
     for _ in range(3):
         stream = srv._do_get_cypher(ticket)
-        assert isinstance(stream, pa.flight.RecordBatchStream)
+        assert isinstance(stream, pa.flight.GeneratorStream)
     assert terminal.await_count == 3
     assert all(call.args[0] is plan for call in terminal.await_args_list)
     assert builds.count == 1
