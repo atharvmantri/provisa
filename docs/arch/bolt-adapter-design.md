@@ -1,6 +1,6 @@
 # Kept reads over Bolt: design
 
-How a repeated Cypher read over Bolt is answered by the compiled core of [compiled-operations.md](compiled-operations.md), section 8 (REQ-2404), and how every Bolt answer is encoded in Rust (REQ-2194). Nothing here is built. It follows [pgwire-adapter-design.md](pgwire-adapter-design.md) and says only what differs. Dated 2026-12-29, read on main at `bcce1fe41c`.
+How a repeated Cypher read over Bolt is answered by the compiled core of [compiled-operations.md](compiled-operations.md), section 8 (REQ-2404), and how every Bolt answer is encoded in Rust (REQ-2194). Jobs 1 to 3 of section 11 are built. No front calls the last. It follows [pgwire-adapter-design.md](pgwire-adapter-design.md) and says only what differs. Dated 2026-12-29, read on main at `bcce1fe41c`.
 
 The evidence tags are that page's: `[code]` read in this tree, `[measured]` run for this page as section 2 says, `[design]` proposed here.
 
@@ -260,7 +260,7 @@ Each job lands by itself on main.
 |---|---|---|---|
 | 1 | **Encoder.** Built `[code]`. `rust/encoders/packstream` and its Python binding, on one reader of cells and graph shapes shared with JSON. It replaces `pack_message` for every RECORD. Measured alone, before and after, at 1 row and 1,000,000 | nothing | 1 job |
 | 2 | **Execute interface.** `Rows` out of `Statements`, one `Run`, `kept_reads.run_of`. No front behaves otherwise | nothing | 1 job |
-| 3 | **The call from a thread.** A loop of the worker's own, a blocking call with `Stop`, a result with `take(n)`, the cut reported. Written once, for pgwire and Bolt: `pgwire-core-call` then adds only what is pgwire's | 2 | 1 job |
+| 3 | **The call from a thread.** Built `[code]`: `core/call.rs`, described in [compiled-operations.md](compiled-operations.md), section 8. A loop of the worker's own, a blocking call with `Stop`, a result with `take(n)`, the cut reported. Written once, for pgwire and Bolt: `pgwire-core-call` then adds only what is pgwire's | 2 | 1 job |
 | 4 | **Python's path feeds batches.** `_execute_cypher` hands the encoder the engine's batches and the numbers, in place of `assemble_rows` and dictionaries | 1 | 1 job |
 | 5 | **Keeping and serving**, on PostgreSQL, source and engine. The plan half of `keep_answered`, `Stage::Bolt`, the grants, the short RUN, PULL and DISCARD, unknown numbers handed back. Each read sent by both paths and compared, with a restricted role and one with masks | 3, 4 | 1 job, the largest |
 | 6 | **DuckDB**, for Bolt: `Statements` over the exported functions, with the gate. `kept-reads-on-duckdb` then takes the other fronts to it | 5 | 1 job |

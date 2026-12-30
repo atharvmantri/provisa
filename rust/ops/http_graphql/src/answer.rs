@@ -229,7 +229,7 @@ impl Adapter {
         let variables = Variables(&ask.body);
         let statements = fields
             .iter()
-            .map(|field| bind(&field.template, &field.run, &variables))
+            .map(|field| bind(&field.template, &field.run.statements, &variables))
             .collect::<Option<Vec<_>>>()
             .ok_or(Short::Python(Why::Value))?;
         // Whether a row limit cut the answer is said in its head, once every row is read: one that
