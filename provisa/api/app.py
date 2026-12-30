@@ -1901,6 +1901,11 @@ async def _load_and_build(
 
     await _load_org_settings(state._default_runtime())
 
+    # REQ-120: which announcement that sign-in was turned on the file read below is as new as.
+    from provisa.auth import sign_in_turned_on
+
+    sign_in_turned_on.about_to_read_config(state.admin_db)
+
     path = Path(config_path)
     if not path.exists():
         return

@@ -228,7 +228,7 @@ class _Serving:
         model_epochs.watch(self._moved, self._sources_moved, self._tables_moved)
         self._tending = spawn_long_lived(self._tend(state), name="http-graphql-adapter")
         self._cancelling = threading.Thread(
-            target=self._cancel, name="http-graphql-cancels", daemon=True
+            target=self._cancel, args=(state,), name="http-graphql-cancels", daemon=True
         )
         self._cancelling.start()
 
@@ -495,15 +495,30 @@ class _Serving:
                 self.adapter.publish(None)
                 self._front = None
 
-    def _cancel(self) -> None:
+    def _hold_unsecured(self, state: Any) -> None:
+        """End every kept read of a deployment with no sign-in unless this worker knows that it
+        is still off (REQ-120): the next request asks (``sign_in_turned_on.confirm_off``)."""
+        from provisa.auth import sign_in_turned_on
+
+        front = self._front
+        if front is None or front.secured or state.admin_db is None:
+            return
+        if any(len(org) for org in list(self._orgs.values())) and not (
+            sign_in_turned_on.still_off(state)
+        ):
+            model_epochs.moved()
+
+    def _cancel(self, state: Any) -> None:
         """Until the adapter stops: the statement of each run of Python's whose client left is
         cancelled through its driver, as Python's own request's is (``ClientWatch``), each run
         no thread took in time is told what its source's pool says (:func:`kept_reads.untaken`), and
-        each connection a read waits for is opened, off the listener's thread."""
+        each connection a read waits for is opened, off the listener's thread. This thread reads
+        no control plane, so it is the one that looks whether sign-in is still off."""
         from provisa.core.request_deadline import CLIENT_DISCONNECTED
 
         while True:
             last = self._stopping.is_set()
+            self._hold_unsecured(state)
             for deadline in self.adapter.take_cancelled(0.0 if last else kept_reads.TEND_S):
                 deadline.expire(CLIENT_DISCONNECTED)
             for job, wait_s in self.adapter.take_untaken():

@@ -17,6 +17,7 @@ from fastapi import FastAPI
 
 from provisa.auth.models import AuthProvider
 from provisa.auth.superuser import resolve_superuser_config
+from provisa.core import model_epochs
 from provisa.core.assignments_source import CLAIMS
 from provisa.core.secrets import resolve_secrets
 from provisa.entitlements.lists import nested_claim_name
@@ -210,9 +211,33 @@ def bind_auth_config(state, raw_auth: dict | None) -> None:  # REQ-120, REQ-1267
     unsecured = raw_auth is None or (
         isinstance(raw_auth, dict) and raw_auth.get("provider") == "none"
     )
-    state.auth_config = None if unsecured else raw_auth
-    state.auth_middleware_active = not unsecured
+    # Between the two, a sign-in that is on with no configuration, which every surface refuses.
+    if unsecured:
+        state.auth_config = None
+        state.auth_middleware_active = False
+    else:
+        state.auth_middleware_active = True
+        state.auth_config = raw_auth
     state.auth_reconfig_generation += 1
+    model_epochs.moved()  # REQ-2404: a kept read answers nobody the auth before it admitted
+
+
+def bind_deployment_auth(state, raw: dict) -> None:  # REQ-120, REQ-1900
+    """Make the config file ``raw``, whose auth section setup wrote on another worker, this
+    worker's: its tenancy mode, which sign-in reads, then its auth (:func:`bind_auth_config`)."""
+    multitenancy = bool(raw.get("multitenancy"))
+    if state.config is None:  # this worker started before there was a config file
+        from provisa.core.config_loader import parse_config_dict
+
+        state.config = parse_config_dict(raw)
+    else:
+        state.config.multitenancy = multitenancy
+    state.multitenancy = multitenancy
+    if multitenancy and state.tenant_context_cache is None:
+        from provisa.core.tenant_context import TenantContextCache
+
+        state.tenant_context_cache = TenantContextCache()
+    bind_auth_config(state, raw["auth"])
 
 
 def resolve_default_org_id(cfg) -> str:  # REQ-1286

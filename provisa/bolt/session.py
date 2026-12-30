@@ -429,6 +429,11 @@ class BoltSession:
         from provisa.api.app import state as app_state
 
         if app_state.auth_config is None:
+            from provisa.auth import sign_in_turned_on
+
+            # REQ-120: another worker's setup may have turned it on.
+            sign_in_turned_on.confirm_off(app_state)
+        if app_state.auth_config is None:
             if getattr(app_state, "auth_middleware_active", False):
                 # A real provider is active but its config is absent — misconfiguration.
                 # Fail closed: never silently degrade a secured server to no-auth.
