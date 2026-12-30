@@ -349,9 +349,22 @@ def relations(tree: exp.Expr) -> list[ReadThrough]:
 
 def read_outputs(tree: exp.Expr, relation: ReadThrough) -> set[str] | None:
     """The outputs of ``relation`` that ``tree`` reads outside it, by the names it exposes; None
-    when it reads them all -- a ``*``, the alias's ``.*``, a whole-row reference or a NATURAL
-    join. A name the statement may read unqualified is counted as read."""
+    when it reads them all -- a ``*``, the alias's ``.*``, ``COLUMNS(..)``, a whole-row reference
+    or a NATURAL join. A name the statement may read unqualified is counted as read, and so is a
+    column it reads a field of (``c.f``, ``t.c.f``, ``c.*``)."""
     return _read_names(tree, relation.relation, relation.alias, relation.columns)
+
+
+def _names_columns_unsaid(node: exp.Expr) -> bool:
+    """Whether ``node`` is ``COLUMNS(..)``, which reads columns it does not name. ``COLUMNS(t.*)``
+    is counted by the star in it, and in FROM ``columns(..)`` is a table function's name."""
+    if isinstance(node.parent, exp.Table):
+        return False
+    if isinstance(node, exp.Anonymous):  # t.COLUMNS(..), read as a call in a schema
+        return node.name.upper() == "COLUMNS"
+    if not isinstance(node, exp.Columns):
+        return False
+    return not (isinstance(node.this, exp.Column) and isinstance(node.this.this, exp.Star))
 
 
 class StatementReads:
@@ -361,6 +374,9 @@ class StatementReads:
 
     def __init__(self, scope: exp.Expr) -> None:
         self.columns: dict[tuple[str, str], int] = {}
+        # Each name before a column's last, with the one before it: ``c.f`` and ``t.c.f`` may read
+        # a field of ``c``. Kept apart, since ``t.c`` alone reads no row of ``t``.
+        self.fields: dict[tuple[str, str], int] = {}
         self.stars: dict[str, int] = {}
         self.using: dict[str, int] = {}
         self.method_joins = 0
@@ -376,6 +392,13 @@ class StatementReads:
                 else:
                     key = (qualifier, node.name.lower())
                     self.columns[key] = self.columns.get(key, 0) + sign
+                before = ""
+                for part in node.parts[:-1]:
+                    name = _folded(part).lower()
+                    self.fields[(before, name)] = self.fields.get((before, name), 0) + sign
+                    before = name
+            elif _names_columns_unsaid(node):
+                self.stars[""] = self.stars.get("", 0) + sign
             elif isinstance(node, exp.Join):
                 if node.args.get("method"):
                     self.method_joins += sign
@@ -389,12 +412,17 @@ def names_read_of(
 ) -> set[str] | None:
     """Each name, in lower case, the statement ``reads`` tallies may read a column of ``table``
     by, where ``table`` stands under ``alias`` before its governed relation, exposing
-    ``outputs``, takes its place: qualified by ``alias``, unqualified, or in a USING. None when it
-    may read every output, as the prune judges it (:func:`_read_names`)."""
+    ``outputs``, takes its place: qualified by ``alias``, unqualified, by a field of it, or in a
+    USING. None when it may read every output, as the prune judges it (:func:`_read_names`)."""
     if _read_names(table, table, alias, outputs, reads) is None:
         return None
     qualifiers = ("", alias.lower())
-    named = {name for (of, name), count in reads.columns.items() if count > 0 and of in qualifiers}
+    named = {
+        name
+        for tally in (reads.columns, reads.fields)
+        for (of, name), count in tally.items()
+        if count > 0 and of in qualifiers
+    }
     return named | {name for name, count in reads.using.items() if count > 0}
 
 
@@ -428,6 +456,10 @@ def _read_names(
         key = (qualifier, name)
         return tally.columns.get(key, 0) - inside.columns.get(key, 0)
 
+    def field_outside(qualifier: str, name: str) -> int:
+        key = (qualifier, name)
+        return tally.fields.get(key, 0) - inside.fields.get(key, 0)
+
     for qualifier in ("", own):
         if tally.stars.get(qualifier, 0) - inside.stars.get(qualifier, 0) > 0:
             return None
@@ -439,14 +471,12 @@ def _read_names(
         return None  # a whole-row reference: SELECT t0 FROM ...
     read: set[str] = set()
     for name, spelled in exposed.items():
-        if outside("", name) > 0 or outside(own, name) > 0 or tally.using.get(name, 0) > 0:
+        if (
+            any(outside(of, name) > 0 or field_outside(of, name) > 0 for of in ("", own))
+            or tally.using.get(name, 0) > 0
+        ):
             read.update(spelled)
     return read
-
-
-def keep_read_outputs(tree: exp.Expr, relation: ReadThrough) -> None:
-    """:func:`keep_read` for ``relation``."""
-    keep_read(tree, relation.relation, relation.alias)
 
 
 def keep_read(

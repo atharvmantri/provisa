@@ -1,0 +1,330 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 5b0e7d14-92c6-4a3f-8f1b-c47d60a9e283
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A governed relation keeps each column its statement reads (REQ-039): one read by a field of it
+(``meta.k``, ``e.meta.k``, ``meta.*``) or by ``COLUMNS(..)`` as much as one read by its name, and no
+other. Each whole statement goes through the pipeline for a role that is not served ``ssn``, and is
+run on DuckDB, on DuckDB with its ClickHouse tables read over HTTP, and on ClickHouse (chdb)."""
+
+# Requirements: REQ-039, REQ-899
+
+from __future__ import annotations
+
+import re
+from urllib.parse import parse_qs, urlparse
+
+import duckdb
+import pytest
+import sqlglot
+import sqlglot.expressions as exp
+from chdb.session import Session
+
+import provisa.api.app as app_mod
+from provisa.compiler.governed_relation import (
+    StatementReads,
+    names_read_of,
+    read_outputs,
+    relations,
+)
+from provisa.compiler.rls import MemberReads, RLSContext, as_rule
+from provisa.compiler.sql_rewrite import lowered_to_physical
+from provisa.compiler.stage2 import GovernanceContext
+from provisa.federation.clickhouse_http_scan import ClickHouseRelation
+from provisa.pgwire import _pipeline
+from provisa.transpiler import transpile
+from tests.sql_text import apply_governance, clickhouse_rewrite
+from tests.unit.test_cte_shadows_table import _col, _meta, _routed, _table
+from tests.unit.test_governed_sql_engine_internals import _state
+
+_EV, _ZONES, _SAID = 1, 2, 3
+_VIEW = "SELECT q.k AS a FROM (SELECT meta.* FROM s.ev) q"
+
+
+def _served(rule: str | None, meta_for: str = "analyst"):
+    """``ev`` with ``ssn`` hidden and ``meta`` a struct of ``k`` and ``n``; ``zones``; and ``said``,
+    a view that reads the fields of ``meta``."""
+    state = _state(["*"])
+    state.contexts["analyst"].tables = {
+        name: _meta(tid, name, name)
+        for tid, name in ((_EV, "ev"), (_ZONES, "zones"), (_SAID, "said"))
+    }
+    state.tables = [
+        _table(
+            _EV,
+            "ev",
+            [
+                _col("id"),
+                _col("note", "varchar"),
+                _col("meta", "json", meta_for),
+                _col("ssn", "varchar", "owner"),
+            ],
+        ),
+        _table(_ZONES, "zones", [_col("id"), _col("kind", "varchar")]),
+        _table(_SAID, "said", [_col("a", "varchar")]),
+    ]
+    state.view_sql_map = {"s.said": _VIEW}
+    state.roles["analyst"]["capabilities"] = ["full_results", "ignore_relationships"]
+    state.role_build_inputs = {"withdrawn_tables": []}
+    if rule is not None:
+        state.rls_contexts = {"analyst": RLSContext(rules={_EV: as_rule(rule)})}
+    return state
+
+
+def _tables(con: duckdb.DuckDBPyConnection, schema: str) -> None:
+    con.execute(f"CREATE SCHEMA {schema}")
+    con.execute(
+        f"CREATE TABLE {schema}.ev(id INT, note VARCHAR, meta STRUCT(k VARCHAR, n INT), ssn VARCHAR)"
+    )
+    con.execute(
+        f"INSERT INTO {schema}.ev VALUES (1, 'x', {{'k': 'a', 'n': 7}}, 'S1'), "
+        "(2, 'y', {'k': 'b', 'n': 8}, 'S2')"
+    )
+    con.execute(f"CREATE TABLE {schema}.zones(id INT, kind VARCHAR)")
+    con.execute(f"INSERT INTO {schema}.zones VALUES (1, 'a'), (2, 'b')")
+
+
+_CLICKHOUSE = [
+    "CREATE DATABASE s ENGINE = Memory",
+    "CREATE TABLE s.ev(id Int32, note String, meta Tuple(k String, n Int32), ssn String)"
+    " ENGINE = Memory",
+    "INSERT INTO s.ev VALUES (1, 'x', ('a', 7), 'S1'), (2, 'y', ('b', 8), 'S2')",
+    "CREATE TABLE s.zones(id Int32, kind String) ENGINE = Memory",
+    "INSERT INTO s.zones VALUES (1, 'a'), (2, 'b')",
+]
+_OVER_HTTP = {
+    ("pg", "s", name): ClickHouseRelation("http://ch.example:8123", "s", name, columns, ())
+    for name, columns in {
+        "ev": (
+            ("id", "Int32"),
+            ("note", "String"),
+            ("meta", "Tuple(k String, n Int32)"),
+            ("ssn", "String"),
+        ),
+        "zones": (("id", "Int32"), ("kind", "String")),
+    }.items()
+}
+
+
+@pytest.fixture
+def clickhouse():
+    """chdb's engine is one per process: its database is dropped when the test ends."""
+    with Session() as engine:
+        for statement in _CLICKHOUSE:
+            engine.query(statement)
+        try:
+            yield engine
+        finally:
+            engine.query("DROP DATABASE IF EXISTS s")
+
+
+async def _for_duckdb(sql: str) -> str:
+    routed = await _routed(sql)
+    return transpile.written(transpile.duckdb_lowered(routed, generated=False), "duckdb")
+
+
+def _on_duckdb(text: str) -> list[tuple]:
+    with duckdb.connect() as con:
+        con.execute("ATTACH ':memory:' AS pg")
+        _tables(con, "pg.s")
+        _tables(con, "s")
+        return sorted(con.execute(text).fetchall())
+
+
+def _over_http(text: str) -> str:
+    """``text`` with each ClickHouse read answered by the query its URL carries."""
+    rewritten = clickhouse_rewrite(text, None, _OVER_HTTP, deadline_s=None)
+    assert rewritten is not None
+
+    def read(url: re.Match[str]) -> str:
+        query = parse_qs(urlparse(url[1]).query)["query"][0]
+        return f"({query.removesuffix(' FORMAT Parquet')})"
+
+    return re.sub(r"read_parquet\('([^']+)'\)", read, rewritten, flags=re.I)
+
+
+_STATEMENTS = [
+    ("SELECT meta.* FROM s.ev e", [("a", 7), ("b", 8)]),
+    ("SELECT meta.*, e.id FROM s.ev e JOIN s.zones z ON z.id = e.id", [("a", 7, 1), ("b", 8, 2)]),
+    ("SELECT q.k FROM (SELECT meta.* FROM s.ev) q", [("a",), ("b",)]),
+    ("WITH q AS (SELECT meta.* FROM s.ev e) SELECT q.n FROM q", [(7,), (8,)]),
+    ("SELECT v.a FROM s.said v", [("a",), ("b",)]),
+    ("SELECT e.meta.k FROM s.ev e", [("a",), ("b",)]),
+    ("SELECT meta.k FROM s.ev e", [("a",), ("b",)]),
+    ("SELECT e.id FROM s.ev e WHERE e.meta.k = 'b'", [(2,)]),
+    ("SELECT z.id FROM s.zones z JOIN s.ev e ON e.meta.k = z.kind", [(1,), (2,)]),
+    (
+        "SELECT z.id FROM s.zones z WHERE EXISTS "
+        "(SELECT 1 FROM s.ev e WHERE e.meta.k = z.kind AND meta.n = 8)",
+        [(2,)],
+    ),
+    ("SELECT * FROM s.zones", [(1, "a"), (2, "b")]),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("sql", "rows"), _STATEMENTS)
+async def test_duckdb_answers_a_field_of_a_column(monkeypatch, sql, rows):
+    monkeypatch.setattr(app_mod, "state", _served(None), raising=False)
+    text = await _for_duckdb(sql)
+    assert _on_duckdb(text) == rows
+    assert _on_duckdb(_over_http(text)) == rows
+
+
+@pytest.mark.asyncio
+async def test_clickhouse_answers_a_field_of_a_column(monkeypatch, clickhouse):
+    monkeypatch.setattr(app_mod, "state", _served(None), raising=False)
+    answered = {}
+    for sql, _ in _STATEMENTS:
+        governed = await _pipeline.govern_statement(sql, "analyst")
+        text = transpile.transpile(
+            lowered_to_physical(governed.tree.copy(), governed.ctx), "clickhouse", generated=False
+        )
+        answer = clickhouse.query(text, "TabSeparated").bytes().decode()
+        answered[sql] = sorted(answer.splitlines())
+    assert answered == {
+        sql: ["\t".join(map(str, row)) for row in rows] for sql, rows in _STATEMENTS
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", ["ssn = 'S1'", "(meta).k = 'a'"])
+async def test_a_row_rule_still_picks_the_rows(monkeypatch, rule):
+    monkeypatch.setattr(app_mod, "state", _served(rule), raising=False)
+    text = await _for_duckdb("SELECT meta.* FROM s.ev e")
+    assert _on_duckdb(text) == [("a", 7)]
+    assert _on_duckdb(_over_http(text)) == [("a", 7)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", ["meta.*", "meta.k", "e.meta.k", "(e.meta).k"])
+async def test_the_fields_of_a_hidden_column_are_refused(monkeypatch, read):
+    monkeypatch.setattr(app_mod, "state", _served(None, meta_for="owner"), raising=False)
+    with pytest.raises(PermissionError, match="V003"):
+        await _pipeline.govern_statement(f"SELECT {read} FROM s.ev e", "analyst")
+
+
+# -- the outputs kept --------------------------------------------------------------------------------
+
+
+def _gov(**kwargs) -> GovernanceContext:
+    gov = GovernanceContext(**kwargs)
+    gov.table_map = {"s.ev": _EV, "s.zones": _ZONES}
+    gov.all_columns = {
+        _EV: [("id", "integer"), ("note", "varchar"), ("meta", "json"), ("ssn", "varchar")],
+        _ZONES: [("id", "integer"), ("kind", "varchar")],
+    }
+    gov.visible_columns = {_EV: frozenset({"id", "note", "meta"}), _ZONES: None}
+    return gov
+
+
+def _kept(sql: str, alias: str = "e", gov: GovernanceContext | None = None) -> list[str]:
+    tree = sqlglot.parse_one(apply_governance(sql, gov or _gov()), read="postgres")
+    (relation,) = (r for r in relations(tree) if r.alias == alias)
+    return list(relation.columns)
+
+
+#: Every form of COLUMNS. A client's statement that holds one is refused before it is governed
+#: (``column_forms``), so these are governed here without that check.
+_EVERY_COLUMN = [
+    "COLUMNS(*)",
+    "COLUMNS('n')",
+    "COLUMNS(e.*)",
+    "COLUMNS(* EXCLUDE (id))",
+    "COLUMNS(['note'])",
+    "COLUMNS(c -> c = 'note')",
+    "e.COLUMNS('n')",
+    "max(COLUMNS(*))",
+    "coalesce(*COLUMNS(['note']))",
+    "count(COLUMNS(e.*))",
+]
+
+
+@pytest.mark.parametrize("item", _EVERY_COLUMN)
+def test_columns_reads_every_served_column(item):
+    assert _kept(f"SELECT {item} FROM s.ev e") == ["id", "note", "meta"]
+
+
+def test_columns_answers_the_served_columns_and_no_other():
+    text = apply_governance("SELECT COLUMNS(*) FROM s.ev e", _gov())
+    rows = _on_duckdb(sqlglot.transpile(text, read="postgres", write="duckdb")[0])
+    assert [row[:2] for row in rows] == [(1, "x"), (2, "y")]
+    assert [row[2:] for row in rows] == [({"k": "a", "n": 7},), ({"k": "b", "n": 8},)]
+
+
+@pytest.mark.parametrize(
+    ("sql", "kept"),
+    [
+        ("SELECT e.id FROM s.ev e", ["id"]),
+        ("SELECT id FROM s.ev e WHERE e.note = 'x'", ["id", "note"]),
+        ("SELECT count(*) FROM s.ev e", ["id"]),
+        ("SELECT e.id FROM s.ev e JOIN s.zones z ON z.id = e.id", ["id"]),
+        ("SELECT e.meta.k FROM s.ev e", ["meta"]),
+        ("SELECT meta.* FROM s.ev e", ["meta"]),
+        ("SELECT e.id FROM s.ev e, columns('x') AS f", ["id"]),
+    ],
+)
+def test_a_column_the_statement_does_not_read_is_not_kept(sql, kept):
+    assert _kept(sql) == kept
+
+
+@pytest.mark.parametrize(
+    ("read", "outputs"),
+    [
+        ("meta.k", {"meta"}),
+        ("e.meta.k", {"meta"}),
+        ("E.META.k", {"meta"}),
+        ("s.e.meta.k", {"meta"}),
+        ("e.meta.k.deeper.still", {"meta"}),
+        ("meta.*", {"meta"}),
+        ("e.meta.*", {"meta"}),
+        ("z.meta.k", set()),
+        ("e.id", {"id"}),
+        ("e.*", None),
+        ("COLUMNS(*)", None),
+        ("COLUMNS(z.*)", set()),
+        ("e", None),
+    ],
+)
+def test_the_outputs_a_statement_reads(read, outputs):
+    """As its text is read again after governance, where a field stands as it was written."""
+    tree = sqlglot.parse_one(
+        f"SELECT {read} FROM (SELECT e.id AS id, e.note AS note, e.meta AS meta FROM s.ev AS e) AS e",
+        read="duckdb",
+    )
+    (relation,) = relations(tree)
+    assert read_outputs(tree, relation) == outputs
+
+
+def test_a_field_is_read_before_the_relation_takes_its_tables_place():
+    tree = sqlglot.parse_one("SELECT e.meta.k, COUNT(*) FROM s.ev AS e", read="postgres")
+    table = tree.find(exp.Table)
+    assert table is not None
+    named = names_read_of(table, "e", ["id", "meta"], StatementReads(tree))
+    assert named is not None and "meta" in named and "id" not in named
+
+
+def test_a_level_below_keeps_the_column_a_rule_reads_a_field_of():
+    gov = _gov()
+    gov.kept = {_EV: (("s", "ev_log"), ["id"])}
+    gov.member_reads = {
+        _EV: MemberReads(
+            flags=("(meta).k = 'a'", "id < 0"),  # pyright: ignore[reportArgumentType]
+            columns={name: ((0, None, kind),) * 2 for name, kind in gov.all_columns[_EV]},
+        )
+    }
+    text = apply_governance("SELECT e.id FROM s.ev e", gov)
+    with duckdb.connect() as con:
+        _tables(con, "s")
+        con.execute(
+            "CREATE TABLE s.ev_log AS SELECT 1::BIGINT AS __seq, 'upsert' AS __op, * "
+            "FROM s.ev WHERE id = 2"
+        )
+        rows = con.execute(sqlglot.transpile(text, read="postgres", write="duckdb")[0]).fetchall()
+    assert rows == [(1,)]
