@@ -229,9 +229,6 @@
       "no_answer_in_time": "Das Modell hat innerhalb von {{seconds}} Sekunden nicht geantwortet.",
       "empty_answer": "Das Modell hat keinen Text zurückgegeben."
     },
-    "config": {
-      "materialize_view_required": "Um eine Sicht zu materialisieren oder die Abfrage einer materialisierten Sicht zu ändern, ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest. Sichten: {{views}}. Domänen: {{domains}}"
-    },
     "environments": {
       "in_use": "Auf {{env}} verweisen noch {{count}} Element(e). Entfernen oder ändern Sie jedes davon und löschen Sie dann erneut.",
       "owner_not_member": "{{user}} hat die Umgebung {{env}} erstellt, ist aber kein Mitglied von {{org}}; um darin als Eigentümer zu handeln, ist eine Mitgliedschaft erforderlich.",
@@ -641,13 +638,13 @@
       "trigger_table_unread": "Trigger {{trigger}}: Er liegt auf {{table}}, das Ihre Rolle {{role}} nicht liest. Ein Agent-Trigger handelt als Sie, daher liegt er auf einer Tabelle, die Sie lesen",
       "view_calls_agent": "Nicht gespeichert: Die Sicht {{view}} ruft den Agenten {{agent}} auf, und eine Sicht ruft keinen Agenten auf. Fragen Sie den Agenten in der Anweisung, die die Sicht liest.",
       "view_pivot_refused": "Die View '{{view}}' wurde nicht gespeichert. {{reason}}",
-      "materialize_view_required": "Zum Materialisieren der Sicht {{view}} ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest: {{domains}}",
-      "metric_rewrites_materialized": "Eine Änderung der Metrik {{metric}} würde die Abfrage der materialisierten Sichten {{views}} ändern; dafür ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehören oder aus der sie lesen.",
       "view_sql_from_entity": "Das SQL der Sicht '{{view}}' wird aus der Entität '{{entity}}' erzeugt: Ändern Sie die Entität, oder erstellen Sie eine eigene Sicht, die sie liest",
       "view_sql_from_entities": "Das SQL der Sicht '{{view}}' wird aus den Entitäten der Organisation erzeugt: Ändern Sie die Entität, oder erstellen Sie eine eigene Sicht, die sie liest",
       "view_sql_from_library": "Das SQL der Sicht '{{view}}' wird aus der Referenzbibliothek erzeugt: Ändern Sie deren Dokumente, oder erstellen Sie eine eigene Sicht, die sie liest",
       "view_sql_from_metrics": "Das SQL der Sicht '{{view}}' wird aus ihren Metriken erzeugt: Ändern Sie diese oder die Auswahl der Metriken und Dimensionen, oder erstellen Sie eine eigene Sicht, die sie liest",
-      "golden_record_materialized": "Die Sicht '{{view}}' enthält die Golden Records der Entität '{{entity}}' und bleibt daher materialisiert; entfernen Sie die Sicht, um sie nicht mehr zu übernehmen"
+      "golden_record_materialized": "Die Sicht '{{view}}' enthält die Golden Records der Entität '{{entity}}' und bleibt daher materialisiert; entfernen Sie die Sicht, um sie nicht mehr zu übernehmen",
+      "materialize_view_required": "Zum Materialisieren der Sicht {{view}} ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest: {{domains}}",
+      "metric_rewrites_materialized": "Eine Änderung der Metrik {{metric}} würde die Abfrage der materialisierten Sichten {{views}} ändern; dafür ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehören oder aus der sie lesen."
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",
@@ -773,6 +770,8 @@
       "undefined_variable_property": "{{clause}} liest {{variable}}, aber nichts in der Anweisung bindet diese Variable: Eine Variable wird durch ein MATCH-Muster, WITH, UNWIND oder CALL gebunden. Hier gebunden: {{bound}}. Meinten Sie {{suggestion}}? {{owner}} ist an :{{label}} gebunden, das eine Eigenschaft {{variable}} hat.",
       "undefined_variable_properties": "{{clause}} liest {{variable}}, aber nichts in der Anweisung bindet diese Variable: Eine Variable wird durch ein MATCH-Muster, WITH, UNWIND oder CALL gebunden. Hier gebunden: {{bound}}. Meinten Sie {{suggestions}}? Jede ist an ein Label mit einer Eigenschaft {{variable}} gebunden.",
       "non_finite_number": "Die Antwort enthält eine Zahl, die JSON nicht darstellen kann: {{column}} ist {{value}}.",
+      "nested_too_deep": "Die Abfrage ist zu tief verschachtelt, als dass diese Engine sie planen könnte. Jeder Hop eines Pfads fügt eine Ebene hinzu: Geben Sie dem Pfad ein Hop-Limit oder ein niedrigeres.",
+      "too_many_stages": "Die Abfrage hat mehr Stufen, als diese Engine in einer Abfrage ausführt. Jeder Hop eines Pfads fügt Stufen hinzu: Geben Sie dem Pfad ein niedrigeres Hop-Limit oder nennen Sie weniger Beziehungstypen.",
       "try_cast_needs_postgres_16": "toInteger, toFloat und toBoolean für einen Wert, der sich möglicherweise nicht umwandeln lässt, erfordern auf dieser Engine PostgreSQL 16 oder neuer.",
       "relationship_unread": "Eine Beziehung konnte nicht gelesen werden, daher werden ihre Kanten nicht angezeigt: {{statement}}: {{reason}}",
       "_modelPartKept": "Die Modelldaten, die diese Anweisung vor dem Fehler geschrieben hat, bleiben erhalten; was sie in die Graph-Sitzung geschrieben hat, wurde rückgängig gemacht."
@@ -1216,11 +1215,11 @@
     "agents": {
       "database_unavailable": "Die Steuerungsebene ist nicht erreichbar",
       "not_found": "Kein Agent namens {{name}}",
-      "no_chat_page": "Der Agent {{name}} hat keine Chatseite",
       "invalid": "Der Agent ist ungültig: {{reason}}",
       "unknown_reference": "Der Agent nennt ein Objekt ({{kind}}), das nicht existiert: {{names}}",
       "change_not_permitted": "Dies würde den Agenten {{name}} ändern: Dafür ist {{right}} in {{domains}} erforderlich",
       "setting_refused": "Die Einstellung {{setting}} wurde nicht gespeichert: {{reason}}",
+      "no_chat_page": "Der Agent {{name}} hat keine Chatseite",
       "approval_empty": "Sagen Sie in Ihren eigenen Worten, was er tun darf, ohne zu fragen",
       "no_question": "Hier wartet keine solche Frage an Sie",
       "question_names_no_change": "Diese Frage verlangt keine Änderung",
@@ -1273,6 +1272,9 @@
       "term_not_offered": "Kein aktiver Begriff, den Sie wählen können, heißt {{type}}.",
       "separate_taken": "Ein Begriff namens {{name}} existiert bereits.",
       "bad_choice": "Wählen Sie für einen Typ von im Text gefundenen Namen einen vorhandenen oder einen eigenen Begriff."
+    },
+    "config": {
+      "materialize_view_required": "Um eine Sicht zu materialisieren oder die Abfrage einer materialisierten Sicht zu ändern, ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest. Sichten: {{views}}. Domänen: {{domains}}"
     }
   }
 }

@@ -18,6 +18,7 @@ Groups path rows sharing the same _path_id into a single Path per group.
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 from collections.abc import Callable, Collection, Iterable, Mapping
@@ -153,6 +154,40 @@ def assemble_rows(  # REQ-349, REQ-350
         return _assemble_with_paths(raw_rows, graph_vars, path_cols)
 
     return [_assemble_row(row, graph_vars) for row in raw_rows]
+
+
+class RowAssembly:  # REQ-145, REQ-349, REQ-350, REQ-1204
+    """:func:`take_overrun` and :func:`assemble_rows` of a result read batch by batch, so none of it
+    is held but the batch at hand: :meth:`feed` answers the rows of one batch, :meth:`end` what was
+    held when the read ended. Rows are answered in the order they came.
+
+    The rows of one path (``_path_id``) come together, and may be split over two batches: the path
+    a batch ends in is held until a row of another comes, or the end."""
+
+    def __init__(self, graph_vars: dict[str, GraphVarKind]) -> None:
+        self._graph_vars = graph_vars
+        self._has_paths = GraphVarKind.PATH in graph_vars.values()
+        self._open: list[dict] = []
+
+    def feed(self, raw_rows: list[dict]) -> list[dict]:
+        """The assembled rows ``raw_rows``, the next batch of the read, complete. A walk cut at
+        the depth limit raises (:func:`take_overrun`, REQ-348)."""
+        rows = take_overrun(raw_rows)
+        if not self._has_paths or not rows or "_path_id" not in rows[0]:
+            return assemble_rows(rows, self._graph_vars)
+        out: list[dict] = []
+        for path_id, of_path in itertools.groupby(rows, key=lambda row: row["_path_id"]):
+            if self._open and self._open[0]["_path_id"] != path_id:
+                out.extend(self.end())
+            self._open.extend(of_path)
+            if path_id is None:  # rows of no path: each is whole on its own
+                out.extend(self.end())
+        return out
+
+    def end(self) -> list[dict]:
+        """The rows of the path still held, assembled; none when none is."""
+        rows, self._open = self._open, []
+        return assemble_rows(rows, self._graph_vars)
 
 
 def _assemble_row(row: dict, graph_vars: dict[str, GraphVarKind]) -> dict:

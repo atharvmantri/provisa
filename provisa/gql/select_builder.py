@@ -11,8 +11,7 @@
 """SelectBuilderMixin — SELECT clause and path object construction.
 
 Extracted from translator.py to stay under 1000 lines.
-Mixed into _Translator; relies on _var_table, _graph_vars, _path_vars,
-_shortestpath_hops_col, and _parse_expr.
+Mixed into _Translator; relies on _var_table, _graph_vars, _path_vars, and _parse_expr.
 """
 
 from __future__ import annotations
@@ -334,7 +333,6 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
     _optional_paths: dict[str, list[exp.Expression]]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     _carried_paths: set[str]
     _split_carried: dict[str, tuple[str, list[str]]]
-    _shortestpath_hops_col: exp.Expression | None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     _lm: CypherLabelMap
     _rel_var_types: dict
     _rel_var_type_exprs: dict
@@ -471,13 +469,14 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         if trail is not None:
             # REQ-751: a session walk's path, every node and relationship of its trail.
             nodes, rels = trail
+            # As JSON: a list is no value Trino's JSON_OBJECT takes (to_json is CAST AS JSON there).
             path = exp.Anonymous(
                 this="JSON_OBJECT",
                 expressions=[
                     exp.Literal.string("nodes"),
-                    nodes.copy(),
+                    exp.Anonymous(this="to_json", expressions=[nodes.copy()]),
                     exp.Literal.string("edges"),
-                    rels.copy(),
+                    exp.Anonymous(this="to_json", expressions=[rels.copy()]),
                 ],
             )
             # An OPTIONAL MATCH's walk that found nothing is no row of it (its LEFT JOIN's
@@ -558,12 +557,15 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             if src_var
             else exp.Identifier(this=src_id_col_name, quoted=True)
         )
-        if is_recursive and self._shortestpath_hops_col is not None:
+        if is_recursive:
             tgt_id: exp.Expression = exp.Column(
                 this=exp.Identifier(this="cur_id"),
                 table=exp.Identifier(this="_t"),
             )
-            length_val: exp.Expression = self._shortestpath_hops_col  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+            length_val: exp.Expression = exp.Column(
+                this=exp.Identifier(this="hops"),
+                table=exp.Identifier(this="_t"),
+            )
         else:
             tgt_id = (
                 exp.Column(

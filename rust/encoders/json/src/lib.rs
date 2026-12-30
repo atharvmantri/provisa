@@ -16,6 +16,7 @@ mod nest;
 mod odata;
 pub mod sparql;
 mod surfaces;
+mod value;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -457,6 +458,7 @@ pub fn module<'py>(py: Python<'py>, qualified: &str) -> PyResult<Bound<'py, PyMo
     m.add("ODataRefused", py.get_type::<ODataRefused>())?;
     m.add_class::<RowBatches>()?;
     m.add_class::<Document>()?;
+    m.add_class::<value::ValueWriter>()?;
     m.add_function(wrap_pyfunction!(holds_list_of, &m)?)?;
     m.add_function(wrap_pyfunction!(pyrows::prepare, &m)?)?;
     m.add_class::<pgraw::PgBatches>()?;
