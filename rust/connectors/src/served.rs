@@ -1,5 +1,5 @@
-// The source a worker serves: an OpenAPI, remote GraphQL, Trino, Druid, Pinot or gRPC source's, as
-// the type of the operations it is given names it.
+// The source a worker serves: an OpenAPI, remote GraphQL, Trino, Druid, Pinot, Qdrant or gRPC
+// source's, as the type of the operations it is given names it.
 
 use std::sync::Arc;
 
@@ -17,6 +17,7 @@ use crate::openapi::{self, Read};
 use crate::pinot;
 use crate::prometheus;
 use crate::python::Raised;
+use crate::qdrant;
 use crate::redis;
 use crate::secret::Asked;
 use crate::trino;
@@ -41,6 +42,8 @@ pub enum Source {
     Prometheus(prometheus::Source),
     /// REQ-2491: its table reads are sent to the caller in batches as the broker answers.
     Druid(druid::Source),
+    /// REQ-2491: likewise, each page of points as the scroll answers it.
+    Qdrant(qdrant::Source),
 }
 
 /// The batches of a table read sent as they come (host.rs).
@@ -59,6 +62,7 @@ impl Source {
             Some("elasticsearch") => elasticsearch::Source::read(value).map(Self::Elasticsearch),
             Some("prometheus") => prometheus::Source::read(value).map(Self::Prometheus),
             Some("druid") => druid::Source::read(value).map(Self::Druid),
+            Some("qdrant") => qdrant::Source::read(value).map(Self::Qdrant),
             _ => {
                 Document::read(value).map(|document| Self::OpenApi(openapi::Source::new(document)))
             }
@@ -77,13 +81,14 @@ impl Source {
             Self::Prometheus(source) => source.is_table(name),
             Self::Druid(source) => source.is_table(name),
             Self::Pinot(source) => source.is_table(name),
+            Self::Qdrant(source) => source.is_table(name),
         }
     }
 
     /// REQ-2486, REQ-2487, REQ-2489, REQ-2491: the table `name`'s read as batches sent as they
     /// come, for a source whose reads are paged to the caller (Trino's, Cosmos DB's,
-    /// Elasticsearch's, Druid's, Pinot's, gRPC's, a Redis source's SCAN pages), each never read
-    /// whole first; None for another, whose reads are its `table`'s.
+    /// Elasticsearch's, Druid's, Pinot's, Qdrant's, gRPC's, a Redis source's SCAN pages), each
+    /// never read whole first; None for another, whose reads are its `table`'s.
     pub async fn pages(
         &self,
         name: &str,
@@ -105,6 +110,7 @@ impl Source {
                     .await,
             ),
             Self::Pinot(source) => Some(source.pages(name, context, schema).await),
+            Self::Qdrant(source) => Some(source.pages(name, context, schema, asked).await),
             Self::OpenApi(_) | Self::Graphql(_) | Self::Prometheus(_) => None,
         }
     }
@@ -119,6 +125,7 @@ impl Source {
             | Self::Redis(_)
             | Self::Druid(_)
             | Self::Pinot(_)
+            | Self::Qdrant(_)
             | Self::Grpc(_)
             | Self::Prometheus(_) => false,
         }
@@ -146,14 +153,15 @@ impl Source {
                     .table(name, inputs, keys, context, schema, asked)
                     .await
             }
-            // A Trino, Cosmos DB, Elasticsearch, Redis, Druid, Pinot or gRPC table's rows are
-            // paged to the caller (host.rs), never read whole here.
+            // A Trino, Cosmos DB, Elasticsearch, Redis, Druid, Pinot, Qdrant or gRPC table's
+            // rows are paged to the caller (host.rs), never read whole here.
             Self::Trino(_)
             | Self::Cosmos(_)
             | Self::Elasticsearch(_)
             | Self::Redis(_)
             | Self::Druid(_)
             | Self::Pinot(_)
+            | Self::Qdrant(_)
             | Self::Grpc(_) => Err(Self::served_by_pages(name)),
             Self::Prometheus(source) => source.table(name, context, schema, asked).await,
         }
@@ -175,6 +183,7 @@ impl Source {
             | Self::Redis(_)
             | Self::Druid(_)
             | Self::Pinot(_)
+            | Self::Qdrant(_)
             | Self::Grpc(_)
             | Self::Prometheus(_) => Err(Self::served_by_pages(name)),
         }
@@ -195,6 +204,7 @@ impl Source {
             | Self::Redis(_)
             | Self::Druid(_)
             | Self::Pinot(_)
+            | Self::Qdrant(_)
             | Self::Grpc(_)
             | Self::Prometheus(_) => Err(Self::served_by_pages(name)),
         }
@@ -216,6 +226,7 @@ impl Source {
             | Self::Redis(_)
             | Self::Druid(_)
             | Self::Pinot(_)
+            | Self::Qdrant(_)
             | Self::Grpc(_)
             | Self::Prometheus(_) => Err(Self::served_by_pages(name)),
             Self::Graphql(source) => source.command_rows(name, given, schema, asked).await,
