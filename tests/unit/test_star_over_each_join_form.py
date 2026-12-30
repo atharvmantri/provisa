@@ -42,6 +42,7 @@ from provisa.gql.translator import cypher_to_sql
 from provisa.pgwire import _pipeline
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler import transpile
+from tests.governed_pg import governed_database
 from tests.sql_text import apply_governance, clickhouse_rewrite, entry_statement
 from tests.unit.test_cte_shadows_table import _col, _meta, _Routed, _routed, _table
 from tests.unit.test_governed_sql_engine_internals import _state
@@ -299,6 +300,46 @@ async def test_a_star_over_every_other_join_is_the_served_columns(model, source,
     first, second = (_on_duckdb(text, database) for database in _HIDDEN)
     assert first == second and first
     assert {len(row) for row in first} == {4 if star == "*" else 2}
+
+
+@pytest.fixture(scope="module")
+def pg(embedded_postgres):
+    return governed_database(embedded_postgres, "star_joins")
+
+
+def _stars_over_hidden(text: str, dialect: str) -> list[str]:
+    """Each select list of ``text`` that has a star over a relation giving ``ssn``."""
+    return [
+        select.sql(dialect)
+        for select in sqlglot.parse_one(text, read=dialect).find_all(exp.Select)
+        if select.is_star
+        for relation in select.find_all(exp.Subquery)
+        if relation.find_ancestor(exp.Select) is select and "ssn" in relation.named_selects
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("star", ["*", "e.*"])
+@pytest.mark.parametrize(
+    "source", [s for s in _KEEPING_BOTH if "ASOF" not in s and "POSITIONAL" not in s]
+)
+async def test_a_star_over_a_join_on_postgresql_and_trino(model, pg, source, star):
+    """PostgreSQL runs it; Trino's statement is read, not run."""
+    model(f"SELECT {star} FROM {source}")
+    governed = await _pipeline.govern_statement("SELECT * FROM s.said v", "analyst")
+    physical = lowered_to_physical(governed.tree.copy(), governed.ctx)
+    answers = []
+    for one, two, pay in _HIDDEN.values():
+        tables = {
+            "s.ev": [{"id": 1, "ssn": one, "pay": pay}, {"id": 2, "ssn": two, "pay": pay}],
+            "s.zones": [{"id": 1, "kind": "a"}, {"id": 2, "kind": "b"}, {"id": 3, "kind": "c"}],
+        }
+        answers.append(sorted(pg.answer(physical.sql(dialect="postgres"), tables), key=repr))
+    assert answers[0] == answers[1] and answers[0]
+    assert "ssn" not in pg.names
+    for dialect in ("postgres", "trino"):
+        text = transpile.transpile(physical.copy(), dialect, generated=False)
+        assert "ssn" in text and not _stars_over_hidden(text, dialect)
 
 
 @pytest.mark.asyncio
