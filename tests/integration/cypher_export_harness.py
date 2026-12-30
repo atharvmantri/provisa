@@ -18,6 +18,7 @@ over what it held before the export."""
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 import urllib.request
@@ -37,7 +38,9 @@ ROLE = "exporter"
 MASK = "***"
 _MB = 1024 * 1024
 #: What the engine that holds the copy may take before it spills (engine.duckdb_memory_limit).
-DUCKDB_LIMIT = 128 * _MB
+#: DuckDB sorts on a thread per core and refuses a sort it has too little memory a thread for:
+#: 10,000,000 rows were sorted at 85 MB a thread and refused at 64 MB (measured 2026-12-30).
+DUCKDB_LIMIT = 96 * _MB * (os.cpu_count() or 1)
 
 #: One client's read: (the server's Flight port, the statement, called with each batch).
 Read = Callable[[WorkerBoot, str, Callable[[pa.RecordBatch], None]], None]
@@ -49,6 +52,7 @@ class Export:
 
     rows: int
     answer_bytes: int
+    held_before: int
     peak_growth: int
     first_row_s: float
     total_s: float
@@ -122,8 +126,8 @@ def _boot(pg: tuple[str, int], copied: bool) -> WorkerBoot:
     return boot
 
 
-def _fill(boot: WorkerBoot, rows: int) -> None:
-    """``rows`` rows of about 450 bytes, one in ten under a region the role's rule leaves out. The
+def _fill(boot: WorkerBoot, rows: int, width: int) -> None:
+    """``rows`` rows of about ``width`` bytes, one in ten under a region the role's rule leaves out. The
     sort key is unique, is not in the order of the rows, and has no index."""
     engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
     with engine.connect() as conn:
@@ -137,9 +141,9 @@ def _fill(boot: WorkerBoot, rows: int) -> None:
             sa.text(
                 "INSERT INTO public.items SELECT i, md5(i::text), "
                 "CASE WHEN i % 10 = 0 THEN 'closed' ELSE 'open' END, 'u' || i || '@x', "
-                "repeat(md5(i::text), 12) FROM generate_series(1, :rows) i"
+                "repeat(md5(i::text), :repeats) FROM generate_series(1, :rows) i"
             ),
-            {"rows": rows},
+            {"rows": rows, "repeats": width // 32},
         )
         conn.execute(sa.text("ANALYZE public.items"))
     engine.dispose()
@@ -263,13 +267,18 @@ def flight_read(boot: WorkerBoot, cypher: str, take: Callable[[pa.RecordBatch], 
         client.close()
 
 
-def export(pg: tuple[str, int], rows: int, *, copied: bool, limit: int, read: Read) -> Export:
-    """The whole table of ``rows`` rows, sorted, from PostgreSQL or (``copied``) from its DuckDB
-    copy, with the server held to ``limit`` bytes over what it held before."""
+def export(
+    pg: tuple[str, int], rows: int, *, width: int, copied: bool, limit: int, read: Read
+) -> Export:
+    """The whole table of ``rows`` rows of ``width`` bytes, sorted, from PostgreSQL or (``copied``) from its DuckDB
+    copy, with the server held to ``limit`` bytes over what it held before (the engine of the copy may
+    take :data:`DUCKDB_LIMIT` more)."""
+    if copied:
+        limit += DUCKDB_LIMIT
     boot = _boot(pg, copied)
     boot.create_database()
     try:
-        _fill(boot, rows)
+        _fill(boot, rows, width)
         boot.start()
         boot.wait_all_ready(timeout=300)
         label = _label(boot)
@@ -297,6 +306,7 @@ def export(pg: tuple[str, int], rows: int, *, copied: bool, limit: int, read: Re
         return Export(
             rows=seen.rows,
             answer_bytes=seen.bytes,
+            held_before=held.before,
             peak_growth=held.peak - held.before,
             first_row_s=seen.first_at - started,
             total_s=total,

@@ -22,14 +22,15 @@ import os
 
 import pytest
 
-from tests.integration.cypher_export_harness import export, flight_read
+from tests.integration.cypher_export_harness import DUCKDB_LIMIT, export, flight_read
 
 pytestmark = [pytest.mark.integration]
 
 _PG = (os.environ.get("PG_HOST", "localhost"), int(os.environ.get("PG_PORT", "5432")))
 _MB = 1024 * 1024
-_ROWS = 300_000
-#: What the server may hold over what it held before the export.
+_ROWS = 400_000
+_WIDTH = 1280  # bytes a row: the smaller size is already more than the engine may hold
+#: What the server may hold over what it held before the export, its engine's own cap aside.
 _LIMIT = 320 * _MB
 #: How far the peaks of the two sizes may stand apart: an allocator's slack, not the rows.
 _MARGIN = 96 * _MB
@@ -40,7 +41,7 @@ _MARGIN = 96 * _MB
 )
 def test_a_sorted_export_is_held_to_a_memory_limit_whatever_its_size(copied, route):
     small, large = (
-        export(_PG, rows, copied=copied, limit=_LIMIT, read=flight_read)
+        export(_PG, rows, width=_WIDTH, copied=copied, limit=_LIMIT, read=flight_read)
         for rows in (_ROWS, 4 * _ROWS)
     )
     print(small, large, sep="\n")
@@ -48,7 +49,9 @@ def test_a_sorted_export_is_held_to_a_memory_limit_whatever_its_size(copied, rou
         assert done.route == route
         assert done.spilled, "the database sorted in memory: the export is too small to tell"
         assert done.audited_rows == done.rows
-    assert large.answer_bytes > 1.4 * _LIMIT, "the limit is not below the size of the answer"
+    assert large.answer_bytes > 2 * (_LIMIT + DUCKDB_LIMIT * copied), (
+        "the limit is not below the size of the answer"
+    )
     assert large.peak_growth - small.peak_growth < _MARGIN, (
         f"{small.peak_growth // _MB} MB held for {small.rows} rows, "
         f"{large.peak_growth // _MB} MB for {large.rows}"
