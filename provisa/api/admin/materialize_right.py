@@ -132,19 +132,27 @@ def _written(table: exp.Table) -> str:
     return ".".join(p for p in (table.catalog, table.db, table.name) if p)
 
 
+def _function(call: exp.Func) -> str:
+    """The name ``call`` calls its function by; one the parser knows has its text elsewhere."""
+    return call.name if isinstance(call, exp.Anonymous) else call.sql_name().lower()
+
+
 def _calls(tree: exp.Expr) -> "Iterator[tuple[str, exp.Func]]":
     """Each call of a function a definition reads as it reads a table, by its name as written: one
     in a FROM, one after LATERAL, and one named under a domain wherever it stands."""
     for table in tree.find_all(exp.Table):
         if isinstance(table.this, exp.Func):
-            yield ".".join(p for p in (table.catalog, table.db, table.this.name) if p), table.this
+            yield (
+                ".".join(p for p in (table.catalog, table.db, _function(table.this)) if p),
+                table.this,
+            )
     for lateral in tree.find_all(exp.Lateral):
         if isinstance(lateral.this, exp.Func):
-            yield lateral.this.name, lateral.this
+            yield _function(lateral.this), lateral.this
     for dot in tree.find_all(exp.Dot):
         if isinstance(dot.expression, exp.Func):
             under = [part.name for part in dot.this.find_all(exp.Identifier, bfs=False)]
-            yield ".".join((*under, dot.expression.name)), dot.expression
+            yield ".".join((*under, _function(dot.expression))), dot.expression
 
 
 def _tables_given(call: exp.Func) -> set[str]:
@@ -156,7 +164,7 @@ def _tables_given(call: exp.Func) -> set[str]:
     for value in call.expressions:
         if not (isinstance(value, exp.Literal) and value.is_string):
             continue
-        one = exp.Table(this=exp.Anonymous(this=call.name, expressions=[value.copy()]))
+        one = exp.Table(this=exp.Anonymous(this=_function(call), expressions=[value.copy()]))
         try:
             named = command_table_arguments(one, _GIVEN_A_TABLE)
         except SqlglotError:
@@ -184,8 +192,8 @@ def _references(tree: exp.Expr) -> tuple[set[str], set[str], set[str]]:
             tables.add(_written(table))
     for name, call in _calls(tree):
         if name.split(".")[-2:-1] == [METRICS_SCHEMA]:
-            metrics.add(call.name)
-        elif call.name:
+            metrics.add(_function(call))
+        else:
             called.add(name)
         tables |= _tables_given(call)
     for call in tree.find_all(exp.Anonymous):
@@ -311,30 +319,24 @@ async def _model(
             class_view_key(c).lower(): {b["table_id"] for b in c["class_bindings"]} for c in read
         }
     metrics = await stored_metrics(conn)
-    severed = _severed(rows)
     if config is not None:
         declared = {_address(t): t for t in config.tables}
         rows = [r for r in rows if _address(r) not in declared]
         rows += [_declared_row(-n, t) for n, t in enumerate(config.tables, start=1)]
         metrics |= {metric.name: metric for metric in config.metrics}
     domains = {d["id"] for d in await domain_repo.list_all(conn)} | {r["domain_id"] for r in rows}
-    return _Model(rows, metrics, classes, domains | {ENTITIES_DOMAIN_ID}, severed)
+    return _Model(rows, metrics, classes, domains | {ENTITIES_DOMAIN_ID}, _severed(rows))
 
 
 def _severed(rows: "Iterable[Mapping[str, Any]]") -> "set[_Address]":
-    """The views among the stored ``rows`` that are severed from their sources' rules, by where
-    each is registered: the one place that says so. They are the stored views that are read as the
-    tables they are, their definitions judged for no reader (``view_read._owned_reads``): a
-    domain's library tables and the views the entity build stores. Every other materialized view
-    is judged by its sources, so what it reads is asked for through it."""
-    from provisa.entities.served import stored_view_of
+    """The views among ``rows`` that are severed from their sources' rules, by where each is
+    registered: the one place that says so. They are a domain's library tables (REQ-2282), to
+    whose rows no rule of what they are built from is carried. Every other view is judged by its
+    sources, materialized or not -- an entity's stored ones too, whose rules are their inputs'
+    (``entities.governance``) -- so what it reads is asked for through it."""
     from provisa.reference_library.domain_tables import owned_kind
 
-    return {
-        _address(row)
-        for row in rows
-        if owned_kind(dict(row)) is not None or stored_view_of(row) is not None
-    }
+    return {_address(row) for row in rows if owned_kind(dict(row)) is not None}
 
 
 def _address(table: Any) -> "_Address":
