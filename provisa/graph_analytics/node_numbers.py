@@ -974,7 +974,7 @@ async def rows(tree: exp.Expr, values: list[Any], role: str, state: Any) -> list
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route_compiled
 
     plan = await _govern_and_route_compiled(
-        entry_statement(tree, [bindable(v) for v in values]),
+        entry_statement(tree, [bindable(v) for v in values], cypher=True),
         role,
         state=state,
         cache_hint=NO_CACHE_HINT,
