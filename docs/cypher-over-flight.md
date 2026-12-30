@@ -2,7 +2,7 @@
 
 Provisa answers Cypher over Arrow Flight as well as over HTTP and Bolt. Over Flight, the result reaches your program as Arrow record batches, ready for a data frame or a Parquet file. The queries on this page read the default demo's pets, so you can run each one as it stands.
 
-Export as a role that holds the `full_results` capability. Any other role gets a limited number of rows, as [Get every row](#get-every-row) explains.
+Export as a role that holds the `full_results` capability and has no `max_rows` of its own. Any other role gets a limited number of rows, as [Get every row](#get-every-row) explains.
 
 ## In a notebook: `%%cypher`
 
@@ -47,6 +47,8 @@ df = client.flight_df(cypher)
 ```
 
 Both read the stream to its end before they return, so both hold the whole result in memory. On a server with sign-in turned on, also pass `token=`.
+
+The client can't pass values for a Cypher query's parameters yet. For a query with a `$name` in it, send [a raw ticket](#a-raw-flight-ticket).
 
 ## A raw Flight ticket
 
@@ -148,7 +150,7 @@ For typed columns, return properties (`p.name`, `p.price`) in place of whole nod
 
 Your role applies over Flight exactly as it does elsewhere. Rows its row rules exclude never leave the server, and masked columns arrive masked.
 
-So does its row limit. A role without `full_results` gets at most 100 rows unless your administrator has set [another limit](security.md#sampling). A cut answer ends normally, and its last batch carries a warning: `statement.rows_cut`, or `statement.rows_cut_unchecked` when the server couldn't check whether more rows match. `flight()`, `flight_df()` and `%%cypher` don't pass either warning on. The loop above prints them.
+So does its row limit. A role without `full_results` gets at most 100 rows unless your administrator has set [another limit](security.md#sampling). A role's own `max_rows` always applies, even to a role that holds `full_results`. A cut answer ends normally, and its last batch carries a warning: `statement.rows_cut`, or `statement.rows_cut_unchecked` when the server couldn't check whether more rows match. `flight()`, `flight_df()` and `%%cypher` don't pass either warning on. The loop above prints them.
 
 Time is limited as well. A Flight request may take an hour by default, and your own reading time counts toward it. An administrator changes this with `server.limits.request_timeouts.flight`, in seconds. A role's `max_query_time_ms` applies when it is shorter.
 
