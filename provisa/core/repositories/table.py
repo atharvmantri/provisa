@@ -1834,6 +1834,8 @@ async def restore(conn: "Connection", table_id: int) -> bool:  # REQ-2248
             .where(registered_tables.c.id == table_id)
             .values(**retirement.cleared())
         )
+        if row["golden_record"] is not None:  # REQ-2281: it is of its entity's Class again
+            await glossary_repo.resync_table_refs(conn, table_id)
     return True
 
 
@@ -2193,6 +2195,9 @@ async def delete(  # REQ-014, REQ-1918, REQ-2248
             .where(registered_tables.c.id == table_id)
             .values(**retirement.values(reason))
         )
+        if row["golden_record"] is not None:
+            # REQ-2281 (amended 2026-12-29): a removed adopted view leaves its entity's Class.
+            await glossary_repo.resync_table_refs(conn, table_id)
         if generated:
             await entity_views.sync(conn)
     return True

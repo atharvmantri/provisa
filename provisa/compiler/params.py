@@ -221,6 +221,9 @@ class EntryStatement:  # REQ-913, REQ-1877
     #: keeps its statement for a query asked again has its shape read once.
     memo: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
     implied: bool = False
+    #: REQ-2518: written in Cypher, which knows a parameter by its plain name only: a refusal of
+    #: the statement names it so.
+    cypher: bool = False
 
     def as_sent(self, text: str) -> str:
         """``text``, a form of this statement, with the values its caller wrote back in it."""
@@ -234,12 +237,20 @@ class EntryStatement:  # REQ-913, REQ-1877
         return list(self.params) or None
 
 
-def entry_statement(tree: Any, params: Sequence[object] | None) -> EntryStatement:  # noqa: ANN401
+def entry_statement(
+    tree: Any,  # noqa: ANN401 -- a sqlglot statement
+    params: Sequence[object] | None,
+    *,
+    cypher: bool = False,
+) -> EntryStatement:
     """``tree`` with ``params`` as the compiled pipeline entry takes it (:class:`EntryStatement`),
     for a tree built for this request: rendered here, once. A surface that keeps its tree keeps
-    its rendering with it and builds the :class:`EntryStatement` from both."""
+    its rendering with it and builds the :class:`EntryStatement` from both. ``cypher``: it was
+    written in Cypher (:attr:`EntryStatement.cypher`)."""
     implied = any(test.meta.get(IMPLIED_VALUE) for test in tree.find_all(exp.Is))
-    return EntryStatement(tree, tree.sql(dialect="postgres"), tuple(params or ()), implied=implied)
+    return EntryStatement(
+        tree, tree.sql(dialect="postgres"), tuple(params or ()), implied=implied, cypher=cypher
+    )
 
 
 def render_with_params(tree: Any, dialect: str = "postgres") -> str:  # noqa: ANN401
