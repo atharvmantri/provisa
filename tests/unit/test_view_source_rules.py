@@ -279,7 +279,10 @@ def _in_region_eu():
 def _homed(source: dict, *columns: dict, sql: str) -> dict[str, Any]:
     """A file that homes the view mail, made by ``sql``, in region eu."""
     raw = _raw([source], [{**_view("mail", sql, *columns), "region": "eu"}])
-    stores = [{"id": "db", "url": "postgresql://h/d"}, {"id": "cache", "url": "redis://h"}]
+    stores = [
+        {"id": "db", "url": "postgresql://h/d", "kind": "pg"},
+        {"id": "cache", "url": "redis://h"},
+    ]
     held = {
         **dict.fromkeys(("engine", "replicas", "views", "state", "record"), "db"),
         "cache": "cache",
