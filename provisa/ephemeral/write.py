@@ -183,7 +183,7 @@ async def settled(
         - {p.nodes[c.index].variable for c in kind.created}
     )
     rows = await read(f"{prefix} RETURN {', '.join(f'{v} AS _v_{v}' for v in ends)}", params)
-    if not all(all(rows_governed(p, kind, row, label_map, graph)) for row in rows):
+    if not all(map(all, rows_governed(p, kind, rows, label_map, graph))):
         return kind
     rels = tuple(True if g is None else g for g in kind.rels_governed)
     return replace(
@@ -205,20 +205,29 @@ def _row_type(
 
 
 def rows_governed(
-    p: CreatePattern, kind: CreateKind, row: dict[str, Any], label_map: Any, graph: store.Graph
-) -> tuple[bool, ...]:
-    """Whether each relationship ``row`` makes is the model's (REQ-665, amended 2026-12-29): as
-    the statement settled it, else by the tables of the two nodes the row matched."""
-    return tuple(
-        governed
-        if governed is not None
-        else (
-            _row_type(p, kind, rel.source, row, label_map, graph),
-            _row_type(p, kind, rel.target, row, label_map, graph),
-        )
-        in model_pairs(label_map, rel.rel_type)
-        for rel, governed in zip(p.rels, kind.rels_governed, strict=True)
-    )
+    p: CreatePattern,
+    kind: CreateKind,
+    rows: list[dict[str, Any]],
+    label_map: Any,
+    graph: store.Graph,
+) -> list[tuple[bool, ...]]:
+    """Whether each relationship each of ``rows`` makes is the model's (REQ-665, amended
+    2026-12-29): as the statement settled it, else by the tables of the two nodes the row
+    matched."""
+    pairs = {
+        j: model_pairs(label_map, rel.rel_type)
+        for j, rel in enumerate(p.rels)
+        if kind.rels_governed[j] is None
+    }
+
+    def of_row(row: dict[str, Any], j: int, governed: bool | None) -> bool:
+        if governed is not None:
+            return governed
+        rel = p.rels[j]
+        source = _row_type(p, kind, rel.source, row, label_map, graph)
+        return (source, _row_type(p, kind, rel.target, row, label_map, graph)) in pairs[j]
+
+    return [tuple(of_row(row, j, g) for j, g in enumerate(kind.rels_governed)) for row in rows]
 
 
 #: A governed relationship: its type and the tables (type names) of its two ends.
@@ -296,9 +305,9 @@ async def create(
     A CREATE mixing governed and session parts splits: each governed relationship between nodes
     the leading clauses match goes to the governed path first, as its own statement over them;
     then, for each row they give, each governed row, and each governed relationship ending on
-    one, having properties or decided by the row matched, is written by the governed path and
-    the session's parts land in the session. The two paths are not one transaction: the outcome is the parts
-    written as statements of their own."""
+    one, having properties or decided by the row matched, is written by the governed path and the
+    session's parts land in the session. The two paths are not one transaction: the outcome is
+    the parts written as statements of their own."""
     done = await create_bound(statement, params, label_map, session, state, read, governed_write)
     return None if done is None else done[0]
 
@@ -398,7 +407,7 @@ async def write_rows(
     made = {p.nodes[c.index].variable: c.index for c in kind.created}
     created_at = {c.index for c in kind.created}
     # Every refusal is decided before any part is written.
-    governed_of = [rows_governed(p, kind, row, label_map, graph) for row in rows]
+    governed_of = rows_governed(p, kind, rows, label_map, graph)
     joined: set[Joined] = {
         (
             rel.rel_type,

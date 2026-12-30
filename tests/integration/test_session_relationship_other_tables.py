@@ -1,0 +1,228 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 8bf5a1a0-abdf-4eb7-bc83-d458c9f7eb4e
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A relationship between two model nodes is the model's by its type and the two tables it joins,
+alike over HTTP and Bolt (REQ-665, amended 2026-12-29; REQ-2176): the model's HAS relates makers to
+parts through a junction table, so HAS from a maker to a town is kept in the graph session, read
+beside the model's, and never written to the source."""
+
+# Requirements: REQ-665, REQ-2176
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.request
+
+import pytest
+import sqlalchemy as sa
+
+from tests.helpers import config_write_grants
+from tests.integration.worker_boot_harness import WorkerBoot
+
+pytestmark = [pytest.mark.integration]
+
+_PG_HOST = os.environ.get("PG_HOST", "localhost")
+_PG_PORT = int(os.environ.get("PG_PORT", "5432"))
+_WRITER = "has_writer"
+_NO_TOWNS = "has_no_towns"
+
+
+def _table(name: str, keys: tuple[str, ...], *columns: tuple[str, str], roles=()) -> dict:
+    return {
+        "source_id": "sales-pg",
+        "domain_id": "sales",
+        "schema": "public",
+        "table": name,
+        "columns": [
+            {"name": c, "data_type": t, "visible_to": list(roles), "is_primary_key": c in keys}
+            for c, t in columns
+        ],
+        "write_grants": config_write_grants([_WRITER], [c for c, _t in columns]),
+    }
+
+
+def _role(role_id: str, what: str) -> dict:
+    return {
+        "description": what,
+        "id": role_id,
+        "capabilities": ["query_development", "full_results", "catalog_read", "write"],
+        "parents": ["developer", "data_writer"],
+        "domain_access": ["*"],
+    }
+
+
+@pytest.fixture(scope="module")
+def server():
+    both = (_WRITER, _NO_TOWNS)
+    named = (("id", "integer"), ("name", "varchar"))
+    boot = WorkerBoot(
+        1,
+        pg_host=_PG_HOST,
+        pg_port=_PG_PORT,
+        extra_config={
+            "tables": [
+                _table("makers", ("id",), *named, roles=both),
+                _table("parts", ("id",), *named, roles=both),
+                _table("towns", ("id",), *named, roles=(_WRITER,)),
+                _table(
+                    "maker_parts",
+                    ("maker_id", "part_id"),
+                    ("maker_id", "integer"),
+                    ("part_id", "integer"),
+                    roles=both,
+                ),
+            ],
+            "relationships": [
+                {
+                    "id": "maker_parts",
+                    "source_table_id": "makers",
+                    "target_table_id": "parts",
+                    "source_column": "id",
+                    "target_column": "id",
+                    "cardinality": "one-to-many",
+                    "alias": "HAS",
+                    "via_table": "maker_parts",
+                    "via_source_column": "maker_id",
+                    "via_target_column": "part_id",
+                    "via_label_source": "fixed",
+                }
+            ],
+            "roles": [
+                _role(_WRITER, "Reads and writes every table."),
+                _role(_NO_TOWNS, "Reads no town."),
+            ],
+        },
+        env={"PROVISA_REDIRECT_ENABLED": "false"},
+    )
+    boot.create_database()
+    try:
+        engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
+        with engine.connect() as conn:
+            for name in ("makers", "parts", "towns"):
+                conn.execute(
+                    sa.text(f"CREATE TABLE public.{name} (id integer PRIMARY KEY, name text)")
+                )
+                conn.execute(
+                    sa.text(f"INSERT INTO public.{name} VALUES (1, '{name}-1'), (2, '{name}-2')")
+                )
+            conn.execute(
+                sa.text(
+                    "CREATE TABLE public.maker_parts (maker_id integer, part_id integer, "
+                    "PRIMARY KEY (maker_id, part_id))"
+                )
+            )
+        engine.dispose()
+        boot.start()
+        boot.wait_all_ready(timeout=300)
+        yield boot
+    finally:
+        boot.cleanup()
+
+
+def _request(server, method: str, path: str, body: dict | None, role: str) -> dict:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{server.ports['http']}{path}",
+        data=None if body is None else json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", "x-provisa-role": role, "Connection": "close"},
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            return json.loads(resp.read().decode())
+    except urllib.error.HTTPError as exc:
+        raise AssertionError(exc.read().decode()) from exc
+
+
+@pytest.fixture
+def held(server):
+    """The junction's rows, which each test begins with one of; the session ends after it."""
+    engine = sa.create_engine(server.url, isolation_level="AUTOCOMMIT")
+    with engine.connect() as conn:
+        conn.execute(sa.text("INSERT INTO public.maker_parts VALUES (1, 1)"))
+
+    def rows() -> set:
+        with engine.connect() as conn:
+            found = conn.execute(sa.text("SELECT maker_id, part_id FROM public.maker_parts"))
+            return {tuple(r) for r in found}
+
+    try:
+        yield rows
+    finally:
+        _request(server, "DELETE", "/data/cypher/session", None, _WRITER)
+        with engine.connect() as conn:
+            conn.execute(sa.text("TRUNCATE public.maker_parts"))
+        engine.dispose()
+
+
+def _http(server, statement: str, role: str) -> list[tuple]:
+    answer = _request(server, "POST", "/data/cypher", {"query": statement}, role)
+    return sorted(tuple(r.values()) for r in answer.get("rows", []))
+
+
+def _bolt(server, statement: str, role: str) -> list[tuple]:
+    from neo4j import GraphDatabase
+
+    with GraphDatabase.driver(
+        f"bolt://127.0.0.1:{server.ports['bolt']}", auth=(role, "")
+    ) as driver:
+        with driver.session() as session:
+            return sorted(tuple(r.values()) for r in session.run(statement))
+
+
+_HOPS = "MATCH (m:Makers)-[:HAS]->(x) RETURN m.name AS m, x.name AS x"
+
+
+@pytest.mark.parametrize("run", [_http, _bolt], ids=["http", "bolt"])
+@pytest.mark.parametrize("verb", ["CREATE", "MERGE"])
+def test_a_model_type_between_other_tables_is_kept_in_the_session(server, held, run, verb):
+    run(
+        server,
+        f"MATCH (m:Makers {{id: 1}}), (t:Towns {{id: 1}}) {verb} (m)-[:HAS]->(t)",
+        _WRITER,
+    )
+    assert held() == {(1, 1)}
+    both = [("makers-1", "parts-1"), ("makers-1", "towns-1")]
+    assert run(server, _HOPS, _WRITER) == both
+    assert run(server, "MATCH (n)-[:HAS]->(x) RETURN n.name AS n, x.name AS x", _WRITER) == both
+    assert run(server, "MATCH (m:Makers) RETURN count(m) AS n", _WRITER) == [(2,)]
+    walk = "MATCH (m:Makers {id: 1})-[:HAS*1..2]->(x) RETURN x.name AS x"
+    assert run(server, walk, _WRITER) == [("parts-1",), ("towns-1",)]
+    # A role that reads no town reads nothing of it, in the same principal's session.
+    assert run(server, _HOPS, _NO_TOWNS) == both[:1]
+    count = "MATCH ()-[r:HAS]->() RETURN count(r) AS n"
+    assert run(server, count, _NO_TOWNS) == [(1,)]
+    # Between the model's own tables it is still the junction's row.
+    run(
+        server,
+        f"MATCH (m:Makers {{id: 2}}), (p:Parts {{id: 2}}) {verb} (m)-[:HAS]->(p)",
+        _WRITER,
+    )
+    assert held() == {(1, 1), (2, 2)}
+    run(server, "MATCH (:Makers)-[r:HAS]->(:Towns) DELETE r", _WRITER)
+    assert run(server, _HOPS, _WRITER) == [("makers-1", "parts-1"), ("makers-2", "parts-2")]
+    assert held() == {(1, 1), (2, 2)}
+
+
+@pytest.mark.parametrize("run", [_http, _bolt], ids=["http", "bolt"])
+def test_a_create_of_both_kinds_writes_each_where_it_belongs(server, held, run):
+    run(
+        server,
+        "MATCH (m:Makers {id: 2}), (p:Parts {id: 2}), (t:Towns {id: 2}) "
+        "CREATE (m)-[:HAS]->(p), (m)-[:HAS]->(t)",
+        _WRITER,
+    )
+    assert held() == {(1, 1), (2, 2)}
+    assert run(server, _HOPS, _WRITER) == [
+        ("makers-1", "parts-1"),
+        ("makers-2", "parts-2"),
+        ("makers-2", "towns-2"),
+    ]
