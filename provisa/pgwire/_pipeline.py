@@ -3361,6 +3361,9 @@ async def _govern_on_view(
         (_slot, governed, _shared), _lifted = await _by_statement_shape(
             sql, parsed, view, _key, _governed, shaped=_shaped
         )
+    # REQ-2066: likewise a stored view a GRAPH_TABLE reaches by a label or by none (REQ-2515).
+    if "graphs_written_out" in governed.memo:
+        refuse_named_outside_window(state, governed.memo["graphs_written_out"])
     if not _shared:
         return dataclasses.replace(
             governed, sql=sql, lifted=_lifted, session_vars=session_vars, reading=parsed
@@ -3643,13 +3646,14 @@ async def _govern_anew(
     # relationships of this role's graph: every later step reads it as those joins by hand.
     from provisa.gql import pgq
 
+    _graphs_written_out: str | None = None
     if pgq.mentions(normalized_sql):  # REQ-913: walk-test, spares the walk
         from provisa.api.rest.cypher_exec import _build_label_map
         from provisa.api.rest.cypher_plan import GraphModel
 
         _model = GraphModel(state, role_id, ctx, view.statement, surface)
         if pgq.rewrite(_parsed_input, _build_label_map(ctx, role_id, state, model=_model), ctx):
-            normalized_sql = _parsed_input.sql(dialect="postgres")
+            _graphs_written_out = normalized_sql = _parsed_input.sql(dialect="postgres")
             if _metric_semantic_sql is not None:
                 _metric_semantic_sql = normalized_sql
     # REQ-1163: a relation's time-travel arguments are lifted off the statement as read (REQ-913),
@@ -3985,6 +3989,8 @@ async def _govern_anew(
         governed_semantic = governed_statement.sql(dialect="postgres")
     if _admitted_write is not None:
         _memo["admitted_write"] = _admitted_write
+    if _graphs_written_out is not None:
+        _memo["graphs_written_out"] = _graphs_written_out  # REQ-2066: judged per call
     _memo["semantic_statement"] = normalized_sql  # REQ-2222: as an EXPLAIN reports it
     governed = _Governed(
         sql=sql,

@@ -5805,7 +5805,11 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         if _read_at is None:
             return version_missing(input)  # REQ-2307
         from provisa.api.admin._left_out import keep_left_out, null_setting, register_left_out
-        from provisa.api.admin._table_ops import land_transform_view, write_out_pivots
+        from provisa.api.admin._table_ops import (
+            land_transform_view,
+            write_out_graph_tables,
+            write_out_pivots,
+        )
         from provisa.api.admin._table_settings import null_refused
         from provisa.core.repositories import table as table_repo
 
@@ -5824,6 +5828,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             register_left_out(input)
         else:
             _kept_metrics = keep_left_out(input, _stored)
+        _graph_refused = write_out_graph_tables(info, input)  # REQ-2515
+        if _graph_refused is not None:
+            return _graph_refused
         _pivot_refused = await write_out_pivots(pool, input)  # REQ-2474
         if _pivot_refused is not None:
             return _pivot_refused

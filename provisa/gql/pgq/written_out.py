@@ -78,13 +78,12 @@ def refuse_left(tree: exp.Expr) -> None:
         raise GraphTableRefused("write it as an item of FROM: FROM GRAPH_TABLE (...) AS name")
 
 
-def plain_definition(sql: str, ctx: CompilationContext, tables: list[dict]) -> str:
-    """A view's definition with each GRAPH_TABLE in it as the joins it stands for, over the whole
-    model: ``ctx`` is the model's own context and ``tables`` its registry. Who reads the view is
-    governed on those joins, as on a view that has them written by hand."""
+def plain_definition(sql: str, graph: CypherLabelMap, ctx: CompilationContext) -> str:
+    """A view's definition with each GRAPH_TABLE in it as the joins it stands for over ``graph``, its
+    author's, as :func:`rewrite` takes it. Who reads the view is governed on those joins, as on a
+    view that has them written by hand."""
     # REQ-913: admin-rule -- a view's definition is the administrator's, read once where it is saved.
     tree = sqlglot.parse_one(sql, read="postgres")
-    graph = CypherLabelMap.from_schema(ctx, domain_access=["*"], all_tables=tables)
     return tree.sql(dialect="postgres") if rewrite(tree, graph, ctx) else sql
 
 
@@ -371,29 +370,36 @@ def _select(
         for i, (of, prop) in enumerate(props.items())
     }
     conditions = [_filled(c, values) for c in pattern.conditions]
-    conditions += [
-        exp.not_(
-            _a_loop(
-                way.edges[name], edges[name], variables[way.node(way.edges[name].source)], graph
-            )
-        )
-        for name in way.no_loops
-    ]
+    for name in way.no_loops:
+        edge = way.edges[name]
+        ends = variables[way.node(edge.source)], variables[way.node(edge.target)]
+        conditions.append(exp.not_(_a_loop(edge, edges[name], ends, graph)))
     return _projected(lowered, columns, conditions, values)
 
 
-def _a_loop(edge: Edge, name: str, source: str, graph: CypherLabelMap) -> exp.Expr:
-    """That ``edge``, between nodes of one table, runs from a row to itself, told on the one row
-    that holds it: its key at each end is the same. ``name`` and ``source``: what the statement
-    written out names the edge and the row it runs from."""
+def _a_loop(edge: Edge, name: str, ends: tuple[str, str], graph: CypherLabelMap) -> exp.Expr:
+    """That ``edge``, between nodes of one table, joins a row to itself. ``name`` and ``ends``: what
+    the statement written out names the edge and the rows at its source and target.
+
+    Told on one row, whose two keys are the same: of the ends, the one whose key may be another
+    row's too, since the row holding the other is then this one and no other. A relationship's
+    cardinality says which that is. A junction's row holds both keys, of one row where they name
+    the table's own key."""
     rm = edge.relationship
+    node = graph.nodes[rm.source_label]
     if rm.via is not None:
-        served = rm.join_source_column == rm.join_target_column
-        held, ends = via_alias_for(rm, name), (rm.via.source_reads, rm.via.target_reads)
+        key = set(key_list(rm.join_source_column))
+        served = (
+            rm.join_source_column == rm.join_target_column
+            and node.key_readable
+            and bool(node.pk_columns)
+            and key >= set(node.pk_columns)
+        )
+        held, keys = via_alias_for(rm, name), (rm.via.source_reads, rm.via.target_reads)
     else:
-        ends = (tuple(key_list(rm.source_read)), tuple(key_list(rm.target_read)))
-        served = set(ends[0] + ends[1]) <= set(graph.nodes[rm.source_label].properties.values())
-        held = source
+        keys = (tuple(key_list(rm.source_read)), tuple(key_list(rm.target_read)))
+        served = set(keys[0] + keys[1]) <= set(node.properties.values())
+        held = ends[1] if rm.many else ends[0]
     if not served or rm.source_expr is not None or rm.target_expr is not None:
         raise GraphTableRefused(
             f"the edge {rm.rel_type} joins a table to itself on a key this role cannot compare, so "
@@ -405,7 +411,7 @@ def _a_loop(edge: Edge, name: str, source: str, graph: CypherLabelMap) -> exp.Ex
                 this=exp.column(one, table=held, quoted=True),
                 expression=exp.column(other, table=held, quoted=True),
             )
-            for one, other in zip(*ends, strict=True)
+            for one, other in zip(*keys, strict=True)
         )
     )
 

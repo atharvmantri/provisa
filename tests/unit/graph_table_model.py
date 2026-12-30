@@ -128,6 +128,8 @@ RELATIONSHIPS = [
     _relationship("placed_by", ORDERS, "cust_no", CUSTOMERS, "id"),
     _relationship("taken_by", ORDERS, "taken_by", PEOPLE, "id"),
     _relationship("reports_to", PEOPLE, "manager_id", PEOPLE, "id"),
+    # The same join declared from its other end.
+    _relationship("manages", PEOPLE, "id", PEOPLE, "manager_id", cardinality="one-to-many"),
     # One name between two pairs of tables.
     _relationship("same_id.sales", CUSTOMERS, "id", CONTACTS, "id"),
     _relationship("same_id.hr", ORDERS, "taken_by", PEOPLE, "id", graphql_alias="alike"),
@@ -137,7 +139,7 @@ RELATIONSHIPS = [
         "id",
         PRODUCTS,
         "id",
-        cardinality="many-to-many",
+        cardinality="one-to-many",
         via_table_id=PURCHASES,
         via_source_column="customer_id",
         via_target_column="product_id",
@@ -151,7 +153,7 @@ RELATIONSHIPS = [
         "id",
         PEOPLE,
         "id",
-        cardinality="many-to-many",
+        cardinality="one-to-many",
         via_table_id=FRIENDSHIPS,
         via_source_column="person_id",
         via_target_column="friend_id",
@@ -180,7 +182,10 @@ def tables(hidden: dict[int, set[str]] | None = None) -> list[dict]:
                 "schema_name": domain,
                 "table_name": name,
                 "governance": "pre-approved",
-                "write_ops": [],
+                "write_ops": ["insert"] if table_id == ORDERS else [],
+                "write_grants": [
+                    {"role": ROLE, "operation": "insert", "columns": ["id"], "row_check": None}
+                ],
                 "write_returns_rows": False,
                 "write_refused_forms": [],
                 "columns": [
@@ -191,6 +196,7 @@ def tables(hidden: dict[int, set[str]] | None = None) -> list[dict]:
                         "visible_to": ["owner"]
                         if column in (hidden or {}).get(table_id, ())
                         else [ROLE],
+                        "writable_by": [ROLE] if (table_id, column) == (ORDERS, "id") else [],
                         "scope": "domain",
                         "native_filter_type": None,
                         "is_primary_key": column == "id",

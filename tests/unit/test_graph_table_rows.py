@@ -142,6 +142,13 @@ _SAME = {
         "WHERE a.id <> a.manager_id",
         "MATCH (a:People)-[:REPORTS_TO]-(b:People) RETURN a.name AS name, b.name AS other",
     ),
+    "a table to itself either way, from the end many rows join": (
+        "(a IS people)-[IS manages]-(b IS people) COLUMNS (a.name, b.name AS other)",
+        f"SELECT a.name, b.name AS other FROM {_P} a JOIN {_P} b ON a.id = b.manager_id "
+        f"UNION ALL SELECT b.name, a.name FROM {_P} a JOIN {_P} b ON a.id = b.manager_id "
+        "WHERE b.id <> b.manager_id",
+        "MATCH (a:People)-[:MANAGES]-(b:People) RETURN a.name AS name, b.name AS other",
+    ),
     "a junction with its properties": (
         "(c IS sales.customers)-[p IS purchased WHERE p.qty > 1]->(x IS products) "
         "COLUMNS (c.name, x.name AS product, p.qty, p.note || '!' AS note)",
@@ -290,6 +297,20 @@ async def test_it_stands_where_a_table_does(engine, serve, said, by_hand):
     serve()
     answered = await _answer(engine, said)
     assert answered[1] and answered == await _answer(engine, by_hand)
+
+
+@pytest.mark.asyncio
+async def test_a_write_takes_the_rows_it_answers(serve):
+    """The rows an INSERT takes are the joins', so what a write is admitted on is the joins."""
+    from provisa.compiler.write_admission import WriteNotAdmitted, is_write
+
+    said = f"INSERT INTO sales.orders (id) {_graph('(o IS orders) COLUMNS (o.id)')}"
+    serve(capabilities=("full_results", "write"))
+    governed = (await _pipeline.govern_statement(said, ROLE)).tree
+    assert is_write(governed) and governed.find(GraphTable) is None
+    serve()
+    with pytest.raises(WriteNotAdmitted):
+        await _pipeline.govern_statement(said, ROLE)
 
 
 @pytest.mark.asyncio
@@ -470,24 +491,116 @@ def test_governance_refuses_one_it_is_handed():
 # --- a view's definition --------------------------------------------------------------------------
 
 
+def _author() -> SimpleNamespace:
+    """An admin request made as ``ROLE``."""
+    request = SimpleNamespace(state=SimpleNamespace(role=ROLE))
+    return SimpleNamespace(context={"request": request})
+
+
+def _saved(said: str) -> SimpleNamespace:
+    return SimpleNamespace(view_sql=said, table_name="placed", domain_id="sales")
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("materialize", [False, True])
-async def test_a_saved_view_holds_the_joins_it_stands_for(engine, serve, materialize):
-    from provisa.api.admin._table_ops import write_out_pivots
+async def test_a_saved_view_holds_the_joins_it_stands_for(engine, serve):
+    from provisa.api.admin._table_ops import write_out_graph_tables
 
     serve()
     defined = _graph(f"{_PLACED} COLUMNS (o.id, c.name)")
-    saved = SimpleNamespace(view_sql=defined, table_name="placed", materialize=materialize)
-    assert await write_out_pivots(None, saved) is None
-    assert "GRAPH_TABLE" not in saved.view_sql
-    assert await _answer(engine, saved.view_sql) == await _answer(engine, defined)
+    view = _saved(defined)
+    assert write_out_graph_tables(_author(), view) is None
+    assert "GRAPH_TABLE" not in view.view_sql
+    assert await _answer(engine, view.view_sql) == await _answer(engine, defined)
 
-    refused = SimpleNamespace(
-        view_sql=_graph("(p IS nope) COLUMNS (p.id)"), table_name="placed", materialize=materialize
+    refused = write_out_graph_tables(_author(), _saved(_graph("(p IS nope) COLUMNS (p.id)")))
+    assert refused is not None and not refused.success
+    assert "nope" in refused.message
+
+
+def test_a_view_is_written_out_over_what_its_author_may_read(serve):
+    """An author of one domain publishes no other domain's rows through a pattern that names none,
+    and is told of no table there: by name it is refused as one never registered."""
+    from provisa.api.admin._table_ops import write_out_graph_tables
+    from provisa.api.admin.domain_guard import referenced_table_names
+
+    serve(domain_access=("crm",))
+    view = _saved(_graph("(n) COLUMNS (n.name)"))
+    assert write_out_graph_tables(_author(), view) is None
+    assert referenced_table_names(view.view_sql) == {"customers"}
+    assert "crm" in view.view_sql and "sales" not in view.view_sql
+    told = [
+        write_out_graph_tables(_author(), _saved(_graph(f"(n IS {name}) COLUMNS (n.name)")))
+        for name in ("people", "nope")
+    ]
+    assert told[0].message.replace("people", "nope") == told[1].message
+
+
+@pytest.mark.asyncio
+async def test_the_gate_on_what_a_view_reads_is_asked_of_the_joins(serve, monkeypatch):
+    """REQ-1531: the gate reads the tables a definition names, and a GRAPH_TABLE names none."""
+    from provisa.api.admin import capabilities, domain_guard, schema_mutation_ops
+    from provisa.api.admin.types import TableInput
+
+    serve()
+    asked: list[set[str]] = []
+    queued: list[str] = []
+
+    async def gate(_info, _conn, view_sql, _dialect=None):
+        asked.append(domain_guard.referenced_table_names(view_sql))
+        raise PermissionError("not the author's domain")
+
+    async def queue(_info, _kind, input):
+        queued.append(input.view_sql)
+        return SimpleNamespace(success=True)
+
+    class _Pool:
+        def acquire(self):
+            return self
+
+        async def __aenter__(self):
+            return object()
+
+        async def __aexit__(self, *_exc):
+            return None
+
+    monkeypatch.setattr(domain_guard, "require_view_within_domains", gate)
+    monkeypatch.setattr(schema_mutation_ops, "_queue_creation_request", queue)
+    monkeypatch.setattr(schema_mutation_ops, "_get_pool", AsyncMock(return_value=_Pool()))
+    monkeypatch.setattr(capabilities, "_identity_from_info", lambda _info: SimpleNamespace())
+    monkeypatch.setattr(capabilities, "_resolved_capabilities", lambda _i, _s: {"create_view"})
+    monkeypatch.setattr(capabilities, "no_rights_asked", lambda _info: False)
+    monkeypatch.setattr(capabilities, "require_domain", lambda _info, _domain: None)
+    view = TableInput(
+        source_id="pg",
+        domain_id="sales",
+        schema_name="sales",
+        table_name="staff",
+        columns=[],
+        view_sql=_graph("(p IS people) COLUMNS (p.name)"),
     )
-    result = await write_out_pivots(None, refused)
-    assert result is not None and not result.success
-    assert "nope" in result.message
+    await schema_mutation_ops.register_table(_author(), view)
+    assert asked == [{"people"}]
+    # What an approver is asked for is the joins too, so approving saves what was shown.
+    assert len(queued) == 1 and "GRAPH_TABLE" not in queued[0] and "people" in queued[0]
+
+
+@pytest.mark.asyncio
+async def test_a_stored_view_reached_by_no_name_is_held_to_its_window_on_each_call(
+    serve, monkeypatch
+):
+    """REQ-2066: the window is judged on the statement's text, which names no table a label of a
+    domain, or none, reaches: it is judged on the joins, for a kept plan as for a new one."""
+    from provisa.mv import load_window
+
+    judged: list[str] = []
+    monkeypatch.setattr(
+        load_window, "refuse_named_outside_window", lambda _state, sql: judged.append(sql)
+    )
+    serve()
+    for _ in range(2):
+        judged.clear()
+        await _routed(_graph("(n IS crm) COLUMNS (n.name)"))
+        assert len(judged) == 2 and "customers" not in judged[0] and "customers" in judged[1]
 
 
 def test_a_view_declared_in_a_config_is_refused_naming_it():

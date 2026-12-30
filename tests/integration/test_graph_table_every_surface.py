@@ -112,7 +112,7 @@ def server():
                     "target_table_id": "products",
                     "source_column": "id",
                     "target_column": "id",
-                    "cardinality": "many-to-many",
+                    "cardinality": "one-to-many",
                     "alias": "BOUGHT",
                     "via_table": "purchases",
                     "via_source_column": "customer_id",
@@ -230,6 +230,18 @@ def test_the_extended_protocol_binds_a_value_in_the_pattern(server, role):
                 _pgwire(server, role, bound, least, prepare=prepare, cursors=psycopg.RawCursor)
                 == expected
             )
+
+
+def test_a_bound_value_is_bound_once_where_the_pattern_matches_two_ways(server):
+    import psycopg
+
+    said = (
+        "SELECT * FROM GRAPH_TABLE (provisa_graph MATCH (n IS customers|products WHERE n.id >= $1) "
+        "COLUMNS (n.id, n.name)) AS g ORDER BY id"
+    )
+    for least, ids in ((3, [3, 7, 8]), (8, [8])):
+        rows = _pgwire(server, "owner", said, least, cursors=psycopg.RawCursor)
+        assert [r["id"] for r in rows] == ids
 
 
 @pytest.mark.parametrize("surface", _SURFACES)
