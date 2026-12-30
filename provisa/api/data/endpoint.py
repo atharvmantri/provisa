@@ -1112,6 +1112,11 @@ def _row_kinds(rows: Any) -> list | None:  # noqa: ANN401 — a PlanRows
     return [None if t is None else str(t) for t in rows.column_types]
 
 
+# Bytes a streamed list's entry is joined up to: few enough entries that a kept list is read back in
+# a few steps, small enough that the copies in flight stay within a landing's memory (REQ-2399).
+_LIST_ENTRY_BYTES = 1 << 19
+
+
 def _part_entry(chunk: bytes) -> bytes:
     """The field writer's bytes as a part entry: the roots they close, without the list's
     brackets or the comma before them (the part's entries are joined by commas)."""
@@ -1243,11 +1248,11 @@ class _StreamedField:
     async def rows(self) -> AsyncGenerator[bytes, None]:
         """A list root's rows as part entries, written by the field writer batch by batch as the
         cursor gives them (REQ-2399). libpq's batches are 1,000 rows, and the store takes and gives
-        an entry at a time: what they wrote is joined up to the store's step, so a long list is a
-        few entries. A failure before the first batch is written is the
+        an entry at a time: what they wrote is joined up to ``_LIST_ENTRY_BYTES``, so a long list
+        is a few entries. A read that fails part way gives what it wrote first. A failure before the first batch is written is the
         request's (:class:`~provisa.cache.parts.Unanswered`): its status and error are a buffered
         answer's."""
-        from provisa.cache.parts import PART_BATCH_BYTES, Unanswered
+        from provisa.cache.parts import Unanswered
         from provisa.executor.json_encoders import (
             _encoded,
             _encoders,
@@ -1287,17 +1292,19 @@ class _StreamedField:
             except Exception as exc:
                 raise Unanswered(exc) from None  # refused as a buffered answer's encoding is
             held, size = ([entry], len(entry)) if entry else ([], 0)
-            async for batch in batches:
-                if size >= PART_BATCH_BYTES:
-                    yield b",".join(held)
-                    held, size = [], 0
-                if not batch:
-                    continue
-                entry = push(batch, kinds)
-                if entry:
-                    held.append(entry)
-                    size += len(entry)
-            tail, count, joined, truncated = _encoded(writer.finish)
+            try:
+                async for batch in batches:
+                    if batch and (entry := push(batch, kinds)):
+                        held.append(entry)
+                        size += len(entry)
+                    if size >= _LIST_ENTRY_BYTES:
+                        entry, held, size = b",".join(held), [], 0
+                        yield entry
+                tail, count, joined, truncated = _encoded(writer.finish)
+            except Exception:
+                if held:
+                    yield b",".join(held)  # the rows read before the failure are answered
+                raise
         finally:
             await batches.aclose()  # the cursor is closed however the rows end
         entry = _part_entry(tail)

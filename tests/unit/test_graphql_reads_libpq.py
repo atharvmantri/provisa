@@ -31,7 +31,7 @@ import psycopg
 import pytest
 
 from provisa.api.data import endpoint as E
-from provisa.cache.parts import PART_BATCH_BYTES, Keep, PartsStore
+from provisa.cache.parts import Keep, PartsStore
 from provisa.compiler.sql_types import ColumnRef
 from provisa.core.statement_warnings import collecting
 from provisa.executor.drivers.postgresql import PgRows, PostgreSQLDriver
@@ -273,9 +273,9 @@ async def test_the_response_cache_keeps_and_serves_the_same_answer(answer, colum
     assert await answer(compiled, "SELECT 1 / 0", store=store, keep=keep) == uncached
 
 
-async def test_a_kept_list_is_landed_in_the_stores_steps(answer, monkeypatch):
-    """The store takes and gives an entry at a time: libpq's 1,000-row batches are joined up to its
-    step, so a hit on a long list does not read one entry for each."""
+async def test_a_kept_list_is_landed_in_a_few_entries(answer, monkeypatch):
+    """The store takes and gives an entry at a time: libpq's 1,000-row batches are joined, so a
+    hit on a long list does not read one entry for each."""
     landed: list[int] = []
     push = PartsStore._push
 
@@ -290,8 +290,8 @@ async def test_a_kept_list_is_landed_in_the_stores_steps(answer, monkeypatch):
         landed.clear()
         body = await answer(compiled, sql, store=_store(), keep=Keep(key="k", ttl=60))
         assert body == await answer(compiled, sql, as_rows=True)
-        assert len(landed) <= -(-sum(landed) // PART_BATCH_BYTES), landed
-        assert all(size >= PART_BATCH_BYTES for size in landed[:-1]), landed
+        assert len(landed) <= -(-sum(landed) // E._LIST_ENTRY_BYTES), landed
+        assert all(size >= E._LIST_ENTRY_BYTES for size in landed[:-1]), landed
     assert len(landed) > 1
 
 
