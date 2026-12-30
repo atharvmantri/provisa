@@ -21,7 +21,8 @@ Without the list, a name the rule leaves to be found may be found elsewhere. So 
 is taken only where each name inside its subqueries is known to read one column: every bare one is
 qualified, and one whose reading is not certain -- a nearer relation gives outputs of unknown name,
 two give the name, the one that gives it has no name -- refuses the rule
-(:class:`RuleNameUnanswered`). A rule with no list is not touched."""
+(:class:`RuleNameUnanswered`). Of a rule with no list only a ``*`` whose columns its rows are told
+apart by, or counted by place, is rewritten: to the registered ones (:func:`_spell_out_told`)."""
 
 # Requirements: REQ-039, REQ-263, REQ-1676
 
@@ -222,7 +223,8 @@ def _stored_columns(table: exp.Table, in_order: InOrder) -> Sequence[str]:
     if not stored:
         _refuse(
             f"the model registers no columns for {table.name!r}, so a rule with a column alias "
-            "list cannot be read against it. Read its columns by their own names"
+            "list, or a * that is counted, cannot be read against it. Read its columns by their "
+            "own names"
         )
     return stored
 
@@ -681,6 +683,7 @@ def _merged(name: str, found: list[exp.Expr]) -> bool:
 def read_by_place(rule: Rule, in_order: InOrder, *, bound: bool = True) -> None:
     """Rewrite ``rule``, its names written out (:func:`names_written_out`), IN PLACE to read each
     registered table it reads through a column alias list by its stored columns, without the list.
+    A rule with none is left as it is but for :func:`_spell_out_told`.
     A column selected bare keeps the listed name as its output's. Where the rule names columns by
     place at all -- a derived table's list or a CTE's too -- each ``*`` over a registered table is
     its registered columns, in order (``in_order``): over the physical table it would count
@@ -694,6 +697,7 @@ def read_by_place(rule: Rule, in_order: InOrder, *, bound: bool = True) -> None:
     name not known to be one column of each side, or that a list gives another column."""
     by_place = _by_place(rule)
     if not by_place:
+        _spell_out_told(rule, _Reading({}, in_order, bound))
         return
     listed = {
         id(relation): _listed(relation, number, in_order)
@@ -746,6 +750,130 @@ def read_by_place(rule: Rule, in_order: InOrder, *, bound: bool = True) -> None:
         one.table.set("alias", exp.TableAlias(this=one.alias.copy()))
     for column, relation in reading.reads:
         _refuse_shadowed(column, relation)
+
+
+def _spell_out_told(rule: Rule, reading: _Reading) -> None:
+    """Rewrite ``rule``, which has no column alias list, IN PLACE: each ``*`` over a registered
+    table is its registered columns where the answer turns on which columns it gives
+    (:func:`_told_by_columns`). Over the physical table two rows that differ only in a column the
+    model does not register would be two, and the second column might be that one. A ``*`` that no
+    SELECT gives as its columns and no count(*) counts reads whole rows, which hold that column
+    too: refused."""
+    for star in rule.find_all(exp.Star):
+        column = star.parent if isinstance(star.parent, exp.Column) else star
+        if not isinstance(column.parent, (exp.Select, exp.Count)):
+            said = _said(column) if isinstance(column, exp.Column) else "*"
+            _refuse(
+                f"{said!r} reads a relation as whole rows, which may hold columns the model does "
+                "not register. Read its columns by name instead"
+            )
+    told = [select for select in _told_by_columns(rule) if _registered_in(select)]
+    for select in told:
+        _refuse_uncounted(select)
+    stars = [(select, _spelled_out(select, reading)) for select in told]
+    for select, projections in stars:
+        if projections is not None:
+            select.set("expressions", projections)
+
+
+def _told_by_columns(rule: Rule) -> list[exp.Select]:
+    """The SELECTs of ``rule`` that give a ``*`` whose columns its answer turns on: a DISTINCT or a
+    set operation tells its rows apart by them, or matches them by place, or an ORDER BY or a
+    DISTINCT ON counts to one of them; and each that such a ``*`` reads through a derived table or
+    a CTE."""
+    reached = [select for select in rule.find_all(exp.Select) if _turns_on_columns(select)]
+    told: dict[int, exp.Select] = {}
+    while reached:
+        select = reached.pop()
+        if id(select) in told or not select.is_star:
+            continue
+        told[id(select)] = select
+        for relation in _stood_for(select):
+            reached += _selects_giving(relation)
+    return list(told.values())
+
+
+def _stood_for(select: exp.Select) -> list[exp.Expr]:
+    """The relations each ``*`` of ``select`` stands for."""
+    read: list[exp.Expr] = []
+    for projection in select.expressions:
+        if isinstance(projection, exp.Column) and projection.is_star:
+            named = relation_of(projection)
+            read += [named] if named is not None else []
+        elif projection.is_star:
+            read += relations_starred(select)
+    return read
+
+
+def _registered_in(item: exp.Expr) -> bool:
+    """Whether ``item``, a SELECT or a group of its FROM, reads a registered table itself, not
+    through a derived table or a CTE."""
+    statement = item if isinstance(item, exp.Select) else _statement(item)
+    return any(
+        _is_registered(table) and _statement(table) is statement
+        for table in item.find_all(exp.Table)
+    )
+
+
+def _turns_on_columns(select: exp.Select) -> bool:
+    if isinstance(_unwrapped_parent(select), exp.SetOperation):
+        return True
+    distinct = select.args.get("distinct")
+    if distinct is not None and distinct.args.get("on") is None:
+        return True
+    order = select.args.get("order")
+    terms = [term.this for term in order.expressions] if order is not None else []
+    if distinct is not None:
+        terms += distinct.args["on"].expressions
+    return any(isinstance(term.unnest(), exp.Literal) for term in terms)
+
+
+def _unwrapped_parent(query: exp.Expr) -> exp.Expr | None:
+    """What ``query`` stands in, past the parentheses around it alone."""
+    parent = query.parent
+    while isinstance(parent, exp.Subquery) and parent.args.get("alias") is None:
+        parent = parent.parent
+    return parent
+
+
+def _selects_giving(relation: exp.Expr) -> list[exp.Select]:
+    """The SELECTs whose outputs are the columns of ``relation``, a derived table or a CTE: each
+    branch of a set operation. None of a table."""
+    body = cte_in_scope(relation) if isinstance(relation, exp.Table) else relation
+    if body is None or (isinstance(body, exp.Subquery) and is_a_group(body.this)):
+        return []
+    queries, selects = [body.this], []
+    while queries:
+        query = queries.pop()
+        if isinstance(query, exp.SetOperation):
+            queries += [query.this, query.expression]
+        elif isinstance(query, exp.Subquery):
+            queries.append(query.this)
+        elif isinstance(query, exp.Select):
+            selects.append(query)
+    return selects
+
+
+def _refuse_uncounted(select: exp.Select) -> None:
+    """Refused: a ``*`` over a join whose columns are not the model's to say -- a NATURAL one, which
+    matches the columns the physical tables hold, and one in parentheses, or inside another, that
+    has an alias or merges columns."""
+    joins = [join for join in select.find_all(exp.Join) if _statement(join) is select]
+    nested = [join for join in joins if join.parent is not select]
+    natural = any((join.args.get("method") or "").upper() == "NATURAL" for join in joins)
+    merged = any(join.args.get("using") for join in nested)
+    bare = any(isinstance(projection, exp.Star) for projection in select.expressions)
+    if (bare and (natural or merged)) or any(
+        isinstance(relation, exp.Subquery)
+        and is_a_group(relation.this)
+        and _registered_in(relation)
+        for relation in _stood_for(select)
+    ):
+        _refuse(
+            "a * over a NATURAL join, or over a join in parentheses that has an alias or matches "
+            "columns by name, gives columns that are not the model's to say. Name the columns "
+            "instead"
+        )
 
 
 def _columns_inside(rule: Rule) -> Iterator[exp.Column]:
@@ -863,8 +991,8 @@ def _spelled_out(select: exp.Select, reading: _Reading) -> list[exp.Expr] | None
             of = [relation] if relation is not None else []
         if not of or any(star.args.values()) or any(_name(relation) is None for relation in of):
             _refuse(
-                f"{projection.sql(dialect='postgres')!r} cannot be read against a column "
-                "alias list. Name the columns instead"
+                f"{projection.sql(dialect='postgres')!r} gives columns that cannot be told here. "
+                "Name the columns instead"
             )
         if merges:
             projections += _columns_merged(select, projection, of, reading)

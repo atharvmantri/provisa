@@ -18,7 +18,10 @@ greatest. So each is written as: what it is of no element; what the elements the
 null where ``x`` or an element is null; else the rest.
 
 A filter reads null as false, so there ``= ANY`` is ``has`` or ``IN`` alone, which ClickHouse's
-indexes serve."""
+indexes serve.
+
+``IN`` itself is ``= ANY``: where a null is told from false (``NOT IN``, a value selected), it is
+written as that is."""
 
 # Requirements: REQ-913, REQ-2236
 
@@ -53,6 +56,13 @@ _DIALECT = "clickhouse"
 #: and, for an ordered comparison, the least and the greatest.
 _COUNTS = "(SELECT (COUNT(), COUNT(_e)) FROM _rows AS _q(_e))"
 _EXTREMES = "(SELECT (COUNT(), COUNT(_e), MIN(_e), MAX(_e)) FROM _rows AS _q(_e))"
+#: The rows of the query a row of values is compared with: how many, and how many hold a null.
+_ROW_COUNTS = "(SELECT (COUNT(), countIf({nulls})) FROM _rows AS _q({names}))"
+#: What a row of values is refused with where a null leaves it unknown, as it is read.
+_ROW_NULLS = (
+    "a row of values compared by IN with the rows of a query has no answer here where a value of "
+    "either is null: leave out the nulls, or compare each value by itself"
+)
 #: Whether a row is equal to a value, of a query IN does not take: one that reads the row around it.
 _EQUAL_ROW = "EXISTS(SELECT 1 FROM _rows AS _q(_e) WHERE _e = __value)"
 
@@ -225,11 +235,14 @@ def _of_a_value(comparison: exp.Expr) -> exp.Expr:
 
 
 def quantified(node: exp.Expr, _dialect: str) -> exp.Expr | None:
-    """A comparison with ANY or ALL by has, IN or the least and greatest element.
+    """A comparison with ANY or ALL by has, IN or the least and greatest element; and an IN where
+    a null is told from false (:func:`_membership`).
 
     Of elements the statement writes it is made with each; it is null where PostgreSQL's is.
 
     None for any other node."""
+    if isinstance(node, exp.In):
+        return _membership(node)
     if not isinstance(node, COMPARISONS):
         return None
     compared = compared_with(node)
@@ -246,6 +259,70 @@ def quantified(node: exp.Expr, _dialect: str) -> exp.Expr | None:
     if rows is not None:
         return _with_rows(node, every, membership, rows)
     return _with_list(node, every, membership, held)
+
+
+def _membership(node: exp.In) -> exp.Expr | None:
+    """``node``, an IN, where a null answer is told from a false one: that of a query is as
+    ``= ANY`` is; of a list that writes a null, or of rows, it is made with each element. None
+    where it stands: a filter's, one of a list with neither, and one of a query that reads the row
+    around it, which ClickHouse has no IN of and refuses."""
+    condition = isinstance(node.parent, exp.If) and node.arg_key == "this"
+    if condition or filters(node):
+        return None
+    value = node.this.unnest()
+    rows = node.args.get("query")
+    if rows is not None:
+        query = rows.this if isinstance(rows, exp.Subquery) and rows.is_wrapper else rows
+        if _reads_the_row_around(query):
+            return None
+        if isinstance(value, exp.Tuple):
+            return _row_in_rows(node, value, query)
+        return _with_rows(node, False, True, query)
+    elements = node.expressions
+    if len(elements) == 1 and isinstance(elements[0], exp.Values):
+        written = [row.expressions for row in elements[0].expressions]
+        elements = [r[0] if len(r) == 1 else exp.Tuple(expressions=r) for r in written]
+    if isinstance(value, exp.Tuple):
+        width = len(value.expressions)
+        rows_of = [e.unnest() for e in elements]
+        if not all(isinstance(r, exp.Tuple) and len(r.expressions) == width for r in rows_of):
+            return None  # no row, or one of another width: the engine's to refuse, as PostgreSQL
+        return exp.Paren(this=exp.or_(*(_equal_rows(value, r) for r in rows_of), copy=False))
+    if not any(isinstance(uncast(e), exp.Null) for e in elements):
+        return None
+    said = exp.EQ(this=node.this.copy(), expression=exp.null())
+    return _of_written(said, False, True, [e.copy() for e in elements])
+
+
+def _equal_rows(one: exp.Expr, other: exp.Expr) -> exp.Expr:
+    """Whether the row ``one`` equals the row ``other``: null where a value of either is null and
+    no other pair tells them apart."""
+    pairs = zip(one.expressions, other.expressions, strict=True)
+    return exp.and_(*(exp.EQ(this=a.copy(), expression=b.copy()) for a, b in pairs), copy=False)
+
+
+def _row_in_rows(node: exp.In, value: exp.Tuple, rows: exp.Expr) -> exp.Expr:
+    """``node``, a row of values in the rows of the query ``rows``: true and false as ClickHouse
+    tells them where neither holds a null, and refused as it is read where one does."""
+    names = [f"_e{at}" for at in range(len(value.expressions))]
+    counts = _ROW_COUNTS.format(
+        nulls=" OR ".join(f"{name} IS NULL" for name in names), names=", ".join(names)
+    )
+    told = _of_rows(counts, rows)
+    here = exp.or_(
+        *(exp.Is(this=each.copy(), expression=exp.null()) for each in value.expressions),
+        copy=False,
+    )
+    null = _form(
+        "throwIf(__here OR tupleElement(__told, 2) > 0, __why)",
+        here=exp.Paren(this=here),
+        told=told,
+        why=exp.Literal.string(_ROW_NULLS),
+    )
+    form = _answered(False, node.copy(), null)
+    none = _form("tupleElement(__told, 1) = 0", told=told)
+    form.set("ifs", [exp.If(this=none, true=exp.Boolean(this=False)), *form.args["ifs"]])
+    return form
 
 
 def _holds_a_null(value: object) -> bool:  # object-ok: any bound value
