@@ -259,6 +259,33 @@ def test_which_keys_a_copy_is_compared_by(key, answer):
     assert key_compare.comparable(key) is answer
 
 
+@pytest.mark.parametrize(
+    ("columns", "ddl", "key", "rows"),
+    [
+        (_COLS, "id INTEGER, note TEXT, updated_at INTEGER", ["id"], "range, 'n' || range, range"),
+        (
+            [("note", "text"), ("at", "timestamptz"), ("updated_at", "integer")],
+            "note TEXT, at TIMESTAMPTZ, updated_at INTEGER",
+            ["note", "at"],
+            "'n' || (range % 7), TIMESTAMPTZ '2026-01-01 00:00:00+00' + INTERVAL (range) SECOND, "
+            "range",
+        ),
+    ],
+    ids=["one-column", "text-and-instant"],
+)
+async def test_rows_deleted_from_several_ranges_of_keys_leave_the_copy(
+    tmp_path, columns, ddl, key, rows
+):
+    """More rows than one range of keys holds, so the copy's ranges are read by bound values."""
+    source = _Source(ddl)
+    source.sql(f"INSERT INTO orders SELECT {rows} FROM range(3000)")
+    copy = _Copy(source, tmp_path, columns=columns, key=key)
+    await copy.first_build()
+    source.sql("DELETE FROM orders WHERE updated_at IN (5, 1500, 2700)")
+    assert await copy.refresh() == 3
+    assert await copy.rows() == sorted(source.sql("SELECT * FROM orders"))
+
+
 # -- the store's one writer at a time (REQ-1901) ----------------------------------------------------
 
 _READS_THE_STORE = """
