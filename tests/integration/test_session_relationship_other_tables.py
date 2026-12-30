@@ -34,6 +34,7 @@ _PG_HOST = os.environ.get("PG_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 _WRITER = "has_writer"
 _NO_TOWNS = "has_no_towns"
+_GUARDED = "has_guarded"
 
 
 def _table(name: str, keys: tuple[str, ...], *columns: tuple[str, str], roles=()) -> dict:
@@ -46,23 +47,26 @@ def _table(name: str, keys: tuple[str, ...], *columns: tuple[str, str], roles=()
             {"name": c, "data_type": t, "visible_to": list(roles), "is_primary_key": c in keys}
             for c, t in columns
         ],
-        "write_grants": config_write_grants([_WRITER], [c for c, _t in columns]),
+        "write_grants": config_write_grants([_WRITER, _GUARDED], [c for c, _t in columns]),
     }
 
 
-def _role(role_id: str, what: str) -> dict:
+def _role(role_id: str, what: str, *, any_join: bool = True) -> dict:
+    """``any_join``: it holds ignore_relationships, as the shipped modeler does. Makers and towns
+    have no registered relationship, so REQ-603 refuses a role without it any read of both."""
     return {
         "description": what,
         "id": role_id,
-        "capabilities": ["query_development", "full_results", "catalog_read", "write"],
-        "parents": ["developer", "data_writer"],
+        "capabilities": ["query_development", "full_results", "catalog_read", "write"]
+        + ["ignore_relationships"] * any_join,
+        "parents": ["developer", "data_writer"] + ["modeler"] * any_join,
         "domain_access": ["*"],
     }
 
 
 @pytest.fixture(scope="module")
 def server():
-    both = (_WRITER, _NO_TOWNS)
+    both = (_WRITER, _NO_TOWNS, _GUARDED)
     named = (("id", "integer"), ("name", "varchar"))
     boot = WorkerBoot(
         1,
@@ -72,7 +76,7 @@ def server():
             "tables": [
                 _table("makers", ("id",), *named, roles=both),
                 _table("parts", ("id",), *named, roles=both),
-                _table("towns", ("id",), *named, roles=(_WRITER,)),
+                _table("towns", ("id",), *named, roles=(_WRITER, _GUARDED)),
                 _table(
                     "maker_parts",
                     ("maker_id", "part_id"),
@@ -99,6 +103,7 @@ def server():
             "roles": [
                 _role(_WRITER, "Reads and writes every table."),
                 _role(_NO_TOWNS, "Reads no town."),
+                _role(_GUARDED, "Relates tables by registered relationships.", any_join=False),
             ],
         },
         env={"PROVISA_REDIRECT_ENABLED": "false"},
@@ -256,3 +261,18 @@ def test_the_row_matched_decides_an_end_with_no_label(server, held, run, verb):
         ("makers-2", "parts-2"),
         ("makers-2", "towns-2"),
     ]
+
+
+@pytest.mark.parametrize("run", [_http, _bolt], ids=["http", "bolt"])
+@pytest.mark.parametrize("rel_type", ["HAS", "LIKES"])
+def test_a_role_held_to_registered_relationships_is_refused_by_name(server, held, run, rel_type):
+    # REQ-603: whatever the type, the model's or a free one, matching both nodes is a join of two
+    # tables with no registered relationship. Nothing is written or kept.
+    with pytest.raises(Exception, match="Invalid JOIN: makers and towns"):
+        run(
+            server,
+            f"MATCH (m:Makers {{id: 1}}), (t:Towns {{id: 1}}) CREATE (m)-[:{rel_type}]->(t)",
+            _GUARDED,
+        )
+    assert held() == {(1, 1)}
+    assert run(server, _HOPS, _WRITER) == [("makers-1", "parts-1")]
