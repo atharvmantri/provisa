@@ -256,7 +256,7 @@ async def test_with_its_last_adopted_view_removed_the_term_is_a_concept_again(co
 @pytest.mark.asyncio
 async def test_a_class_a_person_gave_the_view_stays_with_it_when_it_is_removed(control_plane):
     async with _conn(control_plane) as conn:
-        await _party(conn)
+        await _party(conn, attributes=False)
         view = await table_repo.upsert(conn, await _party_view(conn))
         other = await _term(conn, "trading partner")
         await glossary_repo.ground_table(conn, other, view)
