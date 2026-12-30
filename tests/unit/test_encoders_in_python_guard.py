@@ -45,7 +45,7 @@ STILL_IN_PYTHON = {
     # CSV, Parquet, Arrow IPC, ORC, JSON and NDJSON answers and files.
     "file-formats-in-rust": 17,
     # Cypher's and SPARQL's Arrow.
-    "graph-answers-over-flight-in-rust": 6,
+    "graph-answers-over-flight-in-rust": 5,
     # SPARQL results and RDF.
     "rdf-encoders-in-rust": 9,
     # PostgreSQL's text and CSV COPY.

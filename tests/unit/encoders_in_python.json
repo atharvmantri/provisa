@@ -23,9 +23,8 @@
       ["provisa/executor/redirect.py", "_serialize_for_redirect", "json"]
     ],
     "graph-answers-over-flight-in-rust": [
-      ["provisa/api/flight/server.py", "ProvisaFlightServer._cypher_stream", "arrow"],
-      ["provisa/api/flight/server.py", "ProvisaFlightServer._cypher_stream", "json"],
-      ["provisa/api/flight/server.py", "ProvisaFlightServer._cypher_stream", "values"],
+      ["provisa/api/flight/cypher_stream.py", "CypherStream._records", "arrow"],
+      ["provisa/api/flight/cypher_stream.py", "CypherStream._records", "values"],
       ["provisa/api/flight/server.py", "_sparql_column", "arrow"],
       ["provisa/api/flight/server.py", "_sparql_table", "arrow"],
       ["provisa/api/rest/sparql_router.py", "select_table", "values"]
