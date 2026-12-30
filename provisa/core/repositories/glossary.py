@@ -1008,43 +1008,57 @@ async def own_grain(conn: "Connection", table_id: int) -> bool:
 class _Adopted(NamedTuple):
     """A view a domain adopted an entity's records as, and what its Class is decided by."""
 
-    term_id: int | None  # the entity's term; None when the entity is no more
+    term_id: int | None  # the entity's term; None until a configuration has declared the entity
+    in_service: bool  # the entity is there, and neither it nor the view is retired
     has_attributes: bool
+
+    @property
+    def class_term(self) -> int | None:
+        """The Class the view is a table of, or None when it is of none."""
+        return self.term_id if self.in_service and self.has_attributes else None
 
 
 async def _adopted(conn: "Connection", table_id: int) -> _Adopted | None:
     """The adoption ``table_id`` is (``registered_tables.golden_record``), or None for every other
     table. REQ-2281 (amended 2026-12-29, ADOPTION ADMITS THE ENTITY TO THE MODEL): its Class is its
     entity's term when the entity has attributes, and it has none otherwise (REQ-2141, ADOPTED
-    ENTITIES); neither its name nor its lineage decides it."""
-    marker = (
+    ENTITIES); neither its name nor its lineage decides it. A configuration registers its tables
+    before it declares its entities, which settles the views adopting them (``declared.declare``)."""
+    view = (
         await conn.execute_core(
-            select(registered_tables.c.golden_record).where(registered_tables.c.id == table_id)
+            select(registered_tables.c.golden_record, registered_tables.c.retired).where(
+                registered_tables.c.id == table_id
+            )
         )
-    ).scalar_one()
-    if marker is None:
+    ).one()
+    if view.golden_record is None:
         return None
-    term_id = (
+    entity = (
         await conn.execute_core(
-            select(entities.c.term_id).where(entities.c.name == marker["entity"])
+            select(entities.c.term_id, entities.c.retired).where(
+                entities.c.name == view.golden_record["entity"]
+            )
         )
-    ).scalar_one_or_none()
-    if term_id is None:
-        return _Adopted(None, False)
+    ).one_or_none()
+    if entity is None:
+        return _Adopted(None, False, False)
     from provisa.entities.groundings import entity_attributes
 
-    return _Adopted(term_id, bool(await entity_attributes(conn, term_id)))
+    return _Adopted(
+        entity.term_id,
+        not view.retired and not entity.retired,
+        bool(await entity_attributes(conn, entity.term_id)),
+    )
 
 
 async def _adopted_class(conn: "Connection", table_id: int, adopted: _Adopted) -> int | None:
     """The Class adopted view ``table_id`` is a table of (:func:`_adopted`): its entity's term. None
     when the entity has no attributes, and when its term holds attribute columns of its own, which
     the class_and_attribute finding reports (REQ-2141)."""
-    if adopted.term_id is None or not adopted.has_attributes:
+    term_id = adopted.class_term
+    if term_id is None or await _non_key_refs(conn, term_id, also_grounding={table_id}):
         return None
-    if await _non_key_refs(conn, adopted.term_id, also_grounding={table_id}):
-        return None
-    return adopted.term_id
+    return term_id
 
 
 async def _unclassed_keyed(conn: "Connection", concept: str, domain: str) -> set[int]:
@@ -1376,14 +1390,14 @@ async def _sync_refs(
             )
             withdrawn.add(held_class)
     # REQ-2281 (amended 2026-12-29): an adopted view leaves a Class the system gave it when its
-    # entity stands for another term or has no attributes any more; a person's stays.
+    # entity stands for another term or has no attributes any more, and when it is removed; a
+    # person's stays.
     adopted = None if left_out else await _adopted(conn, table_id)
     if adopted is not None:
         held_class = await _class_term_of(conn, table_id)
-        wanted_class = adopted.term_id if adopted.has_attributes else None
         if (
             held_class is not None
-            and held_class != wanted_class
+            and held_class != adopted.class_term
             and await _class_derived(conn, table_id)
         ):
             await conn.execute_core(
@@ -1429,6 +1443,10 @@ async def _sync_refs(
                 .values(class_term_id=None, class_term_derived=False)
             )
             withdrawn.add(held_class)
+    if adopted is not None and adopted.term_id is not None and not adopted.in_service:
+        # "With no adopted view and no other table the term is a Concept again" (REQ-2281): the
+        # columns carried from the entity's hub leave its term with the view.
+        columns = [c for c in columns if lineage.get(c[0]) != adopted.term_id]
     current = {physical for physical, _ in columns} | placed
     departed = [c for c in existing if c not in current]
     if departed:
@@ -1485,6 +1503,9 @@ async def _sync_refs(
             update_columns=["term_id"],
         )
         orphaned.discard(term_id)
+    if adopted is not None and adopted.term_id is not None:
+        # Its entity stands on the term, so it is a Concept again, never deprecated or dropped.
+        orphaned.discard(adopted.term_id)
     if orphaned:
         await _settle_terms(conn, orphaned, domains_before=domains_before)
 
@@ -4553,7 +4574,7 @@ async def role_conflicts(conn: "Connection") -> dict:
             concept = _concept(t)
             term_id = by_name.get(concept)
         else:
-            term_id = adopted.term_id if adopted.has_attributes else None
+            term_id = adopted.class_term
             concept = None if term_id is None else await term_name(conn, term_id)
         if term_id is None:
             continue
