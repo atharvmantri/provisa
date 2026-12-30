@@ -1003,7 +1003,9 @@ start_backend() {
   # core at a time, so a load test on a multi-core host needs a worker per core to use them.
   local _serve_args=( --reload --reload-dir provisa --reload-dir config )
   if [ -n "${PROVISA_WORKERS:-}" ]; then
-    _serve_args=( --workers "$PROVISA_WORKERS" )
+    # The supervisor replaces a worker that does not answer its ping within this many seconds:
+    # uvicorn's default of 5 kills one that is busy (the reason is in docker-compose.app.yml).
+    _serve_args=( --workers "$PROVISA_WORKERS" --timeout-worker-healthcheck 120 )
     # The launch's identity and worker count, inherited by every worker (REQ-1900): the first
     # worker does the once-per-launch boot work (schema DDL, seeds, config apply) and records it
     # under this id, the others skip to their per-worker half and all start at the same time;
