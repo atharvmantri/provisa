@@ -233,7 +233,8 @@
     "environments": {
       "in_use": "{{env}} ainda é referenciado por {{count}} item(ns). Remova ou altere cada um e exclua novamente.",
       "owner_not_member": "{{user}} criou o ambiente {{env}}, mas não é membro de {{org}}; atuar nele como proprietário exige ser membro.",
-      "token_addresses_another": "Este token foi emitido para o ambiente {{token_env}} e não pode agir sobre {{env}}."
+      "token_addresses_another": "Este token foi emitido para o ambiente {{token_env}} e não pode agir sobre {{env}}.",
+      "materialize_view_required": "Materializar uma view, ou alterar a consulta de uma view materializada, exige o direito 'materialize_view' em cada domínio a que ela pertence ou que lê. Views: {{views}}. Domínios: {{domains}}"
     },
     "front_door": {
       "coordinator_waking": "O ambiente está iniciando. Ficará pronto em cerca de cinco minutos.",
@@ -637,7 +638,14 @@
       "view_pivot_refused": "A view '{{view}}' não foi salva. {{reason}}",
       "view_calls_agent": "Não salvo: a visão {{view}} chama o agente {{agent}}, e uma visão não chama nenhum agente. Pergunte ao agente na instrução que lê a visão.",
       "trigger_agent_required": "Gatilho {{trigger}}: um gatilho de agente indica o agente que ele inicia",
-      "trigger_table_unread": "Gatilho {{trigger}}: está em {{table}}, que sua função {{role}} não lê. Um gatilho de agente age como você, então deve estar em uma tabela que você lê"
+      "trigger_table_unread": "Gatilho {{trigger}}: está em {{table}}, que sua função {{role}} não lê. Um gatilho de agente age como você, então deve estar em uma tabela que você lê",
+      "materialize_view_required": "Materializar a view {{view}} exige o direito 'materialize_view' em cada domínio a que ela pertence ou que lê: {{domains}}",
+      "metric_rewrites_materialized": "Alterar a métrica {{metric}} mudaria a consulta das views materializadas {{views}}, o que exige o direito 'materialize_view' em cada domínio a que pertencem ou que leem.",
+      "view_sql_from_entity": "O SQL da exibição '{{view}}' é gerado a partir da entidade '{{entity}}': altere a entidade ou crie uma exibição própria que a leia",
+      "view_sql_from_entities": "O SQL da exibição '{{view}}' é gerado a partir das entidades da organização: altere a entidade ou crie uma exibição própria que a leia",
+      "view_sql_from_library": "O SQL da exibição '{{view}}' é gerado a partir da biblioteca de referência: altere os documentos dela ou crie uma exibição própria que a leia",
+      "view_sql_from_metrics": "O SQL da exibição '{{view}}' é gerado a partir das suas métricas: altere-as, mude as métricas e dimensões que a compõem ou crie uma exibição própria que a leia",
+      "golden_record_materialized": "A exibição '{{view}}' contém os registros mestres da entidade '{{entity}}', por isso continua materializada; remova a exibição para deixar de adotá-los"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",
@@ -1029,7 +1037,8 @@
     "import": {
       "include_outside_upload": "{{path}} está fora do projeto enviado; um projeto lê apenas os seus próprios arquivos.",
       "filter_value_refused": "{{value}} não pode ser um valor em um filtro de permissão: um valor é uma string, um número, true, false, null, uma lista destes ou uma variável de sessão.",
-      "filter_operator_refused": "{{operator}} não é um operador com o qual um filtro de permissão possa ser convertido."
+      "filter_operator_refused": "{{operator}} não é um operador com o qual um filtro de permissão possa ser convertido.",
+      "materialize_view_required": "Materializar uma view, ou alterar a consulta de uma view materializada, exige o direito 'materialize_view' em cada domínio a que ela pertence ou que lê. Views: {{views}}. Domínios: {{domains}}"
     },
     "relationship": {
       "name_taken": "O nome '{{name}}' já é usado pelo relacionamento '{{held_by}}'. Dê outro nome a este.",
@@ -1262,6 +1271,9 @@
       "term_not_offered": "Nenhum termo em serviço que você possa escolher se chama {{type}}.",
       "separate_taken": "Já existe um termo chamado {{name}}.",
       "bad_choice": "Escolha um termo existente, ou um separado, para um tipo de nome encontrado no texto."
+    },
+    "config": {
+      "materialize_view_required": "Materializar uma view, ou alterar a consulta de uma view materializada, exige o direito 'materialize_view' em cada domínio a que ela pertence ou que lê. Views: {{views}}. Domínios: {{domains}}"
     }
   }
 }

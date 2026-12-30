@@ -300,7 +300,8 @@ def test_a_crate_is_fetched_from_the_registrys_index_with_its_token(tmp_path):
     assert (root / "Cargo.toml").is_file()
     assert asked == [
         ("https://cargo.acme.test/index/config.json", {"Authorization": "tok-123"}),
-        ("https://dl.acme.test/crates/rows/1.2.3/download", {"Authorization": "tok-123"}),
+        # The index's answer names another server: the registry's token does not go there.
+        ("https://dl.acme.test/crates/rows/1.2.3/download", {}),
     ]
 
 

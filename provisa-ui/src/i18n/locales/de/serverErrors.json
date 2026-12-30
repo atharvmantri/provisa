@@ -233,7 +233,8 @@
     "environments": {
       "in_use": "Auf {{env}} verweisen noch {{count}} Element(e). Entfernen oder ändern Sie jedes davon und löschen Sie dann erneut.",
       "owner_not_member": "{{user}} hat die Umgebung {{env}} erstellt, ist aber kein Mitglied von {{org}}; um darin als Eigentümer zu handeln, ist eine Mitgliedschaft erforderlich.",
-      "token_addresses_another": "Dieses Token wurde für die Umgebung {{token_env}} ausgestellt und kann nicht auf {{env}} wirken."
+      "token_addresses_another": "Dieses Token wurde für die Umgebung {{token_env}} ausgestellt und kann nicht auf {{env}} wirken.",
+      "materialize_view_required": "Um eine Sicht zu materialisieren oder die Abfrage einer materialisierten Sicht zu ändern, ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest. Sichten: {{views}}. Domänen: {{domains}}"
     },
     "front_door": {
       "coordinator_waking": "Die Umgebung startet. Sie ist in etwa fünf Minuten bereit.",
@@ -637,7 +638,14 @@
       "view_pivot_refused": "Die View '{{view}}' wurde nicht gespeichert. {{reason}}",
       "view_calls_agent": "Nicht gespeichert: Die Sicht {{view}} ruft den Agenten {{agent}} auf, und eine Sicht ruft keinen Agenten auf. Fragen Sie den Agenten in der Anweisung, die die Sicht liest.",
       "trigger_agent_required": "Trigger {{trigger}}: Ein Agent-Trigger nennt den Agenten, den er startet",
-      "trigger_table_unread": "Trigger {{trigger}}: Er liegt auf {{table}}, das Ihre Rolle {{role}} nicht liest. Ein Agent-Trigger handelt als Sie, daher liegt er auf einer Tabelle, die Sie lesen"
+      "trigger_table_unread": "Trigger {{trigger}}: Er liegt auf {{table}}, das Ihre Rolle {{role}} nicht liest. Ein Agent-Trigger handelt als Sie, daher liegt er auf einer Tabelle, die Sie lesen",
+      "materialize_view_required": "Zum Materialisieren der Sicht {{view}} ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest: {{domains}}",
+      "metric_rewrites_materialized": "Eine Änderung der Metrik {{metric}} würde die Abfrage der materialisierten Sichten {{views}} ändern; dafür ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehören oder aus der sie lesen.",
+      "view_sql_from_entity": "Das SQL der Sicht '{{view}}' wird aus der Entität '{{entity}}' erzeugt: Ändern Sie die Entität, oder erstellen Sie eine eigene Sicht, die sie liest",
+      "view_sql_from_entities": "Das SQL der Sicht '{{view}}' wird aus den Entitäten der Organisation erzeugt: Ändern Sie die Entität, oder erstellen Sie eine eigene Sicht, die sie liest",
+      "view_sql_from_library": "Das SQL der Sicht '{{view}}' wird aus der Referenzbibliothek erzeugt: Ändern Sie deren Dokumente, oder erstellen Sie eine eigene Sicht, die sie liest",
+      "view_sql_from_metrics": "Das SQL der Sicht '{{view}}' wird aus ihren Metriken erzeugt: Ändern Sie diese oder die Auswahl der Metriken und Dimensionen, oder erstellen Sie eine eigene Sicht, die sie liest",
+      "golden_record_materialized": "Die Sicht '{{view}}' enthält die Golden Records der Entität '{{entity}}' und bleibt daher materialisiert; entfernen Sie die Sicht, um sie nicht mehr zu übernehmen"
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",
@@ -1029,7 +1037,8 @@
     "import": {
       "include_outside_upload": "{{path}} liegt außerhalb des hochgeladenen Projekts; ein Projekt liest nur seine eigenen Dateien.",
       "filter_value_refused": "{{value}} kann kein Wert in einem Berechtigungsfilter sein: Ein Wert ist eine Zeichenkette, eine Zahl, true, false, null, eine Liste davon oder eine Sitzungsvariable.",
-      "filter_operator_refused": "{{operator}} ist kein Operator, mit dem ein Berechtigungsfilter umgewandelt werden kann."
+      "filter_operator_refused": "{{operator}} ist kein Operator, mit dem ein Berechtigungsfilter umgewandelt werden kann.",
+      "materialize_view_required": "Um eine Sicht zu materialisieren oder die Abfrage einer materialisierten Sicht zu ändern, ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest. Sichten: {{views}}. Domänen: {{domains}}"
     },
     "relationship": {
       "name_taken": "Der Name „{{name}}“ ist bereits von der Beziehung „{{held_by}}“ belegt. Benennen Sie diese anders.",
@@ -1262,6 +1271,9 @@
       "term_not_offered": "Kein aktiver Begriff, den Sie wählen können, heißt {{type}}.",
       "separate_taken": "Ein Begriff namens {{name}} existiert bereits.",
       "bad_choice": "Wählen Sie für einen Typ von im Text gefundenen Namen einen vorhandenen oder einen eigenen Begriff."
+    },
+    "config": {
+      "materialize_view_required": "Um eine Sicht zu materialisieren oder die Abfrage einer materialisierten Sicht zu ändern, ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest. Sichten: {{views}}. Domänen: {{domains}}"
     }
   }
 }

@@ -233,7 +233,8 @@
     "environments": {
       "in_use": "{{env}} sigue siendo referido por {{count}} elemento(s). Quite o cambie cada uno y vuelva a eliminarlo.",
       "owner_not_member": "{{user}} creó el entorno {{env}}, pero no es miembro de {{org}}; actuar en él como su propietario requiere ser miembro.",
-      "token_addresses_another": "Este token se emitió para el entorno {{token_env}} y no puede actuar sobre {{env}}."
+      "token_addresses_another": "Este token se emitió para el entorno {{token_env}} y no puede actuar sobre {{env}}.",
+      "materialize_view_required": "Materializar una vista, o cambiar la consulta de una materializada, requiere el derecho 'materialize_view' en cada dominio al que pertenece o que lee. Vistas: {{views}}. Dominios: {{domains}}"
     },
     "front_door": {
       "coordinator_waking": "El entorno se está iniciando. Estará listo en unos cinco minutos.",
@@ -637,7 +638,14 @@
       "view_pivot_refused": "La vista '{{view}}' no se guardó. {{reason}}",
       "view_calls_agent": "No guardado: la vista {{view}} llama al agente {{agent}}, y una vista no llama a ningún agente. Pregunte al agente en la instrucción que lee la vista.",
       "trigger_agent_required": "Disparador {{trigger}}: un disparador de agente nombra el agente que inicia",
-      "trigger_table_unread": "Disparador {{trigger}}: está en {{table}}, que su rol {{role}} no lee. Un disparador de agente actúa como usted, así que debe estar en una tabla que usted lee"
+      "trigger_table_unread": "Disparador {{trigger}}: está en {{table}}, que su rol {{role}} no lee. Un disparador de agente actúa como usted, así que debe estar en una tabla que usted lee",
+      "materialize_view_required": "Materializar la vista {{view}} requiere el derecho 'materialize_view' en cada dominio al que pertenece o que lee: {{domains}}",
+      "metric_rewrites_materialized": "Cambiar la métrica {{metric}} cambiaría la consulta de las vistas materializadas {{views}}, lo que requiere el derecho 'materialize_view' en cada dominio al que pertenecen o que leen.",
+      "view_sql_from_entity": "El SQL de la vista '{{view}}' se genera a partir de la entidad '{{entity}}': cambie la entidad o cree una vista propia que la lea",
+      "view_sql_from_entities": "El SQL de la vista '{{view}}' se genera a partir de las entidades de la organización: cambie la entidad o cree una vista propia que la lea",
+      "view_sql_from_library": "El SQL de la vista '{{view}}' se genera a partir de la biblioteca de referencia: cambie sus documentos o cree una vista propia que la lea",
+      "view_sql_from_metrics": "El SQL de la vista '{{view}}' se genera a partir de sus métricas: cámbielas, cambie qué métricas y dimensiones la componen o cree una vista propia que la lea",
+      "golden_record_materialized": "La vista '{{view}}' contiene los registros maestros de la entidad '{{entity}}', por lo que sigue materializada; elimine la vista para dejar de adoptarlos"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",
@@ -1029,7 +1037,8 @@
     "import": {
       "include_outside_upload": "{{path}} está fuera del proyecto subido; un proyecto solo lee sus propios archivos.",
       "filter_value_refused": "{{value}} no puede ser un valor en un filtro de permiso: un valor es una cadena, un número, true, false, null, una lista de estos o una variable de sesión.",
-      "filter_operator_refused": "{{operator}} no es un operador con el que se pueda convertir un filtro de permiso."
+      "filter_operator_refused": "{{operator}} no es un operador con el que se pueda convertir un filtro de permiso.",
+      "materialize_view_required": "Materializar una vista, o cambiar la consulta de una materializada, requiere el derecho 'materialize_view' en cada dominio al que pertenece o que lee. Vistas: {{views}}. Dominios: {{domains}}"
     },
     "relationship": {
       "name_taken": "El nombre «{{name}}» lo ocupa la relación «{{held_by}}». Dé otro nombre a esta.",
@@ -1262,6 +1271,9 @@
       "term_not_offered": "Ningún término en servicio que pueda elegir se llama {{type}}.",
       "separate_taken": "Ya existe un término llamado {{name}}.",
       "bad_choice": "Elija un término existente, o uno aparte, para un tipo de nombre encontrado en el texto."
+    },
+    "config": {
+      "materialize_view_required": "Materializar una vista, o cambiar la consulta de una materializada, requiere el derecho 'materialize_view' en cada dominio al que pertenece o que lee. Vistas: {{views}}. Dominios: {{domains}}"
     }
   }
 }

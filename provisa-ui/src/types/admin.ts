@@ -627,6 +627,12 @@ export interface RegisteredTable {
   // REQ-2426: why the view's SQL is not shown (it reads data outside the caller's access); null
   // when it is shown or the table is no view. A save then leaves viewSql out, keeping it as stored.
   viewSqlWithheld?: string | null;
+  // REQ-2281: what writes the view's SQL, which is changed there and nowhere else; null or absent
+  // for a view of one's own and for a table.
+  generatedFrom?: {
+    kind: "entity" | "entities" | "library" | "metrics";
+    entity: string | null;
+  } | null;
   dqContract: string | null; // REQ-1443: the checker contract this results table lands the scans of
   profilerSourceId?: string | null; // REQ-1934: the Data Profiler source this table is a member of
   queryTemplate?: string | null; // REQ-1670: the Cypher a neo4j table runs (neo4j tables only)
@@ -702,6 +708,7 @@ export const LISTED_TABLE_FIELDS = [
   "sourceWithdrawn",
   "viewSql",
   "viewSqlWithheld",
+  "generatedFrom",
   "materialize",
   "productIds",
   "dqContract",

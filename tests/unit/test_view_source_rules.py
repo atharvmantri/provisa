@@ -670,7 +670,7 @@ async def test_a_metric_saved_over_another_column_gives_its_views_that_ones_rule
         await copy_source_rules(conn, before, only=table_id)
         assert await _held(conn, "tops") == dict.fromkeys(("region", "last_one"), ([], BOTH))
         await metric("MAX(customers.id || customers.email)")
-        assert await regenerate_metric_views(conn, "last_one") == ["tops"]
+        assert await regenerate_metric_views(conn, "last_one", identity=None) == ["tops"]
     assert (await _held(conn, "tops"))["region"] == ([], BOTH)
     assert await _reads(conn, "tops", "last_one", "reader") == "****"
     assert await _reads(conn, "tops", "last_one", "steward") == "abc"

@@ -340,6 +340,9 @@ registered_tables = Table(
     Column("class_term_id", Integer, ForeignKey("glossary_terms.id", ondelete="SET NULL")),
     # REQ-2141: derived by sync, not declared by config or grounded by a person (schema.sql).
     Column("class_term_derived", Boolean, nullable=False, server_default=false()),
+    # REQ-2141 (A SQL ALIAS IS NO CLASS): the business name the table had before its alias was first
+    # edited, which names its Class; NULL = never edited, so its business name does (schema.sql).
+    Column("class_name", Text),
     # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a person took technical off this table of
     # a technical domain, bringing it back into the ontology; the removal sticks (schema.sql).
     Column("technical_removed", Boolean, nullable=False, server_default=false()),
