@@ -346,6 +346,10 @@ fragment ListedTableFields on RegisteredTableType {
   sourceWithdrawn
   viewSql
   viewSqlWithheld
+  generatedFrom {
+    kind
+    entity
+  }
   materialize
   productIds
   dqContract
@@ -471,6 +475,10 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     apiEndpointError
     viewSql
     viewSqlWithheld
+    generatedFrom {
+      kind
+      entity
+    }
     dqContract
     profilerSourceId
     queryTemplate

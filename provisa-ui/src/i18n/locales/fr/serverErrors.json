@@ -638,7 +638,12 @@
       "view_calls_agent": "Non enregistré : la vue {{view}} appelle l'agent {{agent}}, et une vue n'appelle aucun agent. Interrogez l'agent dans l'instruction qui lit la vue.",
       "view_pivot_refused": "La vue '{{view}}' n'a pas été enregistrée. {{reason}}",
       "materialize_view_required": "Matérialiser la vue {{view}} exige le droit 'materialize_view' dans chaque domaine auquel elle appartient ou qu'elle lit : {{domains}}",
-      "metric_rewrites_materialized": "Modifier la métrique {{metric}} changerait la requête des vues matérialisées {{views}}, ce qui exige le droit 'materialize_view' dans chaque domaine auquel elles appartiennent ou qu'elles lisent."
+      "metric_rewrites_materialized": "Modifier la métrique {{metric}} changerait la requête des vues matérialisées {{views}}, ce qui exige le droit 'materialize_view' dans chaque domaine auquel elles appartiennent ou qu'elles lisent.",
+      "view_sql_from_entity": "Le SQL de la vue '{{view}}' est généré à partir de l'entité '{{entity}}' : modifiez l'entité ou créez votre propre vue qui la lit",
+      "view_sql_from_entities": "Le SQL de la vue '{{view}}' est généré à partir des entités de l'organisation : modifiez l'entité ou créez votre propre vue qui la lit",
+      "view_sql_from_library": "Le SQL de la vue '{{view}}' est généré à partir de la bibliothèque de référence : modifiez ses documents ou créez votre propre vue qui la lit",
+      "view_sql_from_metrics": "Le SQL de la vue '{{view}}' est généré à partir de ses métriques : modifiez-les, changez les métriques et dimensions qui la composent ou créez votre propre vue qui la lit",
+      "golden_record_materialized": "La vue '{{view}}' contient les enregistrements de référence de l'entité '{{entity}}' et reste donc matérialisée ; supprimez la vue pour ne plus les adopter"
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",

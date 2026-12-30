@@ -638,7 +638,12 @@
       "view_calls_agent": "Nicht gespeichert: Die Sicht {{view}} ruft den Agenten {{agent}} auf, und eine Sicht ruft keinen Agenten auf. Fragen Sie den Agenten in der Anweisung, die die Sicht liest.",
       "view_pivot_refused": "Die View '{{view}}' wurde nicht gespeichert. {{reason}}",
       "materialize_view_required": "Zum Materialisieren der Sicht {{view}} ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest: {{domains}}",
-      "metric_rewrites_materialized": "Eine Änderung der Metrik {{metric}} würde die Abfrage der materialisierten Sichten {{views}} ändern; dafür ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehören oder aus der sie lesen."
+      "metric_rewrites_materialized": "Eine Änderung der Metrik {{metric}} würde die Abfrage der materialisierten Sichten {{views}} ändern; dafür ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehören oder aus der sie lesen.",
+      "view_sql_from_entity": "Das SQL der Sicht '{{view}}' wird aus der Entität '{{entity}}' erzeugt: Ändern Sie die Entität, oder erstellen Sie eine eigene Sicht, die sie liest",
+      "view_sql_from_entities": "Das SQL der Sicht '{{view}}' wird aus den Entitäten der Organisation erzeugt: Ändern Sie die Entität, oder erstellen Sie eine eigene Sicht, die sie liest",
+      "view_sql_from_library": "Das SQL der Sicht '{{view}}' wird aus der Referenzbibliothek erzeugt: Ändern Sie deren Dokumente, oder erstellen Sie eine eigene Sicht, die sie liest",
+      "view_sql_from_metrics": "Das SQL der Sicht '{{view}}' wird aus ihren Metriken erzeugt: Ändern Sie diese oder die Auswahl der Metriken und Dimensionen, oder erstellen Sie eine eigene Sicht, die sie liest",
+      "golden_record_materialized": "Die Sicht '{{view}}' enthält die Golden Records der Entität '{{entity}}' und bleibt daher materialisiert; entfernen Sie die Sicht, um sie nicht mehr zu übernehmen"
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",

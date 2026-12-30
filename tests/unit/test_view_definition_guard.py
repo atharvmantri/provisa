@@ -53,6 +53,8 @@ INTERNAL: dict[str, str] = {
     "provisa/api/_catalog_descriptions.py": "the meta column's description text",
     "provisa/api/_entity_text.py": "docstring naming domain_tables.view_sql",
     "provisa/api/_meta_views.py": "registered_tables_meta selects it; masked per row by stage2",
+    "provisa/api/admin/_generated_view.py": "save: whether a generated view's SQL was changed; "
+    "answers no definition",
     "provisa/api/admin/_left_out.py": "save input: keeps a left-out definition as stored",
     "provisa/api/admin/_live_mappers.py": "save input mapping",
     "provisa/api/admin/_metric_views.py": "regenerates a metric view's stored SQL",
