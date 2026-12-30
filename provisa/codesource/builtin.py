@@ -121,15 +121,16 @@ class Reached:
 
 #: REQ-2486: the built-in types whose code is written from where the source is reached (its host,
 #: port, database and user), not from a spec or endpoint ``path``. REQ-2487: an Elasticsearch
-#: cluster, its TLS and defined tables from its mapping. REQ-2491: a Druid broker, and a Pinot
-#: controller.
-REACHED_TYPES = frozenset({"trino", "elasticsearch", "druid", "pinot"})
+#: cluster, its TLS and defined tables from its mapping. REQ-2489: Redis. REQ-2491: a Druid broker,
+#: a Pinot controller, and a Prometheus server (its host or ``mapping.url``, its bearer token its
+#: password).
+REACHED_TYPES = frozenset({"trino", "elasticsearch", "redis", "druid", "pinot", "prometheus"})
 
-#: REQ-2486 (amended 2026-12-26), REQ-2487, REQ-2491: the built-in types an engine may read in
-#: place with a connector of its own (Trino's Elasticsearch, Druid and Pinot connectors), which
-#: wins over the built-in code where it exists: on such an engine a source of the type has no code
-#: written (attach.reads_natively).
-NATIVE_READ_TYPES = frozenset({"elasticsearch", "druid", "pinot"})
+#: REQ-2486 (amended 2026-12-26), REQ-2487, REQ-2489, REQ-2491: the built-in types an engine may
+#: read in place with a connector of its own (Trino's Elasticsearch, Redis, Druid, Pinot and
+#: Prometheus connectors), which wins over the built-in code where it exists: on such an engine a
+#: source of the type has no code written (attach.reads_natively).
+NATIVE_READ_TYPES = frozenset({"elasticsearch", "redis", "druid", "pinot", "prometheus"})
 
 
 #: REQ-2491: the built-in types whose code is written from the source's row and its registered
@@ -267,11 +268,20 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
         cosmos = module.CosmosCode.load(directory)
         manifest = cosmos.manifest()
         return manifest, cosmos.host_command(directory, manifest)
-    if source_type in ("trino", "druid", "pinot"):  # REQ-2486, REQ-2491
-        code_class = {"trino": "TrinoCode", "druid": "DruidCode", "pinot": "PinotCode"}[source_type]
-        reached = getattr(module, code_class).load(directory)
+    if source_type in ("trino", "redis", "druid", "pinot"):  # REQ-2486, REQ-2489, REQ-2491
+        classes = {
+            "trino": "TrinoCode",
+            "redis": "RedisCode",
+            "druid": "DruidCode",
+            "pinot": "PinotCode",
+        }
+        reached = getattr(module, classes[source_type]).load(directory)
         manifest = reached.manifest()
         return manifest, reached.host_command(directory, manifest)
+    if source_type == "prometheus":  # REQ-2491
+        prometheus = module.PrometheusCode.load(directory)
+        manifest = prometheus.manifest()
+        return manifest, prometheus.host_command(directory, manifest)
     if source_type == "elasticsearch":  # REQ-2487
         elastic = module.ElasticsearchCode.load(directory)
         manifest = elastic.manifest()
@@ -473,6 +483,46 @@ async def _trino_code(directory: Path, reached: Reached | None) -> dict:
     return secrets
 
 
+def _redis_code(directory: Path, mapping: dict, reached: Reached | None) -> dict:
+    """REQ-2489: a Redis source's code, its tables the ones its mapping declares and records
+    (redis.code_source.tables_of); its declared secrets. Nothing is read from Redis."""
+    from provisa.redis.code_source import configuration, declared_secrets, server, write_code
+
+    if reached is None:
+        raise ValueError("a Redis source's code is written from its host and port")
+    found = server(reached.host, reached.port, reached.password)
+    secrets = declared_secrets(found)  # a literal refused before anything is written
+    write_code(directory, configuration(found, mapping))
+    return secrets
+
+
+async def _prometheus_code(directory: Path, mapping: dict, reached: Reached | None) -> dict:
+    """REQ-2491: a Prometheus source's code, its tables its server's metrics read with its token
+    (the reference's value, read now) and its mapping's declared tables; its declared secrets."""
+    from provisa.core.secrets_store import resolved_credential
+    from provisa.prometheus.code_source import (
+        configuration,
+        declared_secrets,
+        discover,
+        server,
+        write_code,
+    )
+    from provisa.prometheus.source import endpoint_url
+
+    if reached is None:
+        raise ValueError("a Prometheus source's code is written from its host and port")
+    # The server's address as the Python client calls it: a reference in it resolved here, as an
+    # OpenAPI source's is (the worker is given PATH only).
+    url = await resolved_credential(endpoint_url(reached.host, reached.port, mapping))
+    found = server(url, reached.password)
+    secrets = declared_secrets(found)  # a literal refused before any call
+    token = None
+    if found.token is not None:
+        token = await resolved_credential(found.token)
+    write_code(directory, configuration(found, await discover(found, token, mapping)))
+    return secrets
+
+
 async def _pinot_code(directory: Path, reached: Reached | None) -> dict:
     """REQ-2491: a Pinot source's code, its tables read from its controller; its declared
     secrets (none)."""
@@ -549,6 +599,10 @@ async def _generate(
     try:
         if source_type == "trino":
             secrets = await _trino_code(directory, reached)
+        elif source_type == "redis":
+            secrets = _redis_code(directory, mapping, reached)
+        elif source_type == "prometheus":
+            secrets = await _prometheus_code(directory, mapping, reached)
         elif source_type == "pinot":
             secrets = await _pinot_code(directory, reached)
         elif source_type == "elasticsearch":

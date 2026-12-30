@@ -546,9 +546,9 @@ class TableNames:
     """What SQL text may call one registered table, letter case aside: the one answer for a view,
     a materialized view, a metric, a row filter and an agent's query (REQ-1918, REQ-2438).
 
-    Its registered name is it whatever qualifies it. Any other of its ``names`` -- its alias, the
-    name its naming convention serves -- is it only bare or qualified by its own domain or schema:
-    a view served as ``orders`` is not the ``raw.orders`` it reads."""
+    Each of its ``names`` -- its registered name, its alias, the name its naming convention
+    serves -- is it bare or qualified by its own domain or schema: a view registered or served as
+    ``orders`` is not the ``raw.orders`` it reads."""
 
     registered: str
     names: frozenset[str]
@@ -569,8 +569,6 @@ class TableNames:
     def include(self, said: Said) -> bool:
         """Whether ``said`` names this table."""
         qualifier, name = said[0], said[1].lower()
-        if name == self.registered:
-            return True
         return name in self.names and (qualifier is None or qualifier.lower() in self.qualifiers)
 
 
