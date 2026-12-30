@@ -4116,7 +4116,7 @@ requires-dist = [
     { name = "cassandra-driver", marker = "extra == 'cassandra'", specifier = ">=3.29" },
     { name = "cassandra-driver", marker = "extra == 'dev'", specifier = ">=3.29" },
     { name = "certifi", specifier = ">=2026.10.19" },
-    { name = "chdb", marker = "sys_platform != 'win32'" },
+    { name = "chdb", marker = "sys_platform != 'win32'", specifier = ">=4.5.1" },
     { name = "clickhouse-connect" },
     { name = "clickhouse-driver" },
     { name = "cryptography" },
