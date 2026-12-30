@@ -19,13 +19,14 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 
 import pytest
 import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.result_shape import UnnamedCall, _pg_function_name, _pg_spelled_name
-from provisa.transpiler.transpile import transpile
+from provisa.transpiler.transpile import transpile, transpile_to_duckdb
 
 _HEAD = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:[([]|$)")
 
@@ -215,15 +216,24 @@ def test_postgres_names(item: str, name: str) -> None:
     assert _pg_function_name(select)[0] == name
 
 
-@pytest.mark.parametrize("dialect", ["duckdb", "clickhouse", "trino"])
-def test_the_clock_of_pg_catalog_is_written_as_the_clock(dialect: str) -> None:
+def test_a_clock_built_by_its_name_is_the_clock_as_written() -> None:
     """A call of no arguments built by its name is the node its call as written is, by its name."""
     built = exp.func("now", dialect="postgres")
     assert type(built) is exp.CurrentTimestamp
     assert _pg_function_name(built)[0] == "now"
-    assert transpile("SELECT pg_catalog.now() AS v", dialect, generated=False) == transpile(
-        "SELECT now() AS v", dialect, generated=False
-    )
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        lambda sql: transpile_to_duckdb(sql, generated=False),
+        lambda sql: transpile(sql, "clickhouse", generated=False),
+        lambda sql: transpile(sql, "trino", generated=False),
+    ],
+    ids=["duckdb", "clickhouse", "trino"],
+)
+def test_the_clock_of_pg_catalog_is_written_as_the_clock(written: Callable[[str], str]) -> None:
+    assert written("SELECT pg_catalog.now() AS v") == written("SELECT now() AS v")
 
 
 def test_name_comes_from_the_probe_not_the_values() -> None:
