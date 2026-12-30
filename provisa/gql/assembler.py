@@ -119,7 +119,11 @@ def take_overrun(rows: list[dict]) -> list[dict]:  # REQ-348
         if row[key]:
             from provisa.core import settings_registry
 
-            raise PathDepthExceeded(settings_registry.value("graph.depth_limit"))
+            # A shortest path search that stopped short carries the hops it searched, negated.
+            searched = -int(row[key])
+            raise PathDepthExceeded(
+                searched if searched > 0 else settings_registry.value("graph.depth_limit")
+            )
         out.append({k: v for k, v in row.items() if k != key})
     return out
 
