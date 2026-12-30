@@ -401,7 +401,7 @@ def _recorded(records: Records) -> list[tuple[int, str, Any, list[str]]]:
     ("role", "query", "code"),
     [
         ("masked", "MATCH (n:Orders) RETURN n", 200),
-        ("reader", "MATCH (o:Orders) WHERE o.region = 'east' RETURN o", 403),
+        ("reader", "MATCH (t:Trips) RETURN t", 403),
     ],
 )
 def test_the_audit_says_a_read_was_exported_and_where_to(server, neo4j, role, query, code):
