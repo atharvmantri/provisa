@@ -23,6 +23,7 @@ from sqlalchemy import insert, select, update
 
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import registered_tables, sources, table_columns
+from tests.unit.test_rebuild_overtaken import _ask, state  # noqa: F401
 
 pytestmark = pytest.mark.unit
 
@@ -849,10 +850,199 @@ async def test_a_golden_record_loaded_with_its_entity_starts_with_its_masks_and_
 
 
 async def test_a_golden_record_of_an_entity_not_in_service_is_given_none(conn):
-    """REQ-2281: no table holds its values, so there is nothing to give it the rules of."""
+    """REQ-2281: no table holds its values, so there is nothing to give it the rules of; and it is
+    not taken for one that was given its own."""
+    from provisa.mv.source_rules import judged_by_their_own
+
     await _load(conn, _with_party(_golden_party(), declared=False))
     held = await _held(conn, "golden_party")
     assert held and set(map(str, held.values())) == {str(([], BOTH))}
+    assert await judged_by_their_own(conn) == set()
     # Its entity declared, it gains what feeds it.
     await _load(conn, _with_party(_golden_party()))
     assert await _reads(conn, "golden_party", "display_name", "reader") == "a***"
+
+
+# --- a golden record loaded while its entity is not in service: what each role reads of it ---
+
+EDITED = " AND h.display_name <> 'Rex'"
+
+
+@pytest.fixture
+async def org(state, monkeypatch, tmp_path):  # noqa: F811
+    from provisa.federation import native_backend
+
+    # Imported here: it reads this module's own helpers as it is imported.
+    from tests.unit.test_view_rules_through_sql import _attach_nothing, _Org
+
+    monkeypatch.setenv("PROVISA_MATERIALIZE_URL", f"duckdb:///{tmp_path}/store.duckdb")
+    monkeypatch.setattr(native_backend.NativeEngineBackend, "_attach_registered", _attach_nothing)
+    async with state.model_db.acquire() as held:
+        await held.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
+    return _Org(state)
+
+
+async def _told(column: str = "display_name", view: str = "golden_party") -> list[str]:
+    """The governed SQL reader and steward each get of ``column``."""
+    return [await _ask(role, f"SELECT {column} FROM sales.{view}") for role in BOTH]
+
+
+async def _refused_to_both(column: str = "display_name") -> None:
+    told = await _told(column)
+    assert all(t.startswith("refused") for t in told), told
+
+
+async def _masked_for_reader_alone(column: str = "display_name", view: str = "golden_party"):
+    reader, steward = await _told(column, view)
+    assert "$1***" in reader, reader
+    assert not steward.startswith("refused") and "***" not in steward, steward
+
+
+async def _open_to_both(column: str = "display_name") -> None:
+    told = await _told(column)
+    assert not any(t.startswith("refused") or "***" in t for t in told), told
+
+
+async def _party_declared(org, raw: dict[str, Any]) -> None:
+    """Entity party declared by itself, as the admin does, and no load that names its record."""
+    from provisa.core import model_change
+    from provisa.core.config_loader import parse_config_dict
+    from provisa.entities.declared import declare
+    from provisa.entities.views import sync
+
+    term = next(g for g in parse_config_dict(_with_party()).glossary_terms if g.entity is not None)
+    async with org.state.model_db.acquire() as held, model_change.scope("test"):
+        await declare(held, term.name, term.entity)
+        await sync(held)
+    await org.build(raw)
+
+
+async def _party_in_service(org, raw: dict[str, Any], in_service: bool) -> None:
+    from provisa.core import model_change
+    from provisa.core.schema_org import entities
+    from provisa.entities.store import restore_entity
+    from provisa.entities.views import sync
+
+    async with org.state.model_db.acquire() as held, model_change.scope("test"):
+        if in_service:
+            await restore_entity(held, "party", by=None)
+        else:
+            await held.execute_core(
+                update(entities).where(entities.c.name == "party").values(retired=True)
+            )
+        await sync(held)
+    await org.build(raw)
+
+
+def _party_read_as(*columns: str) -> dict:
+    """The golden record as its owner has edited it: ``columns`` read of what it folds."""
+    from provisa.entities import golden
+
+    sql = f"SELECT {', '.join(columns)} FROM ({golden.record_sql('party', [])}) AS g"
+    names = [c.rsplit(" AS ", 1)[-1].removeprefix("g.") for c in columns]
+    return _over_party("golden_party", sql, *names, golden_record={"entity": "party"})
+
+
+async def _owner_opens_in(org, raw: dict[str, Any]) -> None:
+    async with org.state.model_db.acquire() as held:
+        await _owner_opens(held, "golden_party")
+    await org.build(raw)
+
+
+@pytest.mark.parametrize("edit", ["", EDITED])
+async def test_a_golden_record_loaded_before_its_entity_is_not_opened_by_it(org, edit):
+    """REQ-1922, REQ-2281: it is judged by its sources until a load gives it its rules."""
+    raw = _with_party(_golden_party(edit), declared=False)
+    await org.load(raw)
+    await _refused_to_both()
+    await _party_declared(org, raw)
+    await _refused_to_both()
+    await org.load(_with_party(_golden_party(edit)))
+    await _masked_for_reader_alone()
+
+
+@pytest.mark.parametrize("edit", ["", EDITED])
+async def test_an_older_golden_record_loaded_while_its_entity_is_out_is_not_opened(org, edit):
+    """One of before a view had rules of its own (REQ-1922)."""
+    raw = _with_party(_golden_party(edit))
+    await org.load(raw)
+    async with org.state.model_db.acquire() as held:
+        table_id = select(registered_tables.c.id).where(_named("golden_party"))
+        await held.execute_core(
+            update(table_columns)
+            .where(table_columns.c.table_id.in_(table_id))
+            .values(rules_from=None, masks=[])
+        )
+    await _party_in_service(org, raw, False)
+    await _refused_to_both()
+    out = _with_party(_golden_party(edit), declared=False)
+    await org.load(out)
+    await _refused_to_both()
+    await _party_in_service(org, out, True)
+    await org.load(raw)
+    await _masked_for_reader_alone()
+
+
+async def test_a_column_renamed_in_a_golden_record_loaded_before_its_entity_is_masked(org):
+    record = _party_read_as("g.hub_key", "g.display_name AS contact")
+    await org.load(_with_party(record, declared=False))
+    await _refused_to_both("contact")
+    await org.load(_with_party(record))
+    await _masked_for_reader_alone("contact")
+
+
+@pytest.mark.parametrize("how", ["load", "save"])
+async def test_a_column_added_to_a_golden_record_while_its_entity_is_out_is_not_opened(org, how):
+    """REQ-1922: the record has rules of its own, and what its owner made of them stays; the
+    column has none until it is loaded or saved with its entity in service."""
+    raw = _with_party(_party_read_as("g.hub_key", "g.display_name"))
+    await org.load(raw)
+    await _masked_for_reader_alone()
+    await _owner_opens_in(org, raw)
+    await _party_in_service(org, raw, False)
+    await _open_to_both()
+
+    async def change(declared: bool) -> dict[str, Any]:
+        wider = _party_read_as("g.hub_key", "g.display_name", "g.display_name AS contact")
+        made = _with_party(wider, declared=declared)
+        await (org.load(made) if how == "load" else org.save(made, "golden_party"))
+        return made
+
+    out = await change(declared=False)
+    await _refused_to_both("contact")
+    await _party_in_service(org, out, True)
+    await _refused_to_both("contact")
+    # A view made over that column meanwhile is given the rules of what it comes from.
+    over = _over_party("names", "SELECT contact FROM sales.golden_party", "contact")
+    await org.save(_with_party(*out["tables"][1:], over), "names")
+    await _masked_for_reader_alone("contact", "names")
+    await change(declared=True)
+    await _masked_for_reader_alone("contact")
+    await _open_to_both()
+
+
+async def test_a_golden_record_keeps_its_rules_through_a_load_while_its_entity_is_out(org):
+    raw = _with_party(_golden_party())
+    await org.load(raw)
+    await _party_in_service(org, raw, False)
+    await org.load(_with_party(_golden_party(), declared=False))
+    await _masked_for_reader_alone()
+
+
+async def test_a_golden_record_gains_a_masked_source_while_its_entity_is_out(org):
+    """REQ-1922: a table the owner's edit adds is in service, whatever its entity is."""
+
+    def raw(*columns: str, declared: bool = True) -> dict[str, Any]:
+        made = _with_party(_party_read_as(*columns), declared=declared)
+        made["tables"][0]["columns"].append(_column("ssn", _masked(PARTIAL)))
+        return made
+
+    first = raw("g.hub_key", "g.display_name")
+    await org.load(first)
+    await _owner_opens_in(org, first)
+    await _party_in_service(org, first, False)
+    fed = "(SELECT max(c.ssn) FROM sales.customers c) AS display_name"
+    await org.load(raw("g.hub_key", fed, declared=False))
+    reader, steward = await _told()
+    assert "****" in reader, reader
+    assert not steward.startswith("refused") and "***" not in steward, steward
