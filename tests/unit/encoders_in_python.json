@@ -135,6 +135,7 @@
       ["provisa/api/mcp/result_templates.py", "table", "joined"],
       ["provisa/api/mcp/server.py", "build_mcp_server._governed", "values"],
       ["provisa/api/mcp/status.py", "mcp_call_command", "json"],
+      ["provisa/api/mcp/status.py", "mcp_chat._events", "json"],
       ["provisa/api/mcp/tools.py", "run_sql", "values"]
     ]
   },
@@ -154,6 +155,8 @@
     ["provisa/api/data/endpoint.py", "_StreamedField.rows", "joined", "the document's text around rows the Rust encoder wrote"],
     ["provisa/api/data/endpoint_helpers.py", "StreamedDocument._body", "json", "the document's text around rows the Rust encoder wrote"],
     ["provisa/api/data/endpoint_helpers.py", "_build_mermaid", "joined", "a plan's diagram"],
+    ["provisa/api/data/stream_end.py", "graphql_stream_error", "json", "an error, not rows"],
+    ["provisa/api/data/stream_end.py", "table_stream_error", "json", "an error, not rows"],
     ["provisa/api/data/subscription_sse.py", "_error_stream._gen", "json", "an error, not rows"],
     ["provisa/api/demo_region_seed.py", "carry_setup_history", "json", "a record of Provisa's own, not an answer"],
     ["provisa/api/demo_region_seed.py", "export_seed", "json", "a record of Provisa's own, not an answer"],

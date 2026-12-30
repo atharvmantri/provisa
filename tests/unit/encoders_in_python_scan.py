@@ -20,7 +20,8 @@ Each file is read with :mod:`ast`, its imports resolved, so an alias (``dumps as
 - ``format``: a file format's writer (CSV, Parquet, Arrow IPC, ORC, a workbook, rdflib's
   ``serialize(format=...)``);
 - ``json``: the JSON response's writer (``provisa.api.json_response.dumps``, ``dumps_plain``),
-  wherever it is called; any other JSON writer or JSON response, in a function that names rows;
+  wherever it is called; any other JSON writer in a ``yield`` or in a stream's ``data:`` line; any
+  other JSON writer or JSON response, in a function that names rows;
 - ``values``: a row value given its JSON or graph form in Python (``executor.serialize``,
   ``gql.assembler.to_serializable``);
 - ``arrow``: an Arrow array, batch or table built from Python values, in a function that names rows;
@@ -194,7 +195,21 @@ def _names_rows(nodes: list[ast.AST]) -> bool:
     )
 
 
-def _call_kind(call: ast.Call, imports: dict[str, str], rows: bool) -> str | None:
+def _streamed(nodes: list[ast.AST]) -> set[ast.AST]:
+    """The nodes a function yields, or writes in a server-sent event's ``data:`` line."""
+    return {
+        inner
+        for node in nodes
+        if isinstance(node, ast.Yield)
+        or (
+            isinstance(node, ast.JoinedStr)
+            and any(isinstance(v, ast.Constant) and "data:" in str(v.value) for v in node.values)
+        )
+        for inner in ast.walk(node)
+    }
+
+
+def _call_kind(call: ast.Call, imports: dict[str, str], rows: bool, sent: bool) -> str | None:
     name = _called(call.func, imports)
     last = name.rpartition(".")[2]
     if (
@@ -205,7 +220,7 @@ def _call_kind(call: ast.Call, imports: dict[str, str], rows: bool) -> str | Non
         return "format"
     if name in (_JSON_RESPONSE + "dumps", _JSON_RESPONSE + "dumps_plain"):
         return "json"
-    if rows and (name in _JSON or last in _JSON_CLASSES):
+    if (rows or sent) and (name in _JSON or last in _JSON_CLASSES):
         return "json"
     if name in _VALUES:
         return "values"
@@ -257,9 +272,11 @@ def scan_source(path: str, source: str, *, formats_only: bool = False) -> list[S
                 inner = (*scope, child.name)
             if isinstance(child, _Function):
                 nodes = _own(child)
-                rows = _names_rows(nodes)
+                rows, streamed = _names_rows(nodes), _streamed(nodes)
                 for n in nodes:
-                    kind = _call_kind(n, imports, rows) if isinstance(n, ast.Call) else None
+                    if not isinstance(n, ast.Call):
+                        continue
+                    kind = _call_kind(n, imports, rows, n in streamed)
                     if kind is not None:
                         add(".".join(inner), kind, n.lineno)
                 if _joins(child, nodes):

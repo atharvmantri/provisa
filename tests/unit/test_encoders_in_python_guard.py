@@ -61,7 +61,7 @@ STILL_IN_PYTHON = {
     # Arrow (Flight, Airport) of a result that came as Python rows.
     "arrow-of-row-results-in-rust": 6,
     # What an MCP tool and the chat answer.
-    "mcp-answers-in-rust": 10,
+    "mcp-answers-in-rust": 11,
 }
 
 Key = tuple[str, str, str]
@@ -186,6 +186,19 @@ def answer(rows):
 """
     sites = scan.scan_source("provisa/api/new_route.py", source)
     assert [(s.scope, s.kind) for s in sites] == [("answer", "json"), ("frame", "json")]
+
+
+def test_json_written_to_a_stream_is_found_whatever_it_is_named():
+    source = """
+import json
+async def lines(turn):
+    async for event in turn:
+        yield json.dumps(event)
+def message(event):
+    return f"data: {json.dumps(event)}"
+"""
+    sites = scan.scan_source("provisa/api/new_route.py", source)
+    assert [(s.scope, s.kind) for s in sites] == [("lines", "json"), ("message", "json")]
 
 
 def test_json_that_names_no_rows_is_not_an_encoder():
