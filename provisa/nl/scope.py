@@ -156,15 +156,27 @@ def schema_within(schema: "GraphQLSchema", ctx: Any, scope: Scope) -> "GraphQLSc
 
 
 def schema_of_tables(schema: "GraphQLSchema", ctx: Any, types: Collection[str]) -> "GraphQLSchema":
-    """``schema`` with no type of a table but those of ``types`` (type names), and no field
-    reaching one: what a question naming those tables is written from (REQ-603)."""
-    return _schema_keeping(schema, ctx, lambda tm: tm.type_name in types)
+    """What a question naming the tables ``types`` (type names) is written from (REQ-603):
+    ``schema``'s query root, with no type of another table and no field reaching one. A question
+    is answered by a query, so the mutation and subscription roots are not in it."""
+    others = (schema.mutation_type, schema.subscription_type)
+    return _schema_keeping(
+        schema,
+        ctx,
+        lambda tm: tm.type_name in types,
+        without=frozenset(root.name for root in others if root is not None),
+    )
 
 
 def _schema_keeping(
-    schema: "GraphQLSchema", ctx: Any, kept_table: Callable[[Any], bool]
+    schema: "GraphQLSchema",
+    ctx: Any,
+    kept_table: Callable[[Any], bool],
+    *,
+    without: frozenset[str] = frozenset(),
 ) -> "GraphQLSchema":
-    """``schema`` with no type of a table ``kept_table`` refuses, and no field reaching one.
+    """``schema`` with no type of a table ``kept_table`` refuses, none named in ``without``, and
+    no field reaching one.
 
     A generated type is its table's when the table's type name is its longest table-type-name
     prefix (``Orders``, ``OrdersWhere``, ``OrdersAggregate``, ``OrdersMetricsFields``...). Those
@@ -196,7 +208,7 @@ def _schema_keeping(
         d.name.value: copy(d) for d in doc.definitions if isinstance(d, TypeDefinitionNode)
     }
     others = [d for d in doc.definitions if not isinstance(d, TypeDefinitionNode)]
-    removed = {name for name in types if _outside(name)}
+    removed = {name for name in types if name in without or _outside(name)}
 
     changed = True
     while changed:

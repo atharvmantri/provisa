@@ -45,9 +45,10 @@ _HEADERS = {"X-Provisa-Role": "org_admin"}
 _SDL = re.compile(r"\nSCHEMA CONTEXT \(GraphQL SDL, role-scoped\):\n(.*)\nQUESTION:\n", re.S)
 #: The customers' count over the whole table, as the sent schema spells its root field.
 _COUNT_FIELD = re.compile(r"^  ((?:\w+__)?customers_?aggregate)\b", re.M | re.I)
-#: The most characters the generation's prompt holds for a question of one table. The provider
-#: refused it at 60,215 tokens; a tenth of that, at three characters a token, is ample.
-_MOST_CHARS = 18_000
+#: The most characters the generation's prompt holds for a question of one table: a tenth of what
+#: the provider allowed when it refused the whole schema. It counted 120,360 tokens in the 460,000
+#: characters and allowed 60,215, about 230,000 characters.
+_MOST_CHARS = 23_000
 
 
 class _Model:

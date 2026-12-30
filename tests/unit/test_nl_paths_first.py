@@ -407,6 +407,26 @@ async def test_strict_sends_the_schema_of_the_questions_tables_only(selected, se
         assert make_graphql_compiler(schema)(_GRAPHQL).valid
 
 
+def test_the_schema_of_a_questions_tables_has_the_query_root_alone():
+    """A question is answered by a query, so what writes or subscribes is not sent."""
+    from graphql import build_schema, print_schema
+
+    from provisa.nl.scope import schema_of_tables
+
+    si = _schema_input()
+    whole = build_schema(
+        print_schema(generate_schema(si))
+        + "\ntype Mutation { renamePet(name: String): Pets }"
+        + "\ntype Subscription { petsChanged: Pets }"
+    )
+    assert whole.mutation_type is not None and whole.subscription_type is not None
+
+    sent = schema_of_tables(whole, build_context(si), {"Pets"})
+
+    assert sent.mutation_type is None and sent.subscription_type is None
+    assert set(root_list_types(sent).values()) == {"Pets"}
+
+
 class _SelectorModel:
     """ProvisaLLMClient stand-in: the table selector replies ``selection``; the SQL generator
     answers a statement over pets; ``operations`` records every model role asked."""
