@@ -152,6 +152,7 @@ _REGISTRY_READ = {
     ("federation/query_residency.py", "ensure_resident"): _SAYS,
     ("federation/query_residency.py", "ensure_rows_resident"): _REFUSED_BEFORE_KEPT,
     ("federation/query_residency.py", "pushdown_row_materialize"): _REFUSED_BEFORE_KEPT,
+    ("federation/row_materialize_cdc.py", "handle_row_materialize_cdc"): _SAYS,
     ("federation/registry_view.py", "read_registry"): _SAYS,
     ("federation/registry_view.py", "registered_source"): "gives one entry, for a version",
     ("federation/replica_builds.py", "_model_row"): _SAYS,
