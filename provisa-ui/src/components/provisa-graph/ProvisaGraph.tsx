@@ -778,7 +778,10 @@ function GraphCanvas({
     if (!cy) return;
     const c = cy as unknown as CyInstance;
     const near = (id: string) => (neighbourhood ? neighbourhood(id) : nearOf(c, id));
-    const focus = hover?.kind === "node" ? hover.id : hover ? null : selected;
+    // The node the graph is about is selected as it opens, and reaches most of what is drawn: its
+    // selection is its border alone, and its paths are lit while it is hovered.
+    const picked = selected === opensOn ? null : selected;
+    const focus = hover?.kind === "node" ? hover.id : hover ? null : picked;
     let lit: Neighbourhood | null = null;
     if (focus !== null) lit = near(focus);
     else if (hover) {
@@ -791,7 +794,7 @@ function GraphCanvas({
       };
     }
     markHover(c, selected, lit);
-  }, [selected, hover, neighbourhood, drawnAt]);
+  }, [selected, opensOn, hover, neighbourhood, drawnAt]);
 
   // ── the layered options that move nothing ────────────────────────────────────────────────
   const showOrphans = options?.showOrphans ?? true;
