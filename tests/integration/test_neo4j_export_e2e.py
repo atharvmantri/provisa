@@ -310,8 +310,9 @@ async def test_a_value_has_the_type_neo4j_has_for_it(server, graph):
         )
     ]
     assert _neo4j(
-        "MATCH (n:ExportShops) RETURN toString(n.opened), toString(n.seen), n.name, n.folder"
-    )[0][0] == ["2020-02-29", "2024-05-06T07:08:09.500000000", 'Ann\'s; "best"', _PATH]
+        "MATCH (n:ExportShops) RETURN toString(n.opened), "
+        "n.seen = localdatetime('2024-05-06T07:08:09.5'), n.name, n.folder"
+    )[0][0] == ["2020-02-29", True, 'Ann\'s; "best"', _PATH]
     assert _neo4j(
         "MATCH (n:ExportStop {name: 'North'}) "
         "RETURN valueType(n.days), valueType(n.wait), n.at = datetime('2024-03-01T08:00:00Z')"
