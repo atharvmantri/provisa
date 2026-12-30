@@ -18,30 +18,36 @@ uvicorn's supervisor kills a worker that does not answer its ping in time. The l
 
 from __future__ import annotations
 
-import http.client
 import json
 import os
+import select
 import signal
+import socket
 import time
+import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import pytest
 
+from tests.integration import worker_boot_harness
 from tests.integration.worker_boot_harness import WorkerBoot
 from tests.shipped_launch import worker_healthcheck_s
 
 pytestmark = [pytest.mark.integration]
 
-#: Longer than uvicorn's own 5 s, and than the 5.2 s a collection was seen to take.
+#: Longer than uvicorn's own limit of 5 s: what a full garbage collection of a large graph takes.
 _BUSY_S = 12
+#: Bolt's preamble and four versions; the server answers with the four bytes of the one it picks.
+_BOLT_HELLO = bytes.fromhex("6060b017" + "00000405" + "00000404" + "00000004" + "00000003")
 
 
-@pytest.fixture(scope="module")
-def server():
+@contextmanager
+def _launched() -> Iterator[WorkerBoot]:
     boot = WorkerBoot(
         2,
         pg_host=os.environ.get("PG_HOST", "localhost"),
         pg_port=int(os.environ.get("PG_PORT", "5432")),
-        per_worker_http=True,
         app="tests.busy_worker_main:app",
     )
     boot.create_database()
@@ -53,31 +59,64 @@ def server():
         boot.cleanup()
 
 
-def _ask(connection: http.client.HTTPConnection, path: str) -> dict:
-    connection.request("GET", path)
-    answer = connection.getresponse()
-    body = answer.read()
-    assert answer.status == 200, body
-    return json.loads(body)
+@pytest.fixture(scope="module")
+def server():
+    with _launched() as boot:
+        yield boot
+
+
+def _bolt_clients(boot: WorkerBoot) -> list[socket.socket]:
+    """Connections spread over both workers: each accepts on a socket of its own (REQ-1900)."""
+    clients = []
+    for _ in range(24):
+        client = socket.create_connection(("127.0.0.1", boot.ports["bolt"]), timeout=30)
+        client.sendall(_BOLT_HELLO)
+        assert len(client.recv(4)) == 4
+        clients.append(client)
+    return clients
+
+
+def _lost(clients: list[socket.socket]) -> int:
+    """How many the server closed: nothing was asked on any, so one that is readable has ended."""
+    return len(select.select(clients, [], [], 0)[0])
+
+
+def _hold(boot: WorkerBoot) -> int:
+    """One worker held for ``_BUSY_S``; the worker that answers for it."""
+    url = f"http://127.0.0.1:{boot.ports['http']}/test/hold?seconds={_BUSY_S}"
+    with urllib.request.urlopen(url, timeout=60) as answer:
+        return json.loads(answer.read())["pid"]
 
 
 def test_a_busy_worker_keeps_its_connections(server):
     workers = set(server.worker_pids())
-    kept = [
-        http.client.HTTPConnection("127.0.0.1", server.ports["http"], timeout=60) for _ in range(16)
-    ]
+    clients = _bolt_clients(server)
     try:
-        served = [_ask(c, "/test/hold?seconds=0")["pid"] for c in kept]
-        assert set(served) == workers, "the connections reached one worker only"
-        assert _ask(kept[0], f"/test/hold?seconds={_BUSY_S}")["pid"] == served[0]
+        assert _hold(server) in workers
         time.sleep(2)  # the supervisor asks each worker again
-        # The same connections, each on the worker it was made to.
-        assert [_ask(c, "/test/hold?seconds=0")["pid"] for c in kept] == served
+        assert _lost(clients) == 0
     finally:
-        for c in kept:
-            c.close()
+        for client in clients:
+            client.close()
     assert set(server.worker_pids()) == workers
     assert "died" not in server.log_text()
+
+
+def test_uvicorns_own_limit_kills_the_same_worker(monkeypatch):
+    """What the shipped limit is for: at 5 s its request fails and its other clients are cut off."""
+    monkeypatch.setattr(worker_boot_harness, "WORKER_HEALTHCHECK_S", 5)
+    with _launched() as boot:
+        before = boot.log_text().count("] died")
+        clients = _bolt_clients(boot)
+        try:
+            with pytest.raises(OSError):
+                _hold(boot)
+            time.sleep(2)
+            assert 0 < _lost(clients) < len(clients)
+        finally:
+            for client in clients:
+                client.close()
+        assert boot.log_text().count("] died") == before + 1
 
 
 def test_a_stuck_worker_is_replaced(server):
