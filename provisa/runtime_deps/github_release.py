@@ -120,13 +120,20 @@ class ReleaseAsset:
         return cls(f"{owner}/{repo}", unquote(tag), unquote(name))
 
 
+def _token() -> str | None:
+    """``GITHUB_TOKEN`` when it is set, given to central redaction where it is read (REQ-2087)."""
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        note_live_credential("env:GITHUB_TOKEN", token, platform=True)
+    return token
+
+
 def _headers(accept: str, url: str) -> dict[str, str]:
     """A request's headers to ``url``, an address the API may have answered: ``GITHUB_TOKEN`` is
     sent to the API alone."""
     headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28"}
-    token = os.environ.get("GITHUB_TOKEN")
+    token = _token()
     if token:
-        note_live_credential("env:GITHUB_TOKEN", token, platform=True)
         headers["Authorization"] = f"Bearer {token}"
     return headers_for(API, url, headers)
 
@@ -135,7 +142,7 @@ def _refused(response: httpx.Response, asked: str, what: str) -> ReleaseAssetHTT
     """The refusal of the request for ``asked``, which may have been redirected from there."""
     # Without its query: a signed asset URL's query is its credential.
     url = str(response.request.url.copy_with(query=None))
-    signed = {"Authorization": ""} if os.environ.get("GITHUB_TOKEN") else {}
+    signed = {"Authorization": ""} if _token() else {}
     kept = withheld(API, asked, signed, response.status_code, fixed=True)
     return ReleaseAssetHTTPError(
         f"{what}: {url} answered HTTP {response.status_code}" + (f"; {kept}" if kept else ""),
