@@ -49,8 +49,8 @@ pub mod sessions;
 pub use answer::{Answer, Outcome};
 #[cfg(unix)]
 pub use crate::core::{
-    param, Cancel, CellEncoder, CellWriting, Client, Connection, Connections, Encoder, Fault, FileRead, Hold, Judges, Part, Pending, Recorder, Replica, Run, Said, Started, Statements,
-    Teller, Thrown, Untold, Unwritten, Why, Writing,
+    param, Cancel, Client, Connection, Connections, Encoder, Fault, FileStatements, Hold, Judges, Part, Pending, PgStatements, Ready,
+    Recorder, Replica, Rows, Run, Said, Started, Statements, Teller, Texts, Thrown, Untold, Unwritten, Why, Writing,
 };
 #[cfg(unix)]
 pub use front::{

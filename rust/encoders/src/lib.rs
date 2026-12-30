@@ -51,6 +51,8 @@ fn encoders(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_encoder(m, "grpc", grpc.downcast_into::<PyModule>()?)?;
     // REQ-2404: the compiled operations (rust/ops), one submodule each.
     let operation = |name: &str| m.name().map(|parent| format!("{parent}.{name}"));
+    // REQ-2194: every row Bolt answers.
+    add_encoder(m, "packstream", packstream_encoder::python::module(py, &operation("packstream")?)?)?;
     add_encoder(m, "token", ops_token::python::module(py, &operation("token")?)?)?;
     add_encoder(m, "plans", ops_plans::python::module(py, &operation("plans")?)?)?;
     add_encoder(m, "bind", ops_bind::python::module(py, &operation("bind")?)?)?;
