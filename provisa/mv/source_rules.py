@@ -101,6 +101,8 @@ class Stored:
     #: Those of them that adopt an entity's golden records: what feeds a column of one is said by
     #: its entity too (REQ-2281).
     golden: set[int] = field(default_factory=set)
+    #: Those of them that name a region (REQ-1921).
+    homed: set[int] = field(default_factory=set)
 
     def recorded(self, table_id: int) -> bool:
         """Whether view ``table_id`` was given rules of its own."""
@@ -159,6 +161,7 @@ async def stored_rules(conn: "Connection") -> Stored:
         out.ruled_alone = {row["id"] for row in held if not stored_alone(row, *applied)}
         out.defined = {row["id"]: Defined.of(row) for row in held}
         out.golden = {row["id"] for row in held if row["golden_record"] is not None}
+        out.homed = {row["id"] for row in held if row["region"] is not None}
     rows = await conn.execute_core(
         select(
             table_columns.c.table_id,
@@ -207,7 +210,10 @@ async def copy_source_rules(
     where its definition changed, those of the sources it gains. ``before``: :func:`stored_rules`
     as the registration began. ``only``: the one table registered. ``declared``: those of a
     configuration loaded, which makes each view it declares that has no rules of its own yet, and
-    of one that has them changes what its file states otherwise than it did before."""
+    of one that has them changes what its file states otherwise than it did before. A view a
+    configuration homes in a region keeps the readers it names: what is read of that region's
+    copy is its author's to say (REQ-1921). One saved in the admin does not, as it starts in the
+    region its author is connected to, chosen or not."""
     from provisa.core.repositories import table as table_repo
     from provisa.entities.reading import one_reading
 
@@ -237,7 +243,8 @@ async def copy_source_rules(
             stated = {"masks": _bare(held.masks), "readers": held.readers}
             record = was[name].record if own and name in was else None
             if record is None:
-                due.setdefault(table_id, {})[name] = _Due(stated, None)
+                named = declared is not None and table_id in now.homed
+                due.setdefault(table_id, {})[name] = _Due(stated, None, readers_named=named)
                 continue
             if redefined:
                 newly = declared is not None and stated["masks"] != record["stated"]["masks"]
@@ -378,6 +385,9 @@ class _Due(NamedTuple):
     earlier: Defined | None
     #: Whether a configuration states masks for it that it did not before.
     newly: bool = False
+    #: Whether its readers are those a configuration names for a view of a region: its sources'
+    #: role restrictions are then not taken from them.
+    readers_named: bool = False
 
 
 @dataclass
@@ -476,13 +486,12 @@ class _Copier:
                 await self.settle(source)
             given = {s: m for s in sorted(sources) if (m := self._masks(s)) is not None}
             masks, hidden = self._given(column, list(given.values()), carried, due)
+            restricted = {} if due.readers_named else {s: self._hidden(s) for s in sources}
             readers = hidden_roles_removed(
-                column["visible_to"],
-                hidden.union(*(self._hidden(s) for s in sources)),
-                self.chains,
+                column["visible_to"], hidden.union(*restricted.values()), self.chains
             )
             masking = [s for s in given if given[s].masks]
-            hiding = [s for s in sorted(sources) if self._hidden(s) or (hidden and s in masking)]
+            hiding = [s for s in sorted(sources) if restricted.get(s) or (hidden and s in masking)]
             masked, narrowed = masks != _bare(column["masks"]), readers != column["visible_to"]
             values = {
                 "masks": await self._stamped(table_id, column, masks),
