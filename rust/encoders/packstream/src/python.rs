@@ -419,32 +419,19 @@ const ADDRESS: i64 = 869;
 const NETWORK: i64 = 650;
 
 /// An address or a network as the text of the `ipaddress` value a row holds: PostgreSQL's, but for
-/// an IPv4 address at the end of an IPv6 one, which is two more groups of it, and for a network
-/// inside an array, whose length the cell leaves off when it is whole.
+/// an IPv4 address at the end of an IPv6 one that is not mapped to it (`::ffff:`), which is two more
+/// groups, and for a network inside an array, whose length the cell leaves off when it is whole.
 fn address(p: &mut P<'static>, network: bool) {
     let P::Str(text) = p else { return };
     let text = std::str::from_utf8(text).expect("PostgreSQL's text of an address is ASCII");
     let (at, length) = text.split_once('/').map_or((text, None), |(at, length)| (at, Some(length)));
     let sixth = at.contains(':');
-    let mut said = if sixth && at.contains('.') { groups(at.parse().expect("an IPv6 address")) } else { at.to_string() };
+    let mut said = if sixth && at.contains('.') { at.parse::<std::net::Ipv6Addr>().expect("an IPv6 address").to_string() } else { at.to_string() };
     if let Some(length) = length.or(network.then_some(if sixth { "128" } else { "32" })) {
         said.push('/');
         said.push_str(length);
     }
     *p = P::owned_str(said);
-}
-
-/// An IPv6 address in groups of hexadecimal digits, the first of its longest runs of zeros left out.
-fn groups(at: std::net::Ipv6Addr) -> String {
-    let all = at.segments();
-    let run = |from: usize| all[from..].iter().take_while(|group| **group == 0).count();
-    // The last of equals is the one `max_by_key` gives.
-    let from = (0..all.len()).rev().max_by_key(|from| run(*from)).expect("eight groups");
-    let written = |of: &[u16]| of.iter().map(|group| format!("{group:x}")).collect::<Vec<_>>().join(":");
-    match run(from) {
-        0 | 1 => written(&all),
-        left_out => format!("{}::{}", written(&all[..from]), written(&all[from + left_out..])),
-    }
 }
 
 fn given(source: Source) -> Result<Vec<Given>, encoder_cells::pyval::Error> {

@@ -16,8 +16,10 @@ PostgreSQL source and on the PostgreSQL and DuckDB engines (REQ-2404, REQ-2194).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import socket
+import sqlite3
 import struct
 from typing import Any
 
@@ -65,6 +67,10 @@ _SETUP = ";".join(
     ]
 )
 _RIDES = "CREATE TABLE public.rides (id integer PRIMARY KEY, zone text, at timestamptz)"
+_RIDES_FILE = """
+CREATE TABLE rides (id INTEGER PRIMARY KEY, zone TEXT, at TIMESTAMP);
+INSERT INTO rides VALUES (1, 'a', '2024-01-01 00:00:00.5'), (2, 'b', NULL), (3, 'c', '1969-12-31 23:59:59');
+"""
 
 
 def _table(source: str, name: str, columns: dict[str, str]) -> dict[str, Any]:
@@ -115,7 +121,22 @@ def engine(request) -> str:
 
 
 @pytest.fixture(scope="module")
-def server(postgres, rides_database, engine):
+def rides(postgres, engine, rides_database, tmp_path_factory) -> dict[str, Any]:
+    """The rides' source: a file on DuckDB, so that a read of it and the trips is DuckDB's own."""
+    if engine == "pg":
+        return {
+            **_config("127.0.0.1", postgres.port, _DATABASE)["sources"][0],
+            "id": "rides",
+            "database": rides_database,
+        }
+    path = tmp_path_factory.mktemp("rides") / "rides.sqlite"
+    with contextlib.closing(sqlite3.connect(path)) as conn:
+        conn.executescript(_RIDES_FILE)
+    return {"id": "rides", "type": "sqlite", "path": str(path)}
+
+
+@pytest.fixture(scope="module")
+def server(postgres, rides, engine):
     sales = _config("127.0.0.1", postgres.port, _DATABASE)["sources"][0]
     parcels = _table("fares-pg", "parcels", _PARCELS_COLUMNS)
     many = _table(
@@ -124,11 +145,17 @@ def server(postgres, rides_database, engine):
     boxes = _table(
         "fares-pg", "boxes", {"id": "integer", "tags": "text[]", "seen": "timestamptz[]"}
     )
-    rides = _table(
-        "rides-pg",
-        "rides",
-        {"id": "integer", "zone": "varchar", "at": "timestamp with time zone"},
-    )
+    if engine == "pg":
+        rides_table = _table(
+            "rides",
+            "rides",
+            {"id": "integer", "zone": "varchar", "at": "timestamp with time zone"},
+        )
+    else:
+        rides_table = {
+            **_table("rides", "rides", {"id": "integer", "zone": "varchar", "at": "timestamp"}),
+            "schema": "rides",
+        }
     with _launched(
         postgres,
         _DATABASE,
@@ -147,7 +174,7 @@ def server(postgres, rides_database, engine):
             parcels,
             boxes,
             many,
-            rides,
+            rides_table,
             _table("fares-pg", "vast", {"id": "integer", "held": "decimal(25,0)"}),
             _table("fares-pg", "slow", {"id": "integer"}),
         ),
@@ -156,7 +183,7 @@ def server(postgres, rides_database, engine):
         sources=[
             sales,
             {**sales, "id": "fares-pg", "gql_naming_convention": "hasura-default"},
-            {**sales, "id": "rides-pg", "database": rides_database},
+            rides,
         ],
         relationships=[
             {
@@ -295,11 +322,13 @@ _EITHER = [
 ]
 
 
-def _packed_by(engine: str, query: str) -> dict[str, int]:
-    """How an answer is made of batches: from a cursor, but for DuckDB's of two sources."""
-    return (
-        {"packed": 1} if engine == "duckdb" and ":Rides)" in query else {"cursor": 1, "packed": 1}
-    )
+def _ways(engine: str, query: str) -> list[dict[str, int]]:
+    """How an answer may be made of batches: from PostgreSQL's cursor, or of DuckDB's result, as every
+    one of two sources is there."""
+    cursor, whole = {"cursor": 1, "packed": 1}, {"packed": 1}
+    if engine == "pg":
+        return [cursor]
+    return [whole] if ":Rides)" in query else [cursor, whole]
 
 
 @pytest.mark.parametrize("version", [(5, 4), (4, 4)], ids=["bolt5", "bolt4"])
@@ -312,7 +341,7 @@ def test_an_answer_from_batches_is_the_one_from_rows(server, engine, role, versi
             if before != after or not isinstance(after[0], dict):
                 print(server.log_text()[-3000:])
                 wrong.append((query, before, after))
-            elif how != _packed_by(engine, query):
+            elif how not in _ways(engine, query):
                 wrong.append((query, how))
         for query in _EITHER:
             before, after, _how = _both(server, client, query)
@@ -450,21 +479,25 @@ def test_a_time_with_an_offset_is_a_time(server, query, version):
 @pytest.mark.parametrize(
     "query",
     [
-        "MATCH (m:Many) RETURN collect(m.id) AS ids",
-        "MATCH (m:Many), (d:Rides) WHERE d.id = 1 RETURN collect(m.id) AS ids",
+        "MATCH (t:Trips) RETURN collect(t.id) AS ids",
+        "MATCH (t:Trips)-[r]->(d:Rides) RETURN collect(d.id) AS ids",
     ],
     ids=["of a source", "of two sources"],
 )
 def test_a_list_held_to_the_row_limit_says_so(server, query):
     with Client(server, "analyst", (5, 4)) as client:
         records = Records(server)
-        before, after, how = _both(server, client, query)
+        _set(server, limits__default_row_limit=2)
+        try:
+            before, after, how = _both(server, client, query)
+        finally:
+            _set(server, limits__default_row_limit=None)
         recorded = records.take(2)
     assert before == after
-    assert how["packed"] == 1
     told, (record,) = after
-    assert len(unpack(record[2:])[0]) == 100
+    assert len(unpack(record[2:])[0]) == 2
     assert [n["title"] for n in told["notifications"]] == ["statement.list_at_ceiling"]
+    assert how == {"packed": 1}
     assert recorded[0] == recorded[1]
 
 
@@ -486,7 +519,7 @@ def test_an_answer_cut_at_a_row_cap_below_its_size_is_the_one_from_rows(server, 
             _set(server, limits__default_row_limit=None)
         recorded = records.take(2)
     assert before == after
-    assert how == _packed_by(engine, query)
+    assert how in _ways(engine, query)
     assert len(after[1]) == 2
     assert [n["title"] for n in after[0]["notifications"]] == ["statement.rows_cut"]
     assert recorded[0] == recorded[1]

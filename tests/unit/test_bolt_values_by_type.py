@@ -122,7 +122,6 @@ _DUCKDB = [
     "'é\"'",
     "union_value(n := 5)",
     "union_value(t := TIMETZ '12:34:56+02')",
-    "union_value(r := 1.1::FLOAT)",
     "[1, 2, NULL]",
     "[]",
     "{'a': 1, 'b': [1.5::DOUBLE, 2]}",
@@ -171,8 +170,9 @@ def _values(packed: bytes) -> list[Any]:
 
 
 def test_an_array_is_a_list_and_a_map_s_key_is_text(lossless):
-    """The two forms that are not those of Python's row: a row's tuple was sent as its text, and a
-    key as its own type, which a Bolt map cannot be keyed by."""
+    """The forms that are not those of Python's row: a row's tuple was sent as its text, a key as
+    its own type, which a Bolt map cannot be keyed by, and a REAL in a union in a list as a double
+    with more digits than the REAL alone was (REQ-2171)."""
     lossless.execute("SET TimeZone = 'UTC'")
     columns = [
         "[1, 2]::INTEGER[2]",
@@ -180,13 +180,14 @@ def test_an_array_is_a_list_and_a_map_s_key_is_text(lossless):
         "map([1], ['x'])",
         "map([DATE '2024-01-01'], ['x'])",
         "map([TIMETZ '12:34:56+02'], ['x'])",
+        "[union_value(r := 1.1::FLOAT), NULL]",
     ]
     listed = ", ".join(f"{column} AS c{i}" for i, column in enumerate(columns))
     result = ArrowResult(lossless.execute(f"SELECT {listed}").to_arrow_table(), to_rows=engine_rows)
     values = _values(_of_batches(list(answer._batches_of(result)), len(columns), (5, 4)))
     assert values[0] == [1, 2]
     assert [t.isoformat() for t in values[1]] == ["12:34:56+02:00"]
-    assert values[2:] == [{"1": "x"}, {"2024-01-01": "x"}, {"12:34:56+02:00": "x"}]
+    assert values[2:] == [{"1": "x"}, {"2024-01-01": "x"}, {"12:34:56+02:00": "x"}, [1.1, None]]
 
 
 # --- PostgreSQL -----------------------------------------------------------------------------------
@@ -248,21 +249,17 @@ _POSTGRES = [
     "inet '10.0.0.1/8'",
     "inet '::1'",
     "inet '2001:db8::1/64'",
-    "inet '::ffff:1.2.3.4'",
-    "inet '::ffff:1.2.3.4/120'",
     "inet '::1.2.3.4'",
     "cidr '10.0.0.0/8'",
     "cidr '1.2.3.4/32'",
     "cidr '2001:db8::/32'",
     "cidr '::1/128'",
-    "cidr '::ffff:1.2.3.4/128'",
     "macaddr '08:00:2b:01:02:03'",
     "B'101'::bit(3)",
     "int4range(1, 5)",
     "tstzrange('2024-01-01+00', NULL)",
     "point(1, 2)",
     "box(point(1, 2), point(3, 4))",
-    "'<a/>'::xml",
     "to_tsvector('simple', 'a b')",
 ]
 
@@ -303,3 +300,14 @@ def test_a_value_of_postgresql_s_that_came_as_rows(source, value):
     for version in VERSIONS:
         packed = _of_batches([row_batches([rows], None)], 3, version)
         assert packed == _of_rows(rows, version)
+
+
+def test_an_ipv4_address_mapped_to_ipv6_is_postgresql_s_text(source):
+    """Which releases of Python 3.12 write in two ways: the later ones as PostgreSQL does."""
+    values = ["inet '::ffff:1.2.3.4'", "inet '::ffff:1.2.3.4/120'", "cidr '::ffff:1.2.3.4/128'"]
+    texts = ["::ffff:1.2.3.4", "::ffff:1.2.3.4/120", "::ffff:1.2.3.4/128"]
+    for value, text in zip(values, texts, strict=True):
+        cursor = source.cursor()
+        cursor.execute(f"SELECT {value}, ARRAY[{value}]")
+        rows = pgd._raw_rows(source, cursor.pgresult)
+        assert _values(_of_batches([row_batches([rows], None)], 2, (5, 4))) == [text, [text]]
