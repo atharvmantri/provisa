@@ -143,8 +143,8 @@ def _download(pin: Pin, name: str, dest: Path) -> str:
 
 def fetch(pin: Pin, platform: str, dest: Path) -> tuple[Path, Path]:
     """Download ``platform``'s build of ``pin`` from its release into ``dest`` and check it against
-    the release's ``.sha256``; return (the extension, the trust anchor). The CI mirror alone reads
-    the release: a checkout and an install take the build from provisa-duckdb-ext (:func:`from_wheel`)."""
+    the release's ``.sha256``; return (the extension, the trust anchor). CI alone reads the
+    release (the mirror, scripts/ci/stage_patched_extensions.py): a checkout and an install take the build from provisa-duckdb-ext (:func:`from_wheel`)."""
     dest.mkdir(parents=True, exist_ok=True)
     archive = dest / pin.asset(platform)
     found = _download(pin, archive.name, archive)

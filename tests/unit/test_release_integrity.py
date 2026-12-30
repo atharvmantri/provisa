@@ -845,8 +845,7 @@ def test_the_extension_wheels_are_attached_and_published_to_pypi():
     """provisa-duckdb-ext and provisa-pg-ext are release assets and PyPI packages: each workflow
     attaches its wheels under the publish input from a job holding no id-token. provisa-pg-ext goes
     to PyPI from its own workflow; provisa-duckdb-ext's workflow is also a reusable one (the release
-    calls it), so the orchestrator uploads the wheels the release's own run built. Its one upload
-    of its own is a dispatch's, under the pypi input, which a release's call does not have.
+    calls it), so the orchestrator uploads the wheels the release's own run built.
 
     REQ-898 (amended 2026-12-07): provisa-pg-ext ships one wheel per platform per PostgreSQL major,
     provisa-pg-ext for 16 and provisa-pg-ext-pg<major> for each other major. The draft gets, and
@@ -863,10 +862,11 @@ def test_the_extension_wheels_are_attached_and_published_to_pypi():
         assert len(attach) == 1 and attach[0]["if"] == "inputs.publish", name
         attached = {f for f in attach[0]["with"]["files"].split() if f.endswith(".whl")}
         assert attached == wheels, (name, attached)
-    duckdb = _load("build-duckdb-extensions.yml")
-    uploads = [job for job in duckdb["jobs"].values() if "pypi-publish" in str(job)]
-    assert len(uploads) == 1 and "inputs.pypi == true" in uploads[0]["if"]
-    assert "pypi" not in duckdb[True]["workflow_call"]["inputs"]
+    duckdb = (_ROOT / ".github" / "workflows" / "build-duckdb-extensions.yml").read_text()
+    for line in duckdb.splitlines():
+        if not line.lstrip().startswith("#"):
+            assert "pypi-publish" not in line, line
+    assert "workflow_call" in _load("build-duckdb-extensions.yml")[True]
     assert "provisa-duckdb-ext-wheels" in str(_load("build-dmg.yml")["jobs"]["publish-pypi"])
     # REQ-1989: built once, in the dry run. The cut starts no DuckDB extension build on the tag,
     # and build-pg-extensions.yml there publishes its dry run's wheels, building nothing

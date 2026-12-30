@@ -16,11 +16,6 @@ inputs:
   sync:
     description: Run `uv sync`. False installs uv alone (a job that only calls `uv build`/`uvx`).
     default: "true"
-  stage:
-    description: >-
-      Stage the DuckDB extensions for the synced environment. False for the jobs that build them,
-      which run before the package index has them.
-    default: "true"
 runs:
   using: composite
   steps:
@@ -73,24 +68,27 @@ runs:
     # REQ-294: the runtime never installs a DuckDB extension, so a checkout stages them first.
     - name: Restore DuckDB extensions
       id: duckdb-ext
-      if: inputs.sync == 'true' && inputs.stage == 'true'
+      if: inputs.sync == 'true'
       uses: actions/cache/restore@v4
       with:
         path: ~/.duckdb/extensions
         key: duckdb-ext-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock') }}
 
-    # The stager takes the patched extensions from their pinned provisa-duckdb-ext part on the
-    # package index (pip) and the rest from DuckDB's repositories; it reads no GitHub release.
+    # The patched extensions come from the release their pin names, so a commit that moves the pin is
+    # tested before a release puts its provisa-duckdb-ext on the package index; the stager then
+    # finds them staged and takes the rest from DuckDB's repositories.
     # Every stager step keeps the job's token (tests/unit/test_workflow_release_asset_token.py).
     - name: Stage DuckDB extensions
-      if: inputs.sync == 'true' && inputs.stage == 'true'
+      if: inputs.sync == 'true'
       shell: bash
       env:
         GITHUB_TOKEN: ${{ github.token }}
-      run: uv run --no-sync python scripts/stage_duckdb_extensions.py
+      run: |
+        uv run --no-sync python scripts/ci/stage_patched_extensions.py
+        uv run --no-sync python scripts/stage_duckdb_extensions.py
 
     - name: Cache DuckDB extensions
-      if: github.ref_type != 'tag' && inputs.sync == 'true' && inputs.stage == 'true' && steps.duckdb-ext.outputs.cache-hit != 'true'
+      if: github.ref_type != 'tag' && inputs.sync == 'true' && steps.duckdb-ext.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: ~/.duckdb/extensions

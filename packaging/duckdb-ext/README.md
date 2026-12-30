@@ -33,9 +33,10 @@ attached catalog in a statement can run COPY on the transaction's connection at 
 "lost synchronization with server". The patch goes when a DuckDB release ships a duckdb-postgres
 commit that contains the fix. It is loaded with `LOAD postgres_scanner FROM provisa`.
 
-A new DuckDB needs a new release of this package on PyPI before a checkout or a CI job can stage it.
-Dispatch `build-duckdb-extensions.yml` on the branch that moves the pin with `pypi` set, and with
-`patched_extensions` set where `postgres_scanner/pin.json` or a patch changed.
+A branch that moves `postgres_scanner/pin.json` or a patch needs its build before CI can test it:
+dispatch `build-duckdb-extensions.yml` on the branch with `patched_extensions` set, which publishes
+the release the pin names. CI reads that release (`scripts/ci/stage_patched_extensions.py`). A
+checkout and an install read this package from PyPI, where a Provisa release uploads it.
 
 On DuckDB 2.0 the `crypto` extension is published by Query.Farm in its own extension repository
 (`query_farm`, prefix `https://duckdb-extensions.query.farm`), not in DuckDB's. It is mirrored here

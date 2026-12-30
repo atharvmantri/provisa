@@ -57,14 +57,14 @@ HEADROOM_BYTES = 2 * 1000 * 1000
 #: The extensions of each version part, part 1 first (provisa.federation.duckdb_extensions.
 #: EXT_PACKAGE_PARTS is their count; tests/unit/test_duckdb_ext_collect.py holds the two equal, and
 #: tests/unit/test_mirror_duckdb_extensions.py that every community extension the connectors declare
-#: is here). gsheets has no DuckDB 2.0 build (REQ-1998), so no part names it; mongo has none for 2.0.1,
-#: and its part names it for the release that has one again. Measured for DuckDB 2.0.1 (compressed,
+#: is here). gsheets has no DuckDB 2.0 build (REQ-1998) and mongo none for 2.0.1, so no part names
+#: them (provisa.federation.duckdb_extensions.NO_BUILD_FROM). Measured for DuckDB 2.0.1 (compressed,
 #: largest platform linux_amd64): 78.3, 68.1, 67.3 and 37.6 MB. A part that passes its budget stops the build, by name, as does a mirrored
 #: extension no part names.
 PARTS: tuple[tuple[str, ...], ...] = (
     ("crypto", "mssql", "snowflake", "bigquery"),
     # Beside postgres_scanner, the Rust driver (driver_extension.py): one trust anchor knows both.
-    ("mongo", "airport", "firebird", "provisa_driver", "postgres_scanner"),
+    ("airport", "firebird", "provisa_driver", "postgres_scanner"),
     # DuckDB's own (provisa.federation.duckdb_extensions.CORE_EXTENSIONS).
     ("delta", "iceberg", "avro", "azure", "httpfs"),
     ("sqlite_scanner", "vss", "inet"),

@@ -36,7 +36,7 @@ def test_every_community_extension_the_duckdb_engine_loads_is_mirrored():
         if getattr(c, "extension", None) and getattr(c, "install_from_community", False)
     }
     assert listed == sorted(community)
-    assert {"snowflake", "mssql", "bigquery", "mongo", "firebird"} <= set(listed)
+    assert {"snowflake", "mssql", "bigquery", "firebird"} <= set(listed)
 
 
 def test_the_core_extensions_are_mirrored_from_duckdbs_core_repository():
@@ -98,6 +98,8 @@ def test_the_wheel_fill_order_names_crypto_and_every_mirrored_community_extensio
     # gsheets has no DuckDB 2.0 build (REQ-1998: the engine no longer attaches it, a sheet lands
     # through the Sheets API), and the wheel pins DuckDB 2.0, so there is nothing to mirror.
     assert "gsheets" not in collect.PRIORITY
+    # Nor is there a mongo build for 2.0.1: a MongoDB source lands through Provisa's reader.
+    assert "mongo" not in collect.PRIORITY
 
 
 class _FakeResult:
