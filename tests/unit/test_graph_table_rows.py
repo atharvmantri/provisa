@@ -565,6 +565,7 @@ async def test_the_gate_on_what_a_view_reads_is_asked_of_the_joins(serve, monkey
     """REQ-1531: the gate reads the tables a definition names, and a GRAPH_TABLE names none."""
     from provisa.api.admin import capabilities, domain_guard, schema_mutation_ops
     from provisa.api.admin.types import TableInput
+    from provisa.api.app import state
 
     serve()
     asked: list[set[str]] = []
@@ -590,7 +591,7 @@ async def test_the_gate_on_what_a_view_reads_is_asked_of_the_joins(serve, monkey
 
     monkeypatch.setattr(domain_guard, "require_view_within_domains", gate)
     monkeypatch.setattr(schema_mutation_ops, "_queue_creation_request", queue)
-    monkeypatch.setattr(schema_mutation_ops, "_get_pool", AsyncMock(return_value=_Pool()))
+    monkeypatch.setattr(state, "model_db", _Pool())
     monkeypatch.setattr(capabilities, "_identity_from_info", lambda _info: SimpleNamespace())
     monkeypatch.setattr(capabilities, "_resolved_capabilities", lambda _i, _s: {"create_view"})
     monkeypatch.setattr(capabilities, "no_rights_asked", lambda _info: False)
