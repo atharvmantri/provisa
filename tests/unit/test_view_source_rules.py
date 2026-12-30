@@ -773,3 +773,86 @@ async def test_a_golden_record_its_owner_edited_is_given_the_rules_of_a_source_g
     await _owner_opens(conn, "golden_animal")
     await adopt(edited)
     assert set(map(str, (await _held(conn, "golden_animal")).values())) == {str(([], BOTH))}
+
+
+def _with_party(*views: dict, declared: bool = True) -> dict[str, Any]:
+    """A file declaring entity party, named by the customers' full name, which reader reads
+    masked, with ``views`` over it; without ``declared``, the term alone and no entity."""
+    customers = _table(
+        "customers",
+        _column("id", data_type="integer", is_primary_key=True),
+        _column("full_name", _masked(PARTIAL)),
+        class_term="customer",
+    )
+    name = {"table": "customers", "column": "full_name", "role": "name", "term": "customer"}
+    party = {"name": "party", "definition": "Someone we deal with", "domains": ["entities"]}
+    customer = {
+        "name": "customer",
+        "definition": "A party who buys from us",
+        "domains": ["sales"],
+        "edges": [{"to": "party", "rel_type": "KIND_OF"}],
+    }
+    entity = {"entity": {"groundings": [name]}} if declared else {}
+    return _raw([customers, *views], [], glossary_terms=[customer, {**party, **entity}])
+
+
+def _over_party(name: str, sql: str, *columns: str, **more: Any) -> dict:
+    made = {"source_id": DERIVED_SOURCE_ID, "schema": "views", "view_sql": sql}
+    return {**_table(name, *map(_column, columns)), **made, "materialize": True, **more}
+
+
+def _golden_party(edit: str = "") -> dict:
+    from provisa.entities import golden
+
+    sql = golden.record_sql("party", []) + edit
+    return _over_party(
+        "golden_party", sql, *golden.column_names([]), golden_record={"entity": "party"}
+    )
+
+
+async def _entity_table(conn, view) -> int:
+    of = select(registered_tables.c.id).where(registered_tables.c.table_name == view.table_name)
+    return (await conn.execute_core(of)).scalar_one()
+
+
+async def test_a_view_over_an_entity_the_same_file_declares_starts_with_its_masks(conn):
+    """REQ-2281: a file declares an entity and what reads its hub together, and the first load of
+    it is the one that gives the view its rules."""
+    view = _over_party("names", "SELECT display_name FROM entities.party", "display_name")
+    await _load(conn, _with_party(view))
+    assert await _reads(conn, "names", "display_name", "reader") == "a***"
+    assert await _reads(conn, "names", "display_name", "steward") == "abc"
+
+
+@pytest.mark.parametrize("edit", ["", " AND h.display_name <> 'Rex'"])
+async def test_a_golden_record_loaded_with_its_entity_starts_with_its_masks_and_no_later_one(
+    conn, edit
+):
+    """REQ-1922, REQ-2281: the entity's own tables are among what it was given the rules of, so a
+    mask a steward sets on one since does not follow when the file is loaded again."""
+    from provisa.core import model_change
+    from provisa.core.repositories import table as table_repo
+    from provisa.entities.served import hub_table
+
+    raw = _with_party(_golden_party(edit))
+    await _load(conn, raw)
+    first = await _held(conn, "golden_party")
+    assert await _reads(conn, "golden_party", "display_name", "reader") != "abc"
+    assert await _reads(conn, "golden_party", "display_name", "steward") == "abc"
+    hub = await _entity_table(conn, hub_table("party"))
+    async with model_change.scope("test"):
+        await table_repo.update_column_values(
+            conn, hub, "display_name", {"masks": _masked(PARTIAL, "steward")}
+        )
+    await _load(conn, raw)
+    assert await _held(conn, "golden_party") == first
+
+
+async def test_a_golden_record_of_an_entity_not_in_service_is_given_none(conn):
+    """REQ-2281: no table holds its values, so there is nothing to give it the rules of."""
+    await _load(conn, _with_party(_golden_party(), declared=False))
+    held = await _held(conn, "golden_party")
+    assert held and set(map(str, held.values())) == {str(([], BOTH))}
+    # Its entity declared, it gains what feeds it.
+    await _load(conn, _with_party(_golden_party()))
+    assert await _reads(conn, "golden_party", "display_name", "reader") == "a***"
