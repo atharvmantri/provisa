@@ -279,6 +279,25 @@ def _mark(item: exp.Expr) -> exp.Expr:
     return item.transform(marked)
 
 
+def whole_numbers(tree: exp.Expr, columns: frozenset[str]) -> frozenset[str]:
+    """The columns of ``columns`` (:attr:`Put.columns`) each of whose values is one node's number:
+    a surface that says a column's type before it has read a node tells them by it."""
+    found = set()
+    for select in _parts(tree):
+        for item in select.expressions:
+            value = item.unalias()
+            while isinstance(value, exp.Paren):
+                value = value.this
+            if (
+                item.alias_or_name in columns
+                and isinstance(value, exp.DPipe)
+                and isinstance(value.this, exp.Literal)
+                and value.this.this == MARK
+            ):
+                found.add(item.alias_or_name)
+    return frozenset(found)
+
+
 def _in_columns(tree: exp.Expr) -> tuple[set[str], set[str]]:
     """The returned columns whose ids are only held (:func:`_held_only`) in every branch, and
     those that are a node's id, or carry one a WITH gave, in every branch."""
@@ -955,7 +974,7 @@ async def rows(tree: exp.Expr, values: list[Any], role: str, state: Any) -> list
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route_compiled
 
     plan = await _govern_and_route_compiled(
-        entry_statement(tree, [bindable(v) for v in values]),
+        entry_statement(tree, [bindable(v) for v in values], cypher=True),
         role,
         state=state,
         cache_hint=NO_CACHE_HINT,

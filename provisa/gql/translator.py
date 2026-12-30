@@ -118,6 +118,7 @@ from provisa.core.builtin_commands import json_outputs, path_outputs
 from provisa.gql.given_lists import inline_given_lists
 from provisa.gql.left_out import leave_out
 from provisa.gql.mistakes import refuse_unserved_ends, unknown_label
+from provisa.gql.parameter_conditions import with_parameters
 from provisa.gql.translator_types import (
     AS_NODE,
     AS_NODE_ITEMS,
@@ -3112,7 +3113,19 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         return self._lower_where(where)
 
     def _lower_where(self, where: WhereClause) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        return self._lower_expr(where.expression).transform(_timestamp_literal)
+        condition = with_parameters(where.expression, self.shared_parameter)
+        return self._lower_expr(condition).transform(_timestamp_literal)
+
+    def shared_parameter(self, var: str, name: str) -> Any:  # REQ-2518
+        """The parameter (``ParameterFact``) ``var.name`` names beside a result column; None where
+        it names no such one. A condition gives it a value where this statement reads the node's
+        table: rows a WITH carries, and an outer statement's, were read already."""
+        alias_nm = self._var_table.get(var)
+        nm = None if alias_nm is None else alias_nm[1]
+        if nm is None or var in self._cte_sources or var in self._lateral_bound:
+            return None
+        shared = nm.shared_parameter(name)
+        return None if shared is None else shared[1]
 
     def _row_count(self, value: int | CypherExpr, clause: str) -> int | exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """SKIP's or LIMIT's count as SQL: a whole number written, or an expression that reads no
