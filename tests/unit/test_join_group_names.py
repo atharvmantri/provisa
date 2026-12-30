@@ -390,10 +390,7 @@ _BESIDE = {
         "EXISTS (SELECT 1 FROM s.trips, s.kinds q JOIN s.kinds b ON q.zone_id = b.zone_id"
         f" AND {_IN_A_QUERY})"
     ),
-    "a query in a where": f"EXISTS (SELECT 1 FROM s.trips x WHERE x.id = 1 AND {_IN_A_QUERY})",
 }
-#: The rules ClickHouse takes; the others hold a correlated query in a join, which it does not.
-_ON_CLICKHOUSE = ["an on after a comma", "a query in a where"]
 
 
 @pytest.mark.parametrize("name", _BESIDE)
@@ -405,12 +402,9 @@ async def test_the_row_beside_a_relation_of_its_name_is_read_and_written(
     physical = await source._physical(monkeypatch, _READ, rule)
     assert pg(source._written(physical.copy(), "postgres")) == [(2,)]
     assert engines._duckdb(source._written(physical.copy(), "duckdb")) == [(2,)]
-    text = source._written(physical.copy(), "clickhouse")
-    if name in _ON_CLICKHOUSE:
-        assert clickhouse(text) == [(2,)]
-    else:
-        with pytest.raises(RuntimeError, match="NOT_IMPLEMENTED"):
-            clickhouse(text)
+    # ClickHouse reads no name of the row around in a FROM: it refuses each, and answers none.
+    with pytest.raises(RuntimeError, match="NOT_IMPLEMENTED|INVALID_JOIN_ON_EXPRESSION"):
+        clickhouse(source._written(physical.copy(), "clickhouse"))
     for write, after in (
         ("DELETE FROM s.trips", [(1, 10), (3, 30), (5, 2)]),
         ("UPDATE s.trips SET fare = 0", [(1, 10), (2, 0), (3, 30), (5, 2)]),

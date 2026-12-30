@@ -604,9 +604,9 @@ def _refused_where_applied(
         table = registry.resolve(ref)
         return None if table is None else answering_names(table.stored, table.published)
 
-    applied = own_relations_reserved(tree)
-    for target in targets:
-        try:
+    try:
+        applied = own_relations_reserved(tree)
+        for target in targets:
             qualified_filter(
                 applied,
                 SOURCE_NAME,
@@ -619,6 +619,6 @@ def _refused_where_applied(
                 target.columns,
                 in_order,
             )
-        except RuleNameUnanswered as refused:
-            return str(refused)
+    except RuleNameUnanswered as refused:
+        return str(refused)
     return None

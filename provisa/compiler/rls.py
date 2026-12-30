@@ -22,7 +22,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 import functools
-from typing import Any
+from typing import Any, NoReturn
 
 import sqlglot
 from sqlglot import exp
@@ -32,6 +32,7 @@ from provisa.compiler.cte_utils import (
     RULE_ROW_NAME,
     ColumnsOf,
     _own,
+    _query_gives,
     folded_identifier,
     registered_spelling,
     relation_gives,
@@ -762,6 +763,7 @@ def _refuse_open_names(
         if rival is not None:
             _refuse_rival(column, rival, answers_of, row)
         if holders:
+            _refuse_held_twice(column, holders, columns_of)
             _name_the_holder(column, holders, columns_of)
             continue
         # REQ-263: the name as the engine reads it (quoted as written, so exact) must be a physical
@@ -790,13 +792,66 @@ def _refuse_open_names(
         )
 
 
+def _refuse_held_twice(
+    column: exp.Column, holders: list[exp.Expr], columns_of: ColumnsOf
+) -> None:  # REQ-039
+    """Refuse the bare ``column`` where two of ``holders``, the relations it may read that hold its
+    name, are of the nearest query, as PostgreSQL does: not where a USING or a NATURAL join makes
+    them one, nor where the name is an output of its query's, which an ORDER BY reads first."""
+    query = holders[0].find_ancestor(exp.Select)
+    beside = [item for item in holders[1:] if item.find_ancestor(exp.Select) is query]
+    if all(_merged_by_its_join(item, column, columns_of) for item in beside):
+        return
+    if _may_read_an_output(column, columns_of):
+        return
+    raise RuleNameUnanswered(
+        f"Row rule: {_said(column)!r} is a column of {relation_said(holders[0])!r} and of "
+        f"{relation_said(beside[0])!r}, relations of the same FROM. Qualify it with the name of "
+        "the one it is read of"
+    )
+
+
+def _merged_by_its_join(item: exp.Expr, column: exp.Column, columns_of: ColumnsOf) -> bool:
+    """Whether the join that joins ``item`` makes its column of ``column``'s name one with that of
+    a relation before it."""
+    join = item.find_ancestor(exp.Join, exp.Select)
+    if not isinstance(join, exp.Join) or join.parent is None:
+        return False
+    name = folded_identifier(column.this)
+    if name in [folded_identifier(each) for each in join.args.get("using") or []]:
+        return True
+    if (join.args.get("method") or "").upper() != "NATURAL":
+        return False
+    joined = {id(relation) for relation in relations_given(join.this)}
+    return any(
+        relation_gives(relation, column, columns_of)
+        for relation in _shown_to_a_join(join.parent, join, in_its_item=False, lateral=False)
+        if id(relation) not in joined
+    )
+
+
+def _may_read_an_output(column: exp.Column, columns_of: ColumnsOf) -> bool:
+    """Whether the bare ``column`` is a term of an ORDER BY or a DISTINCT ON whose query may have
+    an output of its name. A set operation's reads nothing else."""
+    from provisa.compiler.rule_column_lists import _sql92_term
+
+    term = _sql92_term(column)
+    if term is None or term[0] == "group":
+        return False
+    query = term[1]
+    if not isinstance(query, exp.Select):
+        return True
+    return _query_gives(query, folded_identifier(column.this), columns_of, frozenset()) is not False
+
+
 def _name_the_holder(
     column: exp.Column, holders: list[exp.Expr], columns_of: ColumnsOf
 ) -> None:  # REQ-039
     """Qualify the bare ``column``, which PostgreSQL reads of the first of ``holders``, by that
     relation's name, where a relation it does not let the name read (:func:`relations_shown`)
     stands no further out and may hold the name too: an engine that reads that one (DuckDB) would
-    take it. Left bare, for the engine to refuse, where two of the nearest query's hold it."""
+    take it. Left bare where two of the nearest query's hold it: one name of a join that merges
+    them, or an output's (:func:`_refuse_held_twice`)."""
     first = holders[0]
     query = first.find_ancestor(exp.Select)
     if len(holders) > 1 and holders[1].find_ancestor(exp.Select) is query:
@@ -1166,6 +1221,48 @@ def _shown_to_a_join(
     return [relation for item in items[commas[-1] if commas else 0 :] for relation in item]
 
 
+def _refuse_shared_names(rule: Rule) -> None:  # REQ-039, REQ-1676
+    """Refuse ``rule`` where PostgreSQL does for a name of two relations: two of one FROM, or of one
+    join group under an alias, that go by it, unless each is a table read with no alias and they are
+    two tables (``s.trips, t.trips``); and a column that names two such tables without a schema."""
+    froms = [relations_of(select) for select in rule.find_all(exp.Select)]
+    froms += [
+        relations_given(group.this)
+        for group in rule.find_all(exp.Subquery)
+        if group.args.get("alias") and is_join_group(group)
+    ]
+    for relations in froms:
+        named = [item for item in relations if relation_name(item)]
+        for at, item in enumerate(named):
+            for other in named[:at]:
+                if relation_name(other) == relation_name(item) and not _two_tables(other, item):
+                    _refuse_shared(relation_said(item), "Give each an alias of its own")
+    for column in rule.find_all(exp.Column):
+        qualifier = column.args.get("table")
+        if qualifier is None or column.args.get("db") is not None:
+            continue
+        name = folded_identifier(qualifier)
+        answering = [item for item in relations_shown(column) if relation_name(item) == name][:2]
+        if len({id(item.find_ancestor(exp.Select)) for item in answering}) < len(answering):
+            _refuse_shared(_written(qualifier), "Give each an alias, or name its schema too")
+
+
+def _refuse_shared(name: str, instead: str) -> NoReturn:
+    raise RuleNameUnanswered(
+        f"Row rule: {name!r} names more than one relation of the same FROM. {instead}"
+    )
+
+
+def _two_tables(one: exp.Expr, other: exp.Expr) -> bool:
+    """Whether ``one`` and ``other`` are two registered tables, each read with no alias."""
+    return all(
+        isinstance(item, exp.Table)
+        and not names_a_cte_in_scope(item)
+        and (WRITTEN_UNALIASED in item.meta or item.args.get("alias") is None)
+        for item in (one, other)
+    ) and (one.meta[RESOLVED_NAMES] != other.meta[RESOLVED_NAMES])
+
+
 def own_relations_reserved(rule: Rule) -> Rule:  # REQ-039, REQ-1676
     """A copy of ``rule`` with every relation of its own -- each FROM and JOIN item of a query
     in it -- read under a reserved name of its own (:data:`RULE_RELATION`), and each column that
@@ -1175,7 +1272,11 @@ def own_relations_reserved(rule: Rule) -> Rule:  # REQ-039, REQ-1676
     (``write_admission.over_target``) and a save (``rls_validate``) bind a rule's names alike.
     The members of a join group the rule gives an alias keep their own names, except one whose
     column another relation around it would answer: that one is reserved too. ``rule``'s tables
-    are resolved by now (:func:`mark_resolved`), which :func:`relation_of` takes."""
+    are resolved by now (:func:`mark_resolved`), which :func:`relation_of` takes. Refused first
+    (:class:`RuleNameUnanswered`): a name that is of two relations (:func:`_refuse_shared_names`),
+    which the reserved ones would tell apart."""
+    refuse_unresolved_tables(rule)
+    _refuse_shared_names(rule)
     rule = rule.copy()
     columns = [(column, relation_of(column)) for column in rule.find_all(exp.Column)]
     own = [item for query in rule.find_all(exp.Select) for item in relations_of(query)]
