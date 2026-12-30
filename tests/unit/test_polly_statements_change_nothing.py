@@ -591,6 +591,7 @@ class TestAGraphqlDocumentsFragments:
 
 _READS = "SELECT * FROM sales.orders"
 _CHANGES = f"SELECT * FROM {_ARCHIVE}"
+_NOTIFIES = "SELECT * FROM notify_buyer()"  # a change too, written with no quotes
 _SCORES = "MATCH (o:Orders) CALL score_orders($s) YIELD score RETURN id(o) AS id"
 _ENDS = "MATCH (o:Orders) RETURN id(o) AS source, id(o) AS target"
 
@@ -645,6 +646,15 @@ class TestAProjectionsOwnParameters:
         with pytest.raises(ValueError, match="archive_orders changes data|is not known"):
             await self._call(org, {"parameters": {"s": _CHANGES}}, within)
         assert projected == []
+
+    async def test_a_projection_within_reads_its_own_value_of_a_name(self, org, projected):
+        changing = _projects(configuration=f"{{parameters: {{s: '{_NOTIFIES}'}}}}")
+        with pytest.raises(ValueError, match="notify_buyer changes data"):
+            await self._call(org, {"parameters": {"s": _READS}}, changing)
+        assert projected == []
+        reading = _projects(configuration=f"{{parameters: {{s: '{_READS}'}}}}")
+        await self._call(org, {"parameters": {"s": _CHANGES}}, reading)
+        assert len(projected) == 1
 
     @pytest.mark.parametrize("configuration", [None, {}, {"parameters": None}, {"parameters": {}}])
     async def test_a_relation_whose_value_is_not_given_is_refused(
