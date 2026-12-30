@@ -219,7 +219,11 @@ def _store_state():
 
     engine = SimpleNamespace(cache_catalog=lambda: "memory", isolated_sync=isolated_sync)
     return SimpleNamespace(
-        org_id="o1", federation_engine=engine, source_catalogs={}, api_sources={}
+        org_id="o1",
+        federation_engine=engine,
+        source_catalogs={},
+        source_federation_hints={},
+        api_sources={},
     )
 
 
