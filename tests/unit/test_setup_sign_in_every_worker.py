@@ -152,6 +152,19 @@ def test_a_worker_whose_file_has_no_sign_in_refuses(start, tmp_path):
         assert other.do("surfaces") == {"bearer": "refuses", "pgwire": "refuses"}
 
 
+@pytest.mark.parametrize("provider", ["${env:NO_SUCH_VARIABLE}", "${env:NO_SUCH_VARIABLE:-none}"])
+def test_a_worker_whose_file_names_no_provider_refuses(start, tmp_path, provider):
+    elsewhere = tmp_path / "elsewhere.yaml"
+    elsewhere.write_text(yaml.safe_dump(_CONFIG))
+    sets_up, other = start(), start(elsewhere)
+    assert other.do("ask") == _OPEN
+    elsewhere.write_text(yaml.safe_dump({**_CONFIG, "auth": {"provider": provider}}))
+    assert sets_up.do("setup") == {"status": 200}
+    for _ in range(2):
+        assert other.do("ask")["status"] == 503
+        assert other.do("surfaces") == {"bearer": "refuses", "pgwire": "refuses"}
+
+
 def test_a_worker_started_since_goes_by_its_own_file(start, config):
     """An announcement older than the file a worker read turns nothing on: an operator who takes
     sign-in out of the file and restarts has it off."""
