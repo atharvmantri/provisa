@@ -2031,7 +2031,7 @@ async def _rule_naming(
     catalogs = {
         **state.source_catalogs,
         **{
-            sid: catalog_name_for_source(state, row["type"], sid)
+            sid: catalog_name_for_source(state, row["type"], sid, row["federation_hints"])
             for sid, row in sources.items()
             if row.get("type")
         },
