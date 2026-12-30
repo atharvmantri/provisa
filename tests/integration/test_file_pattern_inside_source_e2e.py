@@ -60,7 +60,9 @@ def _config(folder: Path) -> dict:
         "domains": [{"id": "ops", "description": "Ops"}],
         "roles": [],
         "sources": [
-            {"id": "drop", "type": "files", "path": str(folder)},
+            # Named by no SQL keyword: postgres_fdw writes such a name unquoted ("drop.a_1"), and the
+            # file adapter's server refuses to parse it.
+            {"id": "inbox", "type": "files", "path": str(folder)},
             {"id": "lone", "type": "files", "path": str(folder.parent / "shared" / "public.csv")},
             {"id": "linked", "type": "files", "path": str(folder.parent / "link.csv")},
             {"id": "narrow", "type": "files", "path": str(folder.parent / "shared" / "pub*.csv")},
@@ -136,7 +138,7 @@ def _gql(srv, query: str, variables: dict) -> dict:
     return r.json()
 
 
-def _preview(srv, pattern: str, source: str = "drop") -> dict:
+def _preview(srv, pattern: str, source: str = "inbox") -> dict:
     return _gql(
         srv,
         "query($s: String!, $g: String) "
@@ -153,7 +155,7 @@ def _offered(srv) -> set[str]:
             srv,
             "query($s: String!, $n: String!) "
             "{ availableTables(sourceId: $s, schemaName: $n) { name } }",
-            {"s": "drop", "n": "drop"},
+            {"s": "inbox", "n": "inbox"},
         )
         names = {t["name"] for t in (body.get("data") or {}).get("availableTables") or []}
         if names:
@@ -174,9 +176,9 @@ def _save(srv, tables: dict[str, tuple[str | None, dict]]) -> dict[str, dict]:
         {
             "i": [
                 {
-                    "sourceId": "drop",
+                    "sourceId": "inbox",
                     "domainId": "ops",
-                    "schemaName": "drop",
+                    "schemaName": "inbox",
                     "tableName": name,
                     **({} if pattern is None else {"fileGlob": pattern}),
                     "discover": False,
@@ -345,7 +347,7 @@ def test_a_table_without_a_pattern_reads_no_file_a_link_leads_out_to(served):
     saved = _save(srv, {name: (None, {}) for name in ("lf", "ld__ledger")})
     for name, outcome in saved.items():
         assert outcome["code"] == "schema.file_outside_source_glob", (name, outcome)
-        answered = _import(srv, "drop", name, None)
+        answered = _import(srv, "inbox", name, None)
         assert answered.status_code == 400, (name, answered.status_code, answered.text)
         assert "import.refused" in answered.text, (name, answered.text)
 
@@ -358,8 +360,8 @@ def test_a_table_without_a_pattern_reads_no_file_a_link_leads_out_to(served):
 def test_an_imported_file_pattern_reads_only_its_stored_sources_files(served):
     srv, beside = served
     refused = {
-        "up": ("drop", "../beside/*.csv"),
-        "var": ("drop", "${n-n:..}/beside/*.csv"),
+        "up": ("inbox", "../beside/*.csv"),
+        "var": ("inbox", "${n-n:..}/beside/*.csv"),
         "neighbour": ("lone", "private.csv"),
         "narrowed": ("narrow", "[^p]*.csv"),
         "past": ("narrow", "*.csv"),
@@ -375,7 +377,7 @@ def test_an_imported_file_pattern_reads_only_its_stored_sources_files(served):
     assert _preview(srv, "pr*.csv", "lone")["data"]["fileGlobPreview"]["files"] == []
 
     served_ids = {
-        "own": ("drop", "a_*.csv", [1, 2]),
+        "own": ("inbox", "a_*.csv", [1, 2]),
         "alone": ("lone", "*.csv", [5]),
         "followed": ("linked", "*.csv", [99]),
         "globbed": ("narrow", "pub*.csv", [5]),
