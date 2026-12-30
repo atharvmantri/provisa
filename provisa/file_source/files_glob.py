@@ -142,6 +142,15 @@ class FilePatternOutsideSource(FileOutsideSourceGlob):
         )
 
 
+class FileGlobMatchesNothing(ValueError):
+    """A table's ``file_glob`` matches no file of its source (REQ-788)."""
+
+    def __init__(self, file_glob: str) -> None:
+        super().__init__(
+            f"glob {file_glob!r} matched no files; a files-glob table must match at least one"
+        )
+
+
 class SourceGlobMatchesNothing(ValueError):
     """A files source's path is a glob that matches no file (REQ-788)."""
 
@@ -207,7 +216,8 @@ def inside_pattern(file_glob: str) -> str:
     """``file_glob`` as a relative pattern with its ``.`` and ``..`` resolved: the one form it is
     evaluated in, here and by the file adapter. A pattern that names a place of its own (from a
     root, a drive or a scheme) or climbs out of the directory it is evaluated under raises
-    :class:`FilePatternOutsideSource`. It is read every way a reader may take it: percent-encoded
+    :class:`FilePatternOutsideSource`, as does one holding ``${``: the file adapter's model reads
+    that as a reference to a value kept elsewhere, which may be any path. It is read every way a reader may take it: percent-encoded
     or decoded, with ``\\`` a separator."""
     import posixpath
     import re
@@ -223,6 +233,7 @@ def inside_pattern(file_glob: str) -> str:
         if (
             "::" in form
             or "://" in form
+            or "${" in form
             or resolved.startswith("/")
             or resolved.split("/", 1)[0] == ".."
             or re.match("[A-Za-z]:", resolved)
@@ -252,6 +263,53 @@ def pattern_base(source_path: str, storage_options: StorageOptions = None) -> st
     return os.path.dirname(source_path) if os.path.isfile(source_path) else source_path
 
 
+def names_one_file(source_path: str, storage_options: StorageOptions = None) -> bool:
+    """Whether a source's path names one file, or a link to one: that file is then all the source
+    has, and the files beside it are not the source's. Whoever registers the source chooses its
+    path, so the path itself may be a link; it stands for the file it leads to."""
+    import os
+
+    if split_source_path(source_path)[1] is not None:
+        return False
+    if _is_uri(source_path):
+        if source_path.endswith("/"):
+            return False
+        fs, path = remote_fs(source_path, storage_options)
+        return fs.isfile(path)
+    return os.path.isfile(source_path)
+
+
+def _matches_the_file(source_path: str, pattern: str) -> bool:
+    """Whether ``pattern`` matches the one file ``source_path`` names, by the name written there."""
+    import os
+    from fnmatch import fnmatchcase
+
+    while pattern.startswith("**/"):
+        pattern = pattern[3:]
+    return "/" not in pattern and fnmatchcase(os.path.basename(source_path), pattern)
+
+
+def one_file_url(real_path: str, file_glob: str) -> str:
+    """The url of a table of a one-file source: the file itself, ``real_path`` (its links
+    followed), as the file adapter reads that file and no file beside it. ``file_glob`` holding a
+    glob character is given as a pattern that only this name matches, since the adapter adds the
+    source-file column for a pattern alone. It writes its regular expression from the name
+    without escaping it, so a name it has no way to be given as itself is refused."""
+    import glob as _glob
+    import os
+
+    if not _glob.has_magic(file_glob) and not _glob.has_magic(real_path):
+        return real_path
+    directory, name = os.path.split(real_path)
+    if not frozenset("*?[]^\\").isdisjoint(name) or "**" in directory:
+        raise FilePatternOutsideSource(file_glob)
+    parts = [f"[{c}]" if c in "(){}|+$" else c for c in name]
+    # One class at the least, which is what makes it a pattern to the adapter.
+    at = name.rfind(".") if "." in name else 0
+    parts[at] = f"[{name[at]}]"
+    return os.path.join(directory, "".join(parts))
+
+
 def _fixed_part(pattern: str) -> list[str]:
     """The leading segments of ``pattern`` that hold no glob character."""
     import glob as _glob
@@ -265,13 +323,38 @@ def _fixed_part(pattern: str) -> list[str]:
 _ADAPTER_READS = frozenset("[](){}|+^$\\")
 
 
-def _adapter_names(base: str, pattern: str) -> list[str]:
+def _any_name(pattern: str) -> Callable[[str], bool]:
+    """Whether the file adapter may match a name for ``pattern``. One it reads another way than
+    :mod:`glob` does (:data:`_ADAPTER_READS`) is taken to match every name."""
+    from fnmatch import fnmatchcase
+
+    any_name = not _ADAPTER_READS.isdisjoint(pattern)
+    return lambda name: any_name or fnmatchcase(name, pattern)
+
+
+def _adapter_name(pattern: str) -> Callable[[str], bool]:
+    """Whether the file adapter matches a name for ``pattern``, by the regular expression it
+    writes: ``[^p]`` is any character but p to it, and ``^`` or p to :mod:`glob`. Beyond a plain
+    character class, which its expressions and these read alike, see :func:`_any_name`."""
+    import re
+
+    if not _ADAPTER_READS.isdisjoint(re.sub(r"\[\^?[\w .!-]+\]", "", pattern)):
+        return _any_name(pattern)
+    written = pattern.replace(".", r"\.").replace("*", ".*").replace("?", ".")
+    try:
+        read = re.compile(written, re.DOTALL)
+    except re.error:  # a class such as [z-a]: the adapter refuses it too, so it may be anything
+        return _any_name(pattern)
+    return lambda name: read.fullmatch(name) is not None
+
+
+def _adapter_names(
+    base: str, pattern: str, matcher: Callable[[str], Callable[[str], bool]] = _any_name
+) -> list[str]:
     """Every path under ``base``, relative to it, the file adapter may read for ``pattern``: it
     lists the directory before the last separator -- the whole tree under it, when the pattern
-    holds ``**`` -- and matches names alone. A pattern whose name it reads another way than
-    :mod:`glob` does (:data:`_ADAPTER_READS`) is taken to match every name it lists."""
+    holds ``**`` -- and matches names alone, as ``matcher`` says of the pattern's own."""
     import os
-    from fnmatch import fnmatchcase
 
     directory, _, name = pattern.rpartition("/")
     top = os.path.join(base, directory)
@@ -281,12 +364,8 @@ def _adapter_names(base: str, pattern: str) -> list[str]:
         listed = [os.path.join(at, n) for at, _dirs, names in os.walk(top) for n in names]
     else:
         listed = [os.path.join(top, n) for n in os.listdir(top)]
-    any_name = not _ADAPTER_READS.isdisjoint(name)
-    return [
-        os.path.relpath(path, base)
-        for path in listed
-        if any_name or fnmatchcase(os.path.basename(path), name)
-    ]
+    matches = matcher(name)
+    return [os.path.relpath(path, base) for path in listed if matches(os.path.basename(path))]
 
 
 def inside_of(base: str) -> Callable[[str], bool]:
@@ -325,6 +404,26 @@ def _require_no_link_out(base: str, file_glob: str, pattern: str) -> None:
         for name in (*found, *sorted(_adapter_names(base, form))):
             if not _inside(name):
                 raise FilePatternOutsideSource(file_glob, link=name)
+
+
+def _require_in_source_glob(base: str, source_path: str, file_glob: str, pattern: str) -> None:
+    """Every file the file adapter reads for ``pattern`` under the local directory ``base`` is one
+    the glob of ``source_path`` matches, when its path is a glob."""
+    import glob as _glob
+    import os
+
+    source_glob = split_source_path(source_path)[1]
+    if source_glob is None:
+        return
+    allowed = {
+        os.path.normpath(name)
+        for name in _glob.glob(source_glob, root_dir=base, recursive=True, include_hidden=True)
+    }
+    for form in dict.fromkeys((pattern, pattern.replace("\\", "/"))):
+        for name in sorted(_adapter_names(base, form, _adapter_name)):
+            path = os.path.join(base, name)
+            if name not in allowed and os.path.isfile(path):
+                raise FileOutsideSourceGlob(file_glob, path, source_path)
 
 
 #: The transports whose folders may hold symbolic links, which their server follows.
@@ -383,14 +482,20 @@ def _files_inside(base: str, file_glob: str, storage_options: StorageOptions) ->
 
 
 def require_inside(source_path: str, file_glob: str) -> None:
-    """Raise :class:`FilePatternOutsideSource` when ``file_glob`` is not inside ``source_path``: by
-    its text for any source, and by its symbolic links for a local folder. No remote is listed."""
+    """Raise :class:`FileOutsideSourceGlob` when ``file_glob`` is not inside ``source_path``: by
+    its text for any source, and for a local one by its symbolic links, by the one file the path
+    names and by the files the path's own glob matches. No remote is listed."""
     pattern = inside_pattern(file_glob)
-    if not _is_uri(source_path):
-        _require_no_link_out(pattern_base(source_path), file_glob, pattern)
-    elif source_path.startswith("file://"):
-        base = pattern_base(source_path)
-        _require_no_link_out(remote_fs(base, None)[1], file_glob, pattern)
+    if _is_uri(source_path) and not source_path.startswith("file://"):
+        return
+    if names_one_file(source_path):
+        if not _matches_the_file(source_path, pattern):
+            raise FilePatternOutsideSource(file_glob)
+        return
+    base = pattern_base(source_path)
+    local = remote_fs(base, None)[1] if _is_uri(base) else base
+    _require_no_link_out(local, file_glob, pattern)
+    _require_in_source_glob(local, source_path, file_glob, pattern)
 
 
 def _glob_paths(base: str, pattern: str, storage_options: StorageOptions = None) -> list[str]:
@@ -435,9 +540,14 @@ def matched_files(
     refused by name (:class:`FilePatternOutsideSource`). A local path uses :mod:`glob`; an fsspec
     URI (``s3://`` …) uses fsspec's own globbing.
 
+    A source whose path names one file has that file alone (:func:`names_one_file`): it is what a
+    pattern matching its name matches, and no file beside it is listed.
+
     Under a globbed source a matched file the source's glob does not match is refused by name
     (:class:`FileOutsideSourceGlob`): the source's glob decides its files. An empty match is
     the caller's to act on and is not raised here."""
+    if names_one_file(source_path, storage_options):
+        return [source_path] if _matches_the_file(source_path, inside_pattern(file_glob)) else []
     base = pattern_base(source_path, storage_options)
     files = _files_inside(base, file_glob, storage_options)
     source_glob = split_source_path(source_path)[1]
@@ -446,6 +556,7 @@ def matched_files(
         outside = next((f for f in files if f not in allowed), None)
         if outside is not None:
             raise FileOutsideSourceGlob(file_glob, outside, source_path)
+        require_inside(source_path, file_glob)
     return files
 
 
@@ -456,9 +567,7 @@ def validate_glob_table(
     column names. A glob that matches no file is a configuration error named here (REQ-788); files
     of more than one type are refused by name (REQ-2234, :class:`FileTypesDiffer`)."""
     if not files:
-        raise ValueError(
-            f"glob {glob!r} matched no files; a files-glob table must match at least one"
-        )
+        raise FileGlobMatchesNothing(glob)
     glob_file_type(glob, files)  # REQ-2234: one type, before any file is read as one
     return require_same_columns(glob, {path: list(columns_of(path)) for path in files})
 

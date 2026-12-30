@@ -10,7 +10,11 @@ DuckDB and the PostgreSQL engine.
 One server over the bundled file adapter, a files source on a folder, and another folder beside
 it. A pattern of the source is previewed, saved and read. A pattern that is not inside the source
 is refused by name in the preview and the save. One the model store already holds is refused at the
-next start too: its table answers no rows and its replica is not built.
+next start too: its table answers no rows and its replica is not built. A configuration imported
+later, which adds tables to sources already registered, is held to the same rule.
+
+Beside it are a source of one file, one whose path is a link, one whose path is a glob, and one
+whose folder's name reads as a reference in the file adapter's model.
 
 Everything here is the ``test`` instance.
 """
@@ -33,6 +37,8 @@ pytest.importorskip("duckdb")
 _ROLE = "org_admin"
 _HEADERS = {"X-Provisa-Role": _ROLE}
 _ORG = "file_pattern_inside"
+#: A folder's name, which Calcite would read as a reference with a default in its model's text.
+_DOLLAR = "in${n-n:side}"
 
 
 def _config(folder: Path) -> dict:
@@ -46,7 +52,13 @@ def _config(folder: Path) -> dict:
         "cache": {"enabled": False},
         "domains": [{"id": "ops", "description": "Ops"}],
         "roles": [],
-        "sources": [{"id": "drop", "type": "files", "path": str(folder)}],
+        "sources": [
+            {"id": "drop", "type": "files", "path": str(folder)},
+            {"id": "lone", "type": "files", "path": str(folder.parent / "shared" / "public.csv")},
+            {"id": "linked", "type": "files", "path": str(folder.parent / "link.csv")},
+            {"id": "narrow", "type": "files", "path": str(folder.parent / "shared" / "pub*.csv")},
+            {"id": "dollar", "type": "files", "path": str(folder.parent / _DOLLAR)},
+        ],
         "tables": [],
         "relationships": [],
         "rls_rules": [],
@@ -69,6 +81,14 @@ def served(request):
         (folder / "a_2.csv").write_text("id,amount\n2,20\n")
         (beside / "b.csv").write_text("id,amount\n99,990\n")
         (folder / "linked").symlink_to(beside)
+        shared, dollar = work / "shared", work / _DOLLAR
+        shared.mkdir()
+        dollar.mkdir()
+        (shared / "public.csv").write_text("id,amount\n5,50\n")
+        (shared / "private.csv").write_text("id,amount\n66,660\n")
+        (dollar / "d.csv").write_text("id,amount\n7,70\n")
+        (work / "link.csv").symlink_to(beside / "b.csv")
+        (beside / "c.csv").write_text("id,amount\n98,980\n")
         (work / "config.yaml").write_text(yaml.safe_dump(_config(folder)))
         store = start_local_postgres(fdws=True) if request.param == "pg" else None
         if store is None:
@@ -104,11 +124,12 @@ def _gql(srv, query: str, variables: dict) -> dict:
     return r.json()
 
 
-def _preview(srv, pattern: str) -> dict:
+def _preview(srv, pattern: str, source: str = "drop") -> dict:
     return _gql(
         srv,
-        'query($g: String) { fileGlobPreview(sourceId: "drop", glob: $g) { files { file } } }',
-        {"g": pattern},
+        "query($s: String!, $g: String) "
+        "{ fileGlobPreview(sourceId: $s, glob: $g) { files { file } } }",
+        {"g": pattern, "s": source},
     )
 
 
@@ -139,6 +160,33 @@ def _save(srv, tables: dict[str, tuple[str, dict]]) -> dict[str, dict]:
     )
     assert "errors" not in body, body
     return {o["tableName"]: o["result"] for o in body["data"]["registerTables"]}
+
+
+def _import(srv, source: str, table: str, pattern: str) -> httpx.Response:
+    """Import a configuration of one table on a source it does not declare."""
+    column = {"visible_to": [_ROLE], "data_type": "integer"}
+    config = {
+        "sources": [],
+        "tables": [
+            {
+                "source_id": source,
+                "domain_id": "ops",
+                "schema": source,
+                "table": table,
+                "file_glob": pattern,
+                "columns": [
+                    {"name": "id", "is_primary_key": True, **column},
+                    {"name": "amount", **column},
+                ],
+            }
+        ],
+    }
+    return httpx.post(
+        f"{srv.base_url}/admin/import/hasura/apply",
+        json={"config_yaml": yaml.safe_dump(config)},
+        headers=_HEADERS,
+        timeout=600,
+    )
 
 
 def _ids(srv, table: str) -> tuple[list[int] | None, str]:
@@ -219,3 +267,37 @@ def test_a_file_pattern_reads_only_inside_its_source(served):
     if srv._engine == "duckdb":
         _wait_ids(srv, "live", [1, 2])
         _wait_ids(srv, "copied", [1])
+
+
+def test_an_imported_file_pattern_reads_only_its_stored_sources_files(served):
+    srv, beside = served
+    refused = {
+        "up": ("drop", "../beside/*.csv"),
+        "var": ("drop", "${n-n:..}/beside/*.csv"),
+        "neighbour": ("lone", "private.csv"),
+        "narrowed": ("narrow", "[^p]*.csv"),
+        "past": ("narrow", "*.csv"),
+    }
+    for name, (source, pattern) in refused.items():
+        answered = _import(srv, source, name, pattern)
+        assert answered.status_code == 400, (name, answered.status_code, answered.text)
+        assert "import.refused" in answered.text, (name, answered.text)
+        assert _ids(srv, name)[0] is None, name
+
+    files = _preview(srv, "**/*", "lone")["data"]["fileGlobPreview"]["files"]
+    assert [f["file"] for f in files] == ["public.csv"]
+    assert _preview(srv, "pr*.csv", "lone")["data"]["fileGlobPreview"]["files"] == []
+
+    served_ids = {
+        "own": ("drop", "a_*.csv", [1, 2]),
+        "alone": ("lone", "*.csv", [5]),
+        "followed": ("linked", "*.csv", [99]),
+        "globbed": ("narrow", "pub*.csv", [5]),
+        "literal": ("dollar", "*.csv", [7]),
+    }
+    for name, (source, pattern, _ids_there) in served_ids.items():
+        answered = _import(srv, source, name, pattern)
+        assert answered.status_code == 200, (name, answered.text)
+    if srv._engine == "duckdb":  # as above: what is read is asserted on DuckDB
+        for name, (_source, _pattern, ids) in served_ids.items():
+            _wait_ids(srv, name, ids)

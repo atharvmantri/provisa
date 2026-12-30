@@ -16,6 +16,9 @@ the save, the config load, the freshness probe and the model the file adapter is
 from __future__ import annotations
 
 import asyncio
+import json
+import os
+import re
 from types import SimpleNamespace
 
 import fsspec
@@ -23,10 +26,12 @@ import pytest
 from fsspec.implementations.memory import MemoryFileSystem
 
 from provisa.file_source.files_glob import (
+    FileOutsideSourceGlob,
     FilePatternOutsideSource,
     inside_pattern,
     matched_files,
     pattern_base,
+    require_inside,
     stat_matched_files,
 )
 
@@ -91,6 +96,10 @@ def test_a_pattern_inside_the_source_is_kept_with_its_dots_resolved(written, res
         "file:///data/*.csv",
         "s3://other/*.csv",
         "x::file:/data/*.csv",
+        "${n-n:..}/beside/*.csv",
+        "${HOME}/*.csv",
+        "sub/${n-n:/data}*.csv",
+        "%24%7Bn-n:..%7D/beside/*.csv",
     ],
 )
 def test_a_pattern_naming_a_place_outside_the_source_is_refused_by_name(folder, written):
@@ -293,7 +302,7 @@ def test_the_config_load_refuses_by_name(folder):
         columns=[], file_glob="../beside/*.csv",
     )  # fmt: skip
     with pytest.raises(FilePatternOutsideSource):
-        _validate_file_globs(SimpleNamespace(sources=[source], tables=[table]))
+        _validate_file_globs(SimpleNamespace(sources=[source], tables=[table]), {})
 
 
 def test_a_copy_of_a_pattern_outside_the_source_is_recorded_as_no_copy(folder, monkeypatch):
@@ -334,3 +343,236 @@ def test_a_copy_of_a_pattern_outside_the_source_is_recorded_as_no_copy(folder, m
     ]
     asyncio.run(_unbuild_outside_source(state, _source(folder, "*.csv"), specs))
     assert unbuilt == [("drop", "drop", "out"), ("drop", "drop", "out", "eu")]
+
+
+# --- a source registered before the config that adds a table to it --------------------------------
+
+
+def _load(monkeypatch, stored: dict[str, dict], pattern: str) -> None:
+    from provisa.core import config_loader
+    from provisa.core.models import Table
+
+    async def _get_many(_conn, ids):
+        return {i: stored[i] for i in ids if i in stored}
+
+    monkeypatch.setattr("provisa.core.repositories.source.get_many", _get_many)
+    table = Table(
+        source_id="drop", domain_id="d", schema_name="drop", table_name="t",
+        columns=[], file_glob=pattern,
+    )  # fmt: skip
+    config = SimpleNamespace(sources=[], tables=[table])
+    found = asyncio.run(config_loader._stored_glob_sources(None, config))
+    config_loader._validate_file_globs(config, found)
+
+
+@pytest.mark.parametrize("pattern", ["../beside/*.csv", "${n-n:..}/beside/*.csv"])
+def test_the_config_load_checks_a_pattern_against_its_stored_source(folder, monkeypatch, pattern):
+    stored = {"drop": {"id": "drop", "type": "files", "path": str(folder), "mapping": {}}}
+    _load(monkeypatch, stored, "*.csv")
+    with pytest.raises(FilePatternOutsideSource):
+        _load(monkeypatch, stored, pattern)
+
+
+def test_the_config_load_holds_a_pattern_to_its_stored_sources_glob(folder, monkeypatch):
+    (folder / "secret.csv").write_text(_ROWS)
+    row = {"id": "drop", "type": "files", "path": f"{folder}/a*.csv", "mapping": {}}
+    for pattern in ("*.csv", "[^a]*.csv"):
+        with pytest.raises(FileOutsideSourceGlob, match="secret.csv"):
+            _load(monkeypatch, {"drop": row}, pattern)
+
+
+def test_the_config_load_refuses_a_pattern_of_no_source_or_of_another_kind(monkeypatch):
+    with pytest.raises(ValueError, match="neither declared"):
+        _load(monkeypatch, {}, "*.csv")
+    with pytest.raises(ValueError, match="only for a files source"):
+        _load(monkeypatch, {"drop": {"id": "drop", "type": "postgresql", "path": None}}, "*.csv")
+
+
+# --- a source whose path is a glob ----------------------------------------------------------------
+
+
+def test_a_pattern_the_adapter_reads_another_way_is_held_to_the_sources_glob(folder):
+    """``[^1]`` is ``^`` or 1 to :mod:`glob`, and any character but 1 to the adapter."""
+    for name in ("pub1.csv", "pub2.csv"):
+        (folder / name).write_text(_ROWS)
+    source = f"{folder}/*1.csv"
+    assert matched_files(source, "pub[1]*.csv") == [str(folder / "pub1.csv")]
+    for read in (matched_files, require_inside):
+        with pytest.raises(FileOutsideSourceGlob, match="pub2.csv"):
+            read(source, "pub[^1]*.csv")
+
+
+# --- a source of one file -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def lone(tmp_path):
+    """public.csv, the one file of its source, with private.csv beside it."""
+    at = tmp_path / "shared"
+    at.mkdir()
+    (at / "public.csv").write_text(_ROWS)
+    (at / "private.csv").write_text("name,salary\nann,1\n")
+    return at / "public.csv"
+
+
+@pytest.mark.parametrize("scheme", ["", "file://"])
+def test_a_source_of_one_file_has_that_file_alone(lone, scheme):
+    source = f"{scheme}{lone}"
+    for pattern in ("*.csv", "p*.csv", "**/*", "./public.csv", "p[u]blic.csv"):
+        assert matched_files(source, pattern) == [source]
+        require_inside(source, pattern)
+    for pattern in ("pr*.csv", "private.csv", "absent.csv", "sub/*.csv"):
+        assert matched_files(source, pattern) == []
+        with pytest.raises(FilePatternOutsideSource):
+            require_inside(source, pattern)
+
+
+def test_a_remote_source_of_one_file_has_that_file_alone(bucket):
+    MemoryFileSystem().pipe("/bkt/drop/z.csv", _ROWS.encode())
+    assert matched_files(f"{bucket}/a.csv", "*.csv") == [f"{bucket}/a.csv"]
+    assert matched_files(f"{bucket}/a.csv", "z.csv") == []
+
+
+def test_the_preview_of_a_source_of_one_file_lists_that_file_only(lone):
+    from provisa.api.admin._file_glob import file_glob_preview
+
+    for glob in ("*.csv", "**/*"):
+        out = file_glob_preview(str(lone), glob, None)
+        assert [f["file"] for f in out["files"]] == ["public.csv"]
+        assert out["shared_columns"] == ["id", "amount"]
+    assert file_glob_preview(str(lone), "pr*.csv", None)["files"] == []
+    assert file_glob_preview(str(lone), None, ["private"])["unmatched_tables"] == ["private"]
+
+
+def _adapter_reads(url: str) -> list[str]:
+    """The names the file adapter reads for a pattern's url (GlobParquetTable.findMatchingFiles)."""
+    directory, _, name = url.rpartition("/")
+    written = name.replace(".", r"\.").replace("*", ".*").replace("?", ".")
+    return sorted(n for n in os.listdir(directory) if re.fullmatch(written, n))
+
+
+@pytest.mark.parametrize("name", ["public.csv", "a(1)+b.csv", "$x{2}|.csv", "noextension"])
+def test_the_file_adapter_is_given_the_one_file_of_the_source(tmp_path, name):
+    from provisa.federation.pgwire_replica import _files_operand
+
+    for beside in (
+        name,
+        "private.csv",
+        "publicxcsv",
+        "a1b.csv",
+        "a11b.csv",
+        "xx.csv",
+        "zoextension",
+    ):
+        (tmp_path / beside).write_text(_ROWS)
+    source = _source(tmp_path / name, "*")
+    source.file_glob_tables.append(
+        {"name": "beside", "file_glob": "private.csv", "source_file_column": None}
+    )
+    (table,) = _files_operand(source)["tables"]
+    assert "[" in table["url"]  # a pattern, which is what the adapter merges and names files for
+    assert _adapter_reads(table["url"]) == [name]
+    (named,) = _files_operand(_source(tmp_path / name, name))["tables"]
+    assert named["url"] == str((tmp_path / name).resolve())
+
+
+def test_a_name_the_adapter_cannot_be_given_as_itself_is_not_served(lone):
+    """Reached through a link: a source's own path with such a name is a glob."""
+    from provisa.federation.pgwire_replica import _files_operand
+
+    odd = lone.parent / "p[ru]*.csv"
+    odd.write_text(_ROWS)
+    named = lone.parent.parent / "named.csv"
+    named.symlink_to(odd)
+    for pattern in ("*.csv", "named.csv"):
+        assert "tables" not in _files_operand(_source(named, pattern))
+
+
+# --- a source whose own path is a link ------------------------------------------------------------
+
+
+def test_a_sources_own_path_may_be_a_link_and_holds_its_patterns_to_where_it_leads(folder):
+    """Whoever registers the source chooses its path, so the path may be a link. It is followed
+    once: what the adapter is given holds no link of it, and a link inside is still refused."""
+    from provisa.federation.pgwire_replica import _files_operand
+
+    one = folder.parent / "one.csv"
+    one.symlink_to(folder.parent / "beside" / "c.csv")
+    (folder.parent / "beside" / "d.csv").write_text(_ROWS)
+    assert matched_files(str(one), "*.csv") == [str(one)]
+    (table,) = _files_operand(_source(one, "*.csv"))["tables"]
+    assert table["url"] == str((folder.parent / "beside").resolve() / "c[.]csv")
+
+    named = folder.parent / "named"
+    named.symlink_to(folder)
+    (folder / "lone.csv").symlink_to(folder.parent / "beside" / "c.csv")
+    (table,) = _files_operand(_source(named, "a.csv"))["tables"]
+    assert table["url"] == str(folder.resolve() / "a.csv")
+    with pytest.raises(FilePatternOutsideSource, match="'lone.csv'"):
+        matched_files(str(named), "l*.csv")
+    with pytest.raises(FilePatternOutsideSource):
+        matched_files(str(named), "../one.csv")
+
+
+def test_a_linked_path_leading_out_of_the_download_roots_is_refused(folder, monkeypatch):
+    from provisa.core import source_downloads
+
+    monkeypatch.setattr(source_downloads.settings_registry, "value", lambda _key: [str(folder)])
+    (folder / "in.csv").symlink_to(folder / "a.csv")
+    (folder / "out.csv").symlink_to(folder.parent / "beside" / "c.csv")
+    (folder / "linked").symlink_to(folder.parent / "beside")
+    held = source_downloads.checked_mount(str(folder / "in.csv"))
+    assert held == (folder / "a.csv").resolve()  # where the link led when it was checked
+    for name in ("out.csv", "linked/c.csv"):
+        with pytest.raises(source_downloads.DownloadRefused) as refused:
+            source_downloads.checked_mount(str(folder / name))
+        assert refused.value.code == "files.download_outside_roots"
+
+
+# --- the text of the model the servers are started with -------------------------------------------
+
+
+def _as_the_server_reads(text: str, environment: dict[str, str]) -> dict:
+    """A model file as Calcite's ModelHandler reads it: references replaced in its text, then
+    parsed (EnvironmentVariableSubstitutor, engine-v0.131.1)."""
+
+    def value(found: re.Match[str]) -> str:
+        name, default = found.groups()
+        return environment[name] if name in environment else default
+
+    return json.loads(re.sub(r"\$\{([^:}]+)(?::([^}]*))?\}", value, text))
+
+
+def test_no_value_a_user_sets_is_read_as_a_reference_in_the_model(tmp_path):
+    from provisa.federation.pgwire_replica import PgwireServer, PortPair, build_model_json
+    from provisa.runtime_deps.pgwire_bundles import bundle_spec_for
+
+    typed = "a${SERVER_KEY}b${n-n:/../beside}$1$\\"
+    at = tmp_path / typed.replace("/", "").replace("\\", "")
+    at.mkdir()
+    (at / "a.csv").write_text(_ROWS)
+    source = _source(at, "*.csv")
+    source.file_glob_tables = [{"name": typed, "file_glob": "*.csv", "source_file_column": typed}]
+    source.mapping = {
+        "execution_engine": typed,
+        "refresh_interval": typed,
+        "crawl": {"start_urls": [typed], "user_agent": typed},
+        "excel_hints": {"tables": {typed: {"header_rows": 1}}},
+    }
+    stored = _source(at, "*.csv")
+    stored.mapping = {"storage_type": typed, "storage_config": {typed: typed}}
+    splunk = SimpleNamespace(
+        id="s", type=SimpleNamespace(value="splunk"), base_url=typed, host=None, port=None,
+        username=typed, password=typed, database=typed,
+        mapping={"use_token": False, "datamodel_filter": typed},
+    )  # fmt: skip
+    for one in (source, stored, splunk):
+        model = build_model_json(one)
+        assert typed in json.dumps(model, ensure_ascii=False).replace("\\\\", "\\")
+        server = PgwireServer(
+            bundle_dir=tmp_path / "server", spec=bundle_spec_for("files"), model=model,
+            ports=PortPair(5433, "127.0.0.1", 5533),
+        )  # fmt: skip
+        text = server.write_model().read_text()
+        assert _as_the_server_reads(text, {"SERVER_KEY": "sk"}) == model
+        assert "$" not in text

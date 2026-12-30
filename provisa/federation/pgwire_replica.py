@@ -430,11 +430,19 @@ def _files_operand(source: Any) -> dict:
             FilePatternOutsideSource,
             inside_pattern,
             matched_files,
+            one_file_url,
             require_inside,
         )
 
         try:
             require_inside(raw_path, spec["file_glob"])
+            # A source of one file is given to the adapter as that file, where its path leads:
+            # the pattern would reach the files beside it, one that arrives later among them.
+            alone = (
+                one_file_url(resolved_dir, spec["file_glob"])
+                if drive is None and source_glob is None and Path(resolved_dir).is_file()
+                else None
+            )
         except FilePatternOutsideSource as refused:
             # The source's other tables are served; this one is refused by the same check where
             # it is attached or landed (_require_served_inside).
@@ -443,12 +451,12 @@ def _files_operand(source: Any) -> dict:
         pattern = inside_pattern(spec["file_glob"])
         if source_glob is not None or drive is None:
             matched_files(raw_path, spec["file_glob"], drive_storage_options(source))
-        # A drive table's url is within the drive, as its directory is.
-        url = (
-            "/".join(p for p in (resolved_dir, pattern) if p)
-            if drive is not None
-            else str(Path(resolved_dir) / pattern)
-        )
+        if alone is not None:
+            url = alone
+        elif drive is not None:  # within the drive, as its directory is
+            url = "/".join(p for p in (resolved_dir, pattern) if p)
+        else:
+            url = str(Path(resolved_dir) / pattern)
         entry = {"name": spec["name"], "url": url}
         if spec.get("source_file_column"):
             entry["sourceFileColumn"] = spec["source_file_column"]
@@ -995,10 +1003,16 @@ class PgwireServer:  # REQ-955
         return cmd
 
     def write_model(self) -> Path:
-        """Write ``model/model.json`` into the bundle from the source config (REQ-955)."""
+        """Write ``model/model.json`` into the bundle from the source config (REQ-955).
+
+        Calcite replaces each ``${NAME}`` and ``${NAME:default}`` in the file's text, before it
+        is parsed, with a variable of the server's environment or the default. Every reference a
+        source holds is resolved before the model is built, and Provisa writes none of its own
+        there, so any left is text a user typed (a path, a table's name, a password) and is
+        written so that it is read as that text: each ``$`` as its JSON escape."""
         path = self.model_path
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(self._model, indent=2))
+        path.write_text(json.dumps(self._model, indent=2).replace("$", "\\u0024"))
         return path
 
     def start(self) -> None:

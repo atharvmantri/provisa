@@ -719,18 +719,18 @@ async def _unbuild_outside_source(state, source, specs: list[dict]) -> None:
 
     from provisa.core.secrets import resolve_secrets
     from provisa.federation import replica_state
-    from provisa.file_source.files_glob import FilePatternOutsideSource, require_inside
+    from provisa.file_source.files_glob import FileOutsideSourceGlob, require_inside
 
     if not specs:
         return
     path = resolve_secrets(source.path or "")
     if not path:  # a source of mapping.storage_type names no path and takes no file pattern
         return
-    refused: dict[str, FilePatternOutsideSource] = {}
+    refused: dict[str, FileOutsideSourceGlob] = {}
     for spec in specs:
         try:
             await asyncio.to_thread(require_inside, path, spec["file_glob"])
-        except FilePatternOutsideSource as exc:
+        except FileOutsideSourceGlob as exc:
             refused[spec["name"]] = exc
     if not refused or state.tenant_db is None:  # no tenant plane yet: nothing has been built
         return
