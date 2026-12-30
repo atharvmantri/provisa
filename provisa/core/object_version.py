@@ -94,6 +94,7 @@ NOT_EDITED: tuple[str, ...] = (
     "created_at",
     "class_term_id",
     "class_term_derived",
+    "class_name",
     "source_tags_applied",
     "source_tags",
     "generated_kind",
