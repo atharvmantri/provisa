@@ -1897,18 +1897,19 @@ class BoltSession:
         if failure[1] == "deadline":
             self._fail_timed_out(deadline)
             return
+        from provisa.api.http_graphql import failure_of
+        from provisa.core.json_refusal import non_finite_refusal
+        from provisa.core.request_context import serving
+
         if failure[1] == "unwritten":
             # Its first rows were written, and a later one holds what only Python writes.
-            self._fail(what, RuntimeError(f"a kept read's answer ended part way: {failure[3]}"))
-            return
-        from provisa.api.http_graphql import failure_of
-
-        from provisa.core.json_refusal import non_finite_refusal
-
-        exc = failure_of(failure)()
-        if not isinstance(exc, Exception):
-            raise exc
-        self._fail(what, non_finite_refusal(exc) or exc)
+            exc = RuntimeError(f"a kept read's answer ended part way: {failure[3]}")
+        else:
+            exc = failure_of(failure)()
+            if not isinstance(exc, Exception):
+                raise exc
+        with serving(*self._serving()):  # what a failure is told as is the org's
+            self._fail(what, non_finite_refusal(exc) or exc)
 
     def _pull_rows(self, n: int) -> None:
         log.debug(
