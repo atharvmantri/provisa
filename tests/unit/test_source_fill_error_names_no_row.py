@@ -27,9 +27,11 @@ from unittest.mock import AsyncMock
 
 import duckdb
 import httpx
+import psycopg
 import pyarrow as pa
 import pytest
 import respx
+import sqlglot
 
 from provisa.api_source import engine_cache, fill_cache
 from provisa.api_source.engine_cache import CacheLocation, create_and_insert
@@ -38,6 +40,13 @@ from provisa.api_source.models import ApiColumn, ApiColumnType
 from provisa.cache.values_cte import InlineRows, build_values_cte_sql
 from provisa.executor.session import EngineSession
 from provisa.federation.runtime import EngineRuntime
+from provisa.pgwire.pg_passthrough import (
+    BorrowedPgConnection,
+    PassthroughFailure,
+    open_passthrough,
+)
+from provisa.security.source_errors import source_errors
+from provisa.transpiler.bind_style import BoundStatement
 from tests.governed_pg import governed_database
 from tests.unit.test_api_fill_cache import BASE, _api_source, _clean, _endpoint, store  # noqa: F401
 from tests.unit.test_duckdb_conversion_error_words import (  # noqa: F401  # fixtures and clients
@@ -189,7 +198,7 @@ def landing(request, database, tmp_path, bind_org, monkeypatch):
     runtime.close()
 
 
-#: Each type, and the values it does not hold (a number is a boolean on DuckDB).
+#: Each type, and the values it does not hold.
 _NOT_OF_TYPE = [
     (type_, value)
     for type_ in (
@@ -203,13 +212,17 @@ _NOT_OF_TYPE = [
         "uuid",
     )
     for value in (_TEXT, _NUMBER, [_TEXT], {"a": _TEXT})
-    if (type_, value) != ("boolean", _NUMBER)
 ]
 
 
 @pytest.mark.parametrize(("type_", "value"), _NOT_OF_TYPE)
-async def test_a_landing_that_fails_names_no_value(landing, type_, value):
+async def test_a_landing_that_fails_names_no_value(landing, type_, value, request):
     table = f"landed_{_NOT_OF_TYPE.index((type_, value))}"
+    on_duckdb = request.node.callspec.params["landing"] == "duckdb"
+    if on_duckdb and (type_, value) == ("boolean", _NUMBER):  # a number is a boolean on DuckDB
+        columns, rows = [("id", type_)], [{"id": value}]
+        await landing.land_source_table(schema="public", table=table, columns=columns, rows=rows)
+        return
     with pytest.raises(Exception) as raised:
         await landing.land_source_table(
             schema="public",
@@ -248,6 +261,37 @@ def test_a_row_put_in_the_statement_that_fails_names_no_value():
     entry = InlineRows([{"id": _TEXT}], ["id"], column_types={"id": "numeric"})
     with pytest.raises(ValueError) as raised:
         build_values_cte_sql("SELECT id FROM people", "people", entry)
+    _names_no_value(raised.value)
+
+
+def _with_its_rows(value: Any) -> str:
+    types = {"id": "integer", "region": "text"}
+    entry = InlineRows(_rows(value), ["id", "region"], column_types=types)
+    return build_values_cte_sql("SELECT id FROM people WHERE region = 'north'", "people", entry)
+
+
+@pytest.mark.parametrize("value", [_TEXT, _NUMBER])
+@pytest.mark.parametrize("parsed", [True, False])
+def test_rows_put_in_a_statement_of_postgresql_that_fails_name_no_value(database, value, parsed):
+    sql = _with_its_rows(value)
+    tree = sqlglot.parse_one(sql, read="postgres") if parsed else None
+    statement = BoundStatement(sql, (), None, lowered=tree, of_a_role=True)
+    with psycopg.connect(database.dsn) as conn, pytest.raises(psycopg.DataError) as raised:
+        with source_errors(statement):
+            conn.execute(sql.encode())
+    _names_no_value(raised.value)
+
+
+@pytest.mark.parametrize("value", [_TEXT, _NUMBER])
+def test_rows_put_in_a_statement_read_off_the_wire_that_fails_name_no_value(database, value):
+    with psycopg.connect(database.dsn, autocommit=True) as conn:
+        borrowed = BorrowedPgConnection(
+            fileno=conn.fileno(), ssl_in_use=False, cancel=conn.cancel, release=lambda _: None
+        )
+        with pytest.raises(PassthroughFailure) as raised:
+            read = open_passthrough(lambda: borrowed, _with_its_rows(value), [], [0], None)
+            read.cursor.fetch(10)
+    assert raised.value.sqlstate in ("22P02", "22003")
     _names_no_value(raised.value)
 
 
@@ -369,3 +413,24 @@ async def test_a_filtered_role_is_told_no_value(
     words = ("not of type integer", "converted", "Conversion Error", "conversion")
     assert any(word in said for word in words), said
     _holds_none(said, logged, spans)
+
+
+@pytest.mark.parametrize("protocol", ["http", "pgwire", "ticket", "flight_sql"])
+async def test_a_value_an_error_names_is_seen_in_the_answer_the_log_and_the_span(
+    served, protocol, caplog, otel_spans, monkeypatch
+):
+    """What the test above reads shows a value where an error names one."""
+    from provisa.api.data import materialization
+
+    _, asks = served
+
+    async def put(*_args: Any, **_kwargs: Any) -> tuple[dict, dict, dict]:
+        raise ValueError(f"control {_TEXT}")
+
+    monkeypatch.setattr(materialization, "_materialize_api_to_engine_cache", put)
+    with caplog.at_level(logging.DEBUG):
+        refused, said = await asks[protocol]("SELECT id FROM public.people WHERE id > 0")
+    spans = "".join(span.to_json() for span in otel_spans.get_finished_spans())
+    seen = {"answer": said, "log": caplog.text, "span": spans}
+    assert refused
+    assert [where for where, text in seen.items() if _TEXT in text] == ["answer", "log", "span"]
