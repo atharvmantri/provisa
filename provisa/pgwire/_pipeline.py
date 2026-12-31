@@ -2681,6 +2681,7 @@ async def _govern_and_route(
     wire_formats: list[int] | None = None,
     route_hint: str | None = None,
     product_statement: bool = False,
+    model_statement: bool = False,
     building: str | None = None,
     relation_argument: bool = False,
     parsed: Callable[[], Any] | None = None,
@@ -2691,7 +2692,7 @@ async def _govern_and_route(
 
     ``serve_cached`` / ``wire_formats`` / ``route_hint`` / ``building``: see
     :func:`route_governed`. ``approved`` / ``approval_rules``: see :func:`_route_bounded`.
-    ``product_statement`` / ``relation_argument`` / ``parsed``: see :func:`govern_statement`."""
+    ``product_statement`` / ``model_statement`` / ``relation_argument`` / ``parsed``: see :func:`govern_statement`."""
     from provisa.api.app import state
 
     from provisa.core.statement_warnings import collecting
@@ -2739,6 +2740,7 @@ async def _govern_and_route(
             wire_formats=wire_formats,
             route_hint=route_hint,
             product_statement=product_statement,
+            model_statement=model_statement,
             building=building,
             relation_argument=relation_argument,
             parsed=parsed,
@@ -2809,6 +2811,7 @@ async def _govern_and_route_planned(
     wire_formats: list[int] | None = None,
     route_hint: str | None = None,
     product_statement: bool = False,
+    model_statement: bool = False,
     building: str | None = None,
     relation_argument: bool = False,
     parsed: Callable[[], Any] | None = None,
@@ -2851,6 +2854,8 @@ async def _govern_and_route_planned(
                 role_id,
                 session_vars=session_vars,
                 product_statement=product_statement,
+                # A view's build runs the view's definition.
+                model_statement=model_statement or building is not None,
                 as_of=as_of,
                 relation_argument=relation_argument,
                 parsed=parsed,
@@ -3101,6 +3106,7 @@ class _Governed:
     # REQ-203: how it was asked to be governed, so a filter the approval hook adds to one use of it
     # is a row rule of the same statement governed again (_narrowed_by_approval).
     product_statement: bool = False
+    model_statement: bool = False
     relation_argument: bool = False
     # The session variables its caller gave out of band, of this use alone: never kept.
     session_vars: dict[str, str] | None = None
@@ -3133,7 +3139,11 @@ def _calls_a_registered_command(tree: Any, state: Any) -> bool:
         **(getattr(state, "tracked_functions", None) or {}),
         **(getattr(state, "tracked_webhooks", None) or {}),
     }
-    return bool(commands) and any(n.name in commands for n in tree.find_all(exp.Anonymous))
+    if not commands:
+        return False
+    from provisa.executor.command_localize import called_name
+
+    return any(called_name(n, commands) is not None for n in tree.find_all(exp.Anonymous))
 
 
 def governed_statement_is_current(
@@ -3205,6 +3215,7 @@ async def govern_statement(
     *,
     session_vars: dict[str, str] | None = None,
     product_statement: bool = False,
+    model_statement: bool = False,
     as_of: str | None = None,
     relation_argument: bool = False,
     parsed: Callable[[], Any] | None = None,
@@ -3229,6 +3240,10 @@ async def govern_statement(
     other check is. Stated by the product's own call site, as a GraphQL-built statement states
     ``sdl_joins``; no surface that carries a caller's SQL passes it.
 
+    ``model_statement`` (REQ-870): the statement is the model's -- a view's definition being built,
+    a registered command's own SQL -- so what it calls is not judged as its caller's calls are
+    (:func:`provisa.pgwire.call_rights.refuse_calls`); every other check is held on it.
+
     ``by_shape`` (REQ-1877): a value the text writes may be bound in the plan kept for the text's
     shape (``statement_shape``). False where what is read of the plan is the statement's own text
     (an EXPLAIN) or its values must stand in it (a view's build)."""
@@ -3248,6 +3263,7 @@ async def govern_statement(
             view,
             session_vars=session_vars,
             product_statement=product_statement,
+            model_statement=model_statement,
             as_of=as_of,
             relation_argument=relation_argument,
             parsed=parsed,
@@ -3261,6 +3277,7 @@ async def _govern_on_view(
     *,
     session_vars: dict[str, str] | None,
     product_statement: bool,
+    model_statement: bool,
     as_of: str | None,
     relation_argument: bool,
     parsed: Callable[[], Any] | None,
@@ -3308,6 +3325,8 @@ async def _govern_on_view(
         *_temp_key,
         # A statement governed as the product's is never the one kept for a role's same words.
         *([("provisa.product_statement", "1")] if product_statement else []),
+        # Nor is the model's, whose calls are not judged as its caller's (REQ-870).
+        *([("provisa.model_statement", "1")] if model_statement else []),
         # Nor is a catalog statement, whose guard is its own (REQ-2190).
         *([("provisa.catalog", "1")] if current_catalog_request.get() is not None else []),
         # Nor is a command's relation argument, held to the hard row cap and refused past it (REQ-1159).
@@ -3335,6 +3354,7 @@ async def _govern_on_view(
                 role,
                 session_vars=_session_vars,
                 product_statement=product_statement,
+                model_statement=model_statement,
                 as_of=as_of,
                 relation_argument=relation_argument,
                 parsed=reading,
@@ -3551,6 +3571,7 @@ async def _govern_anew(
     *,
     session_vars: Callable[[], dict[str, str]],
     product_statement: bool,
+    model_statement: bool,
     as_of: str | None,
     relation_argument: bool,
     parsed: Callable[[], Any] | None,
@@ -3571,6 +3592,7 @@ async def _govern_anew(
     from provisa.compiler.cte_utils import names_a_cte_in_scope
     from provisa.compiler.params import extract_params_comment, extract_relationship_guard_comment
     from provisa.compiler.sql_validator import (
+        GovernanceRefused,
         as_postgres,
         client_table_function,
         validate_sql,
@@ -3578,7 +3600,8 @@ async def _govern_anew(
         view_command_inputs,
     )
     from provisa.compiler.stage2 import govern, governed_tree, refuse_row_bounds
-    from provisa.pgwire.governed_plan import role_governance
+    from provisa.pgwire.call_rights import refuse_calls
+    from provisa.pgwire.governed_plan import OWN_STATEMENT, role_governance
     from provisa.security.selected_domains import refuse_outside
 
     state, role_id, surface = view.state, view.role_id, view.surface
@@ -3614,10 +3637,27 @@ async def _govern_anew(
     from provisa.core.pg_error import PostgresError
     from provisa.federation.duckdb_backend import syntax_error
 
+    # REQ-870: a statement the model holds (a view's definition, a command's own) or the product
+    # writes calls what its author may; a command's relation argument is always its caller's.
+    _callers = relation_argument or not (
+        model_statement or product_statement or OWN_STATEMENT.get()
+    )
+
+    async def _judge_calls(tree: Any) -> None:
+        await refuse_calls(tree, sql, role_id, state)
+
     try:
         _front = front or await prepare_front_end(
-            raw_sql, role_id, state, _localize_inline_commands, parsed=parsed
+            raw_sql,
+            role_id,
+            state,
+            _localize_inline_commands,
+            parsed=parsed,
+            judge_calls=_judge_calls if _callers else None,
         )
+    except GovernanceRefused:
+        # Nor is a call of a function the role may not make (REQ-870), recorded where it is found.
+        raise
     except DefinitionNotAvailable:
         # Not a parse error: a definition statement, refused as itself on every surface.
         raise
@@ -3712,8 +3752,6 @@ async def _govern_anew(
         gov_ctx,
     )
     if _outside:
-        from provisa.compiler.sql_validator import GovernanceRefused
-
         await write_denial(sql, role_id, _parsed_input, gov_ctx, state)
         raise GovernanceRefused(_outside)
     # ONE semantic statement: every view the statement reads is replaced by its SQL before
@@ -3999,6 +4037,7 @@ async def _govern_anew(
         as_of=as_of,
         travel=_travel,
         product_statement=product_statement,
+        model_statement=model_statement,
         relation_argument=relation_argument,
         front=_front if _front.localized else None,
         # Not kept: a write (its admission checks run per call) and a statement that runs a
@@ -4146,6 +4185,7 @@ async def _narrowed_by_approval(
             role,
             session_vars=lambda: given if given is not None else session_vars_for(role),
             product_statement=governed.product_statement,
+            model_statement=governed.model_statement,
             as_of=governed.as_of,
             relation_argument=governed.relation_argument,
             parsed=governed.reading,
@@ -9714,6 +9754,10 @@ async def _govern_compiled(
 
     refuse_definition(_compiled_tree)
     refuse_unserved(_compiled_tree)
+    # REQ-870: a function the translation of a graph statement handed on by its caller's name.
+    from provisa.pgwire.call_rights import refuse_named_calls
+
+    await refuse_named_calls(_compiled_tree, sql, role_id, state)
 
     # REQ-1319: the compiled path serves Flight and the gRPC proxy — a metric ask arriving
     # as semantic SQL (metrics.<name>) must expand through the SAME single expansion the
@@ -10928,6 +10972,7 @@ async def plan_pgwire_statement(  # REQ-589
             governed.role_id,
             session_vars=governed.session_vars,
             product_statement=governed.product_statement,
+            model_statement=governed.model_statement,
             as_of=governed.as_of,
             relation_argument=governed.relation_argument,
             parsed=governed.reading,

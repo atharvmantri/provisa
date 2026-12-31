@@ -81,7 +81,8 @@ def standalone_call(statement: ClientStatement, state, role_id: str) -> tuple[st
     # the function name as written, and that name is in the text. Asked on every execution, so
     # the common statement — an ordinary read — is answered without a parse.
     # REQ-913: walk-test, decides only whether the statement's tree is read
-    if not any(name in statement.text for name in callables):
+    text = statement.text.lower()
+    if not any(name.lower() in text for name in callables):
         return None
     import sqlglot.expressions as exp
     from sqlglot.errors import SqlglotError
@@ -135,13 +136,13 @@ def standalone_call(statement: ClientStatement, state, role_id: str) -> tuple[st
     # REQ-2168: written as its SQL command binding; answered as the command it names.
     called = called_name(node, callables)
     assert called is not None  # selected above
-    if not scalar_call and _shaped_by_its_statement(tree, node, callables[called], state):
+    if not scalar_call and _shaped_by_its_statement(tree, node, called, callables[called], state):
         return None
     return callables[called]["name"], list(node.expressions)
 
 
-def _shaped_by_its_statement(tree, node, command: dict, state) -> bool:
-    """Whether the statement orders, cuts or groups the rows of the call ``node`` of ``command``
+def _shaped_by_its_statement(tree, node, called: str, command: dict, state) -> bool:
+    """Whether the statement orders, cuts or groups the rows of ``node``, ``called``, of ``command``
     that localization composes (REQ-1159): its path, where the statement is answered as written
     and the role's row cap bounds its answer (REQ-005). A client's own LIMIT round the whole call
     (the SQL Explorer's sample) does not; nor is a call localization does not compose -- a
@@ -153,7 +154,7 @@ def _shaped_by_its_statement(tree, node, command: dict, state) -> bool:
 
     if command["name"] in (getattr(state, "tracked_webhooks", None) or {}):
         return False
-    if writes_called_in(tree, {node.name: command}):
+    if writes_called_in(tree, {called: command}):
         return False
     held = node.find_ancestor(exp.Select)
     shaped = ("order", "offset", "distinct", "group", "having")
