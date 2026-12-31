@@ -333,6 +333,11 @@ class _Plan:
     # A streamed result's audit record, built when the stream was opened and written when its
     # drain ends (see finalize_audit's ``defer_to_drain`` and audit_on_drain).
     audit_deferred: Any = field(default=None, repr=False)
+    # REQ-2194: the transport hands its client the rows as they are pulled, and records how many
+    # were (Bolt): whichever terminal answers the statement holds its record back
+    # (``audit_pulled``), and the transport completes it when the result ends.
+    rows_pulled: bool = False
+    audit_pulled: "PulledAudit | None" = field(default=None, repr=False)
     # REQ-203: the approval hook answered this statement from what it remembered, not by asking
     # its service: the audit row says so. Carried here, not in the context, since a surface may
     # write the row on another run of its connection loop than the one that planned it.
@@ -6371,7 +6376,10 @@ class _AuditedDrain:
                 # REQ-1949: settled by the drain inside this one (_CutCheckedDrain) just now.
                 # REQ-2002: the models the statement embedded with.
                 record = dataclasses.replace(
-                    record, enforced=_enforced_with_limit_outcome(record.enforced, self._plan)
+                    record,
+                    enforced=_enforced_with_limit_outcome(
+                        record.enforced, self._plan, self._plan.limit_outcome
+                    ),
                 )
             complete_audit_record(record, self._started, status_code, self._rows)
 
@@ -6512,6 +6520,44 @@ def _settle_stream_cut(plan: _Plan) -> None:
         plan.limit_outcome = "cut"
 
 
+def _statement_read(
+    plan: _Plan,
+    status_code: int,
+    cache_entry: Any = None,
+    cache_statement: int = 0,
+    *,
+    cache_hit: bool = False,
+) -> Any:
+    """Provenance (provisa/audit/provenance.py): why the plan took its route, what it read, and how
+    old the rows it was answered with are — decided by now, recorded here."""
+    from provisa.audit.context import StatementRead
+    from provisa.audit.provenance import data_age
+
+    return StatementRead(
+        route_reason=plan.route_reason,
+        sources=frozenset(plan.sources or ()),
+        data_age=(
+            data_age(plan, cache_entry, cache_statement)
+            if status_code == 200  # noqa: PLR2004 - HTTP OK
+            else None
+        ),
+        # REQ-1922: a hit is answered by this node, from its region's cache; the region the answer
+        # was read from is its entry's, in the data age. What residency found is of a read not made.
+        answered_in=None if cache_hit else plan.answered_in,
+    )
+
+
+def _recorded(plan: _Plan, read: Any) -> dict[str, Any]:
+    """``read`` as the outcome fields of its audit row."""
+    return {
+        "route_reason": read.route_reason,
+        "sources": read.sources,
+        "answered_in": read.answered_in,
+        "time_travel": plan.cache_as_of,
+        "data_age": read.data_age,
+    }
+
+
 def _audit_outcome(
     plan: _Plan,
     status_code: int,
@@ -6534,30 +6580,12 @@ def _audit_outcome(
             "a statement answered from the response cache was finalized without the entry it was "
             "served from: its audit row could not say how old the rows were"
         )
-    from provisa.audit.context import StatementRead, note_statement_read
-    from provisa.audit.provenance import data_age
+    from provisa.audit.context import note_statement_read
 
-    # Provenance (provisa/audit/provenance.py): why the plan took its route, what it read, and
-    # how old the rows it was answered with are — decided by now, recorded here.
-    _read = StatementRead(
-        route_reason=plan.route_reason,
-        sources=frozenset(plan.sources or ()),
-        data_age=(
-            data_age(plan, cache_entry if cache_hit else None, cache_statement)
-            if status_code == 200  # noqa: PLR2004 - HTTP OK
-            else None
-        ),
-        # REQ-1922: a hit is answered by this node, from its region's cache; the region the answer
-        # was read from is its entry's, in the data age. What residency found is of a read not made.
-        answered_in=None if cache_hit else plan.answered_in,
+    _read = _statement_read(
+        plan, status_code, cache_entry if cache_hit else None, cache_statement, cache_hit=cache_hit
     )
-    _outcome = {
-        "route_reason": _read.route_reason,
-        "sources": _read.sources,
-        "answered_in": _read.answered_in,
-        "time_travel": plan.cache_as_of,
-        "data_age": _read.data_age,
-    }
+    _outcome = _recorded(plan, _read)
     _audit = plan.audit
     if _audit is not None:
         note_statement_read(_read)  # the row of the GraphQL request the statement is a field of
@@ -6565,7 +6593,7 @@ def _audit_outcome(
         # REQ-1949: the row says what the row limit did to the answer the caller was given.
         # REQ-2002: and which models the statement embedded with.
         _audit = dataclasses.replace(
-            _audit, enforced=_enforced_with_limit_outcome(_audit.enforced, plan)
+            _audit, enforced=_enforced_with_limit_outcome(_audit.enforced, plan, plan.limit_outcome)
         )
     if _audit is not None and plan.approval_remembered:
         _audit = dataclasses.replace(_audit, approval_remembered=True)  # REQ-203
@@ -6587,6 +6615,59 @@ def finalize_deferred_read(plan: _Plan) -> None:
 
     _audit, _route, _outcome = _audit_outcome(plan, 200)
     plan.audit_deferred = build_audit_record(_audit, 200, None, route=_route, **_outcome)
+
+
+@dataclasses.dataclass(frozen=True)
+class PulledAudit:  # REQ-2194, REQ-074
+    """The record of a read whose client pulls its rows, but for its outcome."""
+
+    #: Of an answer its row limit cut, or whose cut was not to be checked (REQ-1949): said only to
+    #: a client that read to where it was cut. None of any other.
+    limited: Any
+    whole: Any
+    started: float
+    #: Every row of the answer.
+    rows: int | None
+
+    def done(self, status_code: int, given: int, *, to_the_end: bool) -> None:
+        """The result has ended, its client ``given`` so many rows. Any thread."""
+        from provisa.audit.pipeline import complete_audit_record
+
+        record = self.limited if to_the_end and self.limited is not None else self.whole
+        complete_audit_record(record, self.started, status_code, given)
+
+
+def _pulled_audit(
+    plan: _Plan, state: Any, audit: Any, route: str, outcome: dict[str, Any]
+) -> PulledAudit | None:
+    from provisa.audit.pipeline import build_audit_record
+
+    def built(of: Any) -> Any:
+        return build_audit_record(of, 200, state, route=route, **outcome)
+
+    if audit is None or plan.audit is None:
+        return None
+    if plan.limit_outcome is None:
+        return PulledAudit(None, built(audit), audit.started, plan.row_count)
+    unlimited = dataclasses.replace(
+        audit, enforced=_enforced_with_limit_outcome(plan.audit.enforced, plan, None)
+    )
+    return PulledAudit(built(audit), built(unlimited), audit.started, plan.row_count)
+
+
+def recorded_as_cut(plan: _Plan, state: Any) -> Any:
+    """The record of ``plan``'s read, answered whole, as it would be had its row limit cut the
+    answer (REQ-1949): for an adapter that answers the next one like it (REQ-2404)."""
+    from provisa.audit.pipeline import build_audit_record
+
+    assert plan.audit is not None  # a read of no principal is recorded nowhere, and is not kept
+    audit = dataclasses.replace(
+        plan.audit, enforced=_enforced_with_limit_outcome(plan.audit.enforced, plan, "cut")
+    )
+    outcome = _recorded(plan, _statement_read(plan, 200))
+    return build_audit_record(
+        audit, 200, state, route=cast("Route", plan.route).name.lower(), **outcome
+    )
 
 
 async def finalize_audit(
@@ -6634,7 +6715,9 @@ async def finalize_audit(
         cache_entry=cache_entry,
         cache_statement=cache_statement,
     )
-    if defer_to_drain and status_code == 200:  # noqa: PLR2004 - HTTP OK
+    if plan.rows_pulled and status_code == 200:  # noqa: PLR2004 - HTTP OK
+        plan.audit_pulled = _pulled_audit(plan, state, _audit, _route, _outcome)
+    elif defer_to_drain and status_code == 200:  # noqa: PLR2004 - HTTP OK
         from provisa.audit.pipeline import build_audit_record
 
         plan.audit_deferred = build_audit_record(
@@ -6904,21 +6987,22 @@ def streams_from_terminal(plan: _Plan, *, applies_columns: bool = False) -> bool
     return plan.embedded is None or not plan.embedded.rows
 
 
-def _enforced_with_limit_outcome(enforced: Any, plan: _Plan) -> Any:
+def _enforced_with_limit_outcome(enforced: Any, plan: _Plan, outcome: str | None) -> Any:
     """What was enforced on the statement, with what its row limit did to the answer
-    (REQ-1949): the audit row says the caller was given a cut answer, or one whose cut could not
-    be checked, beside the limit itself (``enforced.row_cap`` / ``table_caps``). A statement that
-    embedded texts names each model it used, with its version (REQ-2002)."""
+    (REQ-1949; ``outcome``, None: nothing to say): the audit row says the caller was given a cut
+    answer, or one whose cut could not be checked, beside the limit itself (``enforced.row_cap`` /
+    ``table_caps``). A statement that embedded texts names each model it used, with its version
+    (REQ-2002)."""
     embedded = plan.embedded.audit if plan.embedded is not None else None
-    if (plan.limit_outcome is None and embedded is None) or enforced is None:
+    if (outcome is None and embedded is None) or enforced is None:
         return enforced
     said = (
         None
-        if plan.limit_outcome is None
+        if outcome is None
         else {
             "limit": plan.row_limit.limit,
             "kind": plan.row_limit.kind,
-            "outcome": plan.limit_outcome,
+            "outcome": outcome,
         }
     )
 
