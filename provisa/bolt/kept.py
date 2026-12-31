@@ -41,11 +41,14 @@ from provisa._encoders import http_graphql as compiled
 from provisa.api import http_graphql, kept_reads
 from provisa.core import model_epochs
 from provisa.core.catalog_types import is_json_type
+from provisa.core.ir_types import is_ir_type
+from provisa.core.native_types import parse_native_type
 
 if TYPE_CHECKING:
     from provisa.api.rest.cypher_plan import CypherTranslation
     from provisa.audit.writer import AuditRecord
     from provisa.bolt.answer import Read
+    from provisa.compiler.introspect import ColumnMetadata
     from provisa.compiler.row_limit import RowLimit
     from provisa.core.statement_warnings import ServerWarning
 
@@ -328,16 +331,21 @@ def _may_hold_a_document(
         return True
     types = state.schema_build_cache["column_types"]
     return any(
-        table not in types or any(_is_document(column.data_type) for column in types[table])
+        table not in types or any(_is_document(column) for column in types[table])
         for table in tables_read(plan)
     )
 
 
-def _is_document(registered: str) -> bool:
-    typed = exp.DataType.build(registered, dialect="postgres", udt=True)
-    while typed.is_type(exp.DataType.Type.ARRAY) and typed.expressions:
-        typed = typed.expressions[0]  # an array of values holds no map
-    return is_json_type(typed.sql())
+def _is_document(column: ColumnMetadata) -> bool:
+    """Whether a value of ``column`` in JSON may be or hold a map. An array of plain values is
+    registered as JSON and holds none: its source's own type says what it is of."""
+    held = parse_native_type(column.native_type or column.data_type)
+    if held.kind != "array":
+        return is_json_type(column.data_type)
+    while held.kind == "array" and held.element is not None:
+        held = held.element
+    # One the vocabulary does not name may be a composite, whose fields hold anything.
+    return held.nested or is_json_type(held.spelling) or not is_ir_type(held.spelling)
 
 
 def _check_plan(plan: Any, rows: Any, translation: CypherTranslation, state: Any) -> None:

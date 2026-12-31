@@ -27,7 +27,9 @@ import psycopg
 import pytest
 
 from provisa.bolt import messages as msg
+from provisa.bolt.kept import _is_document
 from provisa.bolt.packstream import unpack
+from provisa.compiler.introspect import ColumnMetadata
 from tests import bolt_graph as graph
 from tests.integration.worker_boot_harness import WorkerBoot, _config
 from tests.unit.test_bolt_answer import _PACKED, _SETUP, Client, _table
@@ -516,6 +518,28 @@ def test_a_number_json_has_no_form_for_is_given_as_python_gives_it(
     assert recorded[0] == recorded[1]
 
 
+@pytest.mark.parametrize(
+    ("registered", "native", "document"),
+    [
+        ("varchar", None, False),
+        ("varchar", "varchar(20)", False),
+        ("jsonb", None, True),
+        ("text[]", None, False),
+        ("json", "jsonb", True),
+        ("json", "text[]", False),
+        ("json", "double precision[]", False),
+        ("json", "jsonb[]", True),
+        ("json", "hstore", True),
+        ("json", "hstore[]", True),
+        ("json", "a_composite[]", True),
+        ("json", "array(map(varchar,int))", True),
+    ],
+)
+def test_a_column_that_may_hold_a_map_is_known_by_its_type(registered, native, document):
+    column = ColumnMetadata("held", registered, True, native_type=native)
+    assert _is_document(column) is document
+
+
 @pytest.mark.parametrize("tags", ['{"virtual": true}', '{"nodes": [], "edges": []}'])
 def test_json_that_may_hold_a_stored_document_is_python_to_write(server, postgres, on, tags):
     """What such a document is taken for is decided by its value, in whatever row it comes."""
@@ -613,8 +637,8 @@ def test_a_failure_of_a_result_set_aside_is_told_when_it_is_pulled(server):
         assert unpack(records[0][2:])[0] == 9
         assert client.said(msg.PULL, {"n": -1, "qid": 0})[-1] == python
         client.said(msg.RESET)
-        assert len(_whole(client, _MANY, {})[1]) == 2500
         assert _keep(server, False) == 2
+        assert len(_whole(client, _MANY, {})[1]) == 2500
 
 
 def test_a_value_that_is_not_like_the_kept_one_is_answered_as_python_answers_it(server):
