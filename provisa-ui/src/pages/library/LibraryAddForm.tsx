@@ -318,7 +318,7 @@ export function LibraryAddForm({
                 <TextInput
                   label={t("referenceLibrary.fieldFollowHosts")}
                   data-testid="reflib-add-follow-hosts"
-                  ff="monospace"
+                  styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
                   value={followHosts}
                   onChange={(e) => setFollowHosts(e.currentTarget.value)}
                 />
