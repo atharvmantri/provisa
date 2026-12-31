@@ -489,6 +489,8 @@ def test_the_rows_and_names_are_the_same(source, sql, reads):
         # A total's row holds the one key and not the other.
         f'SELECT "v"."id", "k"."f" FROM {_K} JOIN {_V} ON {_ON}'
         ' GROUP BY GROUPING SETS (("v"."id"), ("k"."f"))',
+        # An output named by the column within it.
+        f'SELECT CAST("v"."id" AS text) FROM {_K} JOIN {_V} ON {_ON}',
         # Its rows are locked.
         f'SELECT "v"."id" FROM {_K} JOIN {_V} ON {_ON} FOR UPDATE',
         # A table of another schema by that name.
@@ -499,6 +501,25 @@ def test_the_rows_and_names_are_the_same(source, sql, reads):
 def test_a_statement_that_may_answer_otherwise_is_sent_as_it_is(source, sql):
     tree = sqlglot.parse_one(sql, read="postgres")
     assert without_key_only_nodes(tree.copy(), _known(source)) == tree
+
+
+def test_a_node_asked_for_is_told_by_its_key_alone(source):
+    """``EXISTS`` is never null, as another condition in its place may be: paper 14 has no b."""
+    source.execute(
+        "DELETE FROM papers WHERE a IS NULL; ALTER TABLE papers ALTER a SET NOT NULL;"
+        "INSERT INTO papers VALUES (14, 1, NULL)"
+    )
+    known, papers = _known(source), _of("papers", "p", "id", "a", "b")
+    asked = f'EXISTS(SELECT 1 FROM {_V} WHERE "p"."a" = "v"."id"'
+    for other, reads in (("", {"papers": 1}), (' AND "v"."id" > "p"."b"', None)):
+        for sql in (
+            f'SELECT "p"."id" FROM {papers} WHERE NOT {asked}{other})',
+            f'SELECT "p"."id", {asked}{other}) AS there FROM {papers}',
+        ):
+            tree = sqlglot.parse_one(sql, read="postgres")
+            sent = without_key_only_nodes(tree.copy(), known)
+            assert _reads(sent) == (reads or _reads(tree)), sent.sql()
+            assert _answer(source, sent) == _answer(source, tree)
 
 
 def test_a_key_of_several_columns_is_joined_by_all_of_them(source):

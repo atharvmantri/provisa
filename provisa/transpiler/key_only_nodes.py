@@ -170,6 +170,15 @@ def _reader(column: exp.Expr, relation: str) -> exp.Select | None:
     return None
 
 
+def _names_an_output(column: exp.Column) -> bool:
+    """Whether ``column`` may name an output it is only a part of, as PostgreSQL names
+    ``CAST(v.id AS text)`` ``id``: a column that is the whole of one is given its name (``_put``)."""
+    node: exp.Expr = column
+    while node.parent is not None and not isinstance(node.parent, exp.Select):
+        node = node.parent
+    return node.arg_key == "expressions" and node is not column and not isinstance(node, exp.Alias)
+
+
 def _reads_of(select: exp.Select, name: str, node: _Read) -> list[exp.Column] | None:
     """Each place in ``select`` that reads its relation ``name``, which is ``node``; None where one
     may read it in another way than by a column it is known to give."""
@@ -195,7 +204,7 @@ def _reads_of(select: exp.Select, name: str, node: _Read) -> list[exp.Column] | 
         if reader is not select:
             continue  # another relation of that name, of a query within
         read = _column(column)
-        if read is None or read[1] not in node.columns:
+        if read is None or read[1] not in node.columns or _names_an_output(column):
             return None
         reads.append(column)
     return reads
@@ -270,7 +279,8 @@ def _put(reads: list[exp.Column], match: _Match) -> None:
 
 def _told_by_its_witness(exists: exp.Exists, values: Values) -> None:
     """``EXISTS (SELECT 1 FROM venues v WHERE k.f = v.id)`` written ``k.f IS NOT NULL``: ``k`` has
-    no row there where an outer join left it none."""
+    no row there where an outer join left it none. Of no other condition: one that is null finds
+    no row, and in its place would make the answer null."""
     select = exists.this
     if not isinstance(select, exp.Select) or _held(select) != {"expressions", "from_", "where"}:
         return
@@ -279,9 +289,6 @@ def _told_by_its_witness(exists: exp.Exists, values: Values) -> None:
     relation = select.args["from_"].this
     name, node = _relation_name(relation), _read_of(relation)
     if name is None or node is None or not node.whole:
-        return
-    reads = _reads_of(select, name, node)
-    if reads is None:
         return
     conditions = _conditions(select.args["where"].this)
     around = {
@@ -298,16 +305,11 @@ def _told_by_its_witness(exists: exp.Exists, values: Values) -> None:
         for reference in _references(witness, node, values):
             assert witness is not None  # it has a foreign key
             match = _matched(conditions, (name, witness_name), (node, witness), reference)
-            if match is None or any(_name(c.this) not in match.stands_for for c in reads):
+            if match is None or len(match.conditions) != len(conditions):
                 continue
-            _put(reads, match)
-            there = exp.Not(
-                this=exp.Is(
-                    this=next(iter(match.stands_for.values())).copy(), expression=exp.null()
-                )
-            )
-            rest = [c for c in conditions if not any(c is said for said in match.conditions)]
-            exists.replace(exp.paren(exp.and_(there, *rest, copy=False), copy=False))
+            stand_in = next(iter(match.stands_for.values())).copy()
+            there = exp.Not(this=exp.Is(this=stand_in, expression=exp.null()))
+            exists.replace(exp.paren(there, copy=False))
             return
 
 

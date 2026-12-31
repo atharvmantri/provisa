@@ -228,6 +228,15 @@ async def test_each_role_reads_its_own_rows(server, surface, order):
 
 
 @pytest.mark.parametrize("surface", list(_SURFACES))
+async def test_the_engine_answers_the_same_rows(server, surface):
+    """Each statement asked of the engine itself, which reads every table."""
+    for query, (every, ruled) in _CASES.items():
+        asked = f"// @provisa route=federated\n{query}"
+        assert await _SURFACES[surface](server, asked, _EVERY) == every, query
+        assert await _SURFACES[surface](server, asked, _RULED) == ruled, query
+
+
+@pytest.mark.parametrize("surface", list(_SURFACES))
 @pytest.mark.parametrize("query", [_HOP, _TWO])
 async def test_the_people_are_not_read(server, surface, query):
     """While their table is locked against every read, the statement that needs none answers."""
