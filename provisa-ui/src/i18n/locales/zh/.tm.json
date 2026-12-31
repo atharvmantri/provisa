@@ -3802,7 +3802,7 @@
   "zh/favorites.json::favorites.add": "Add to favorites",
   "zh/favorites.json::favorites.added": "Added {{label}} to favorites",
   "zh/favorites.json::favorites.copyFailed": "Some favorites kept in this browser were not saved to the server. They are kept here and tried again on your next visit. {{reason}}",
-  "zh/favorites.json::favorites.empty": "No favorites yet. Press the star in SQL Explorer, Cypher or SPARQL, or on a diagram, to keep it here.",
+  "zh/favorites.json::favorites.empty": "No favorites yet. Press the star in SQL Explorer, Cypher or SPARQL, or on a view, metric, report or diagram, to keep it here.",
   "zh/favorites.json::favorites.kind.diagram": "Diagrams",
   "zh/favorites.json::favorites.kind.metric": "Metrics",
   "zh/favorites.json::favorites.kind.query": "Queries",
