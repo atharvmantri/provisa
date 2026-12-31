@@ -1647,8 +1647,9 @@ def _unqualified_refused(  # REQ-039
             return in_view and _may_read_hidden(col, around, gov_ctx, {})
         if not depth and key == "group" and name in outputs:
             return False
+        given = [item for item in items.held if shown_to(item, col)]
         in_scope.update(
-            (f"{depth}.{alias}", tid) for alias, tid in _registered(items.held, gov_ctx).items()
+            (f"{depth}.{alias}", tid) for alias, tid in _registered(given, gov_ctx).items()
         )
     # Nothing resolves the name: refused when a governed relation is in this or an enclosing
     # scope, as a physical column the model does not serve is never passed through.
