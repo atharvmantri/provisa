@@ -228,17 +228,11 @@ _PLAIN = [
 
 def test_the_save_reads_a_stored_name_in_any_letter_case(monkeypatch):
     """A stored name is read in any letter case, as where the rule is applied."""
-    rule = (
-        "id NOT IN (SELECT t.id FROM s.trips t JOIN (SELECT id, ip AS b FROM s.trips) x"
-        " ON x.id = t.id WHERE EXISTS (SELECT 1 FROM s.zones z WHERE x.b > z.name))"
-    )
-    assert "an inet or a cidr" in (_saved(monkeypatch, rule, _NAMED, rules._ADDRESS_FACTS) or "")
+    rule = "NULLIF(ip, '9.0.0.1/32') IS NOT NULL"
     tables = rules._state(monkeypatch, rule, _TRIPS).tables
     column = next(c for c in tables[0]["columns"] if c["column_name"] == "ip")
     column |= {"column_name": "Ip", "subtype": "inet"}
-    refused = validate_rls_predicate(
-        "NULLIF(ip, '9.0.0.1/32') IS NOT NULL", tables[:1], tables, naming=PLAIN_NAMING
-    )
+    refused = validate_rls_predicate(rule, tables[:1], tables, naming=PLAIN_NAMING)
     assert refused is not None and "an inet or a cidr" in refused
 
 
@@ -332,6 +326,22 @@ async def test_a_delete_takes_only_the_rows_the_rule_keeps(monkeypatch, rule):
         con.execute(_DUCKDB_NAMED)
         con.execute(text)
         assert con.execute("SELECT id FROM s.trips").fetchall() == [(2,)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("test", ["x.b > z.name", "z.name < x.b"])
+async def test_an_address_beside_a_text_column_is_compared_as_an_address(monkeypatch, test):
+    """Trip 2's address is after zone 1's, and before it as text."""
+    rule = (
+        "id NOT IN (SELECT t.id FROM s.trips t JOIN (SELECT id, ip AS b FROM s.trips) x"
+        f" ON x.id = t.id WHERE EXISTS (SELECT 1 FROM s.zones z WHERE {test}))"
+    )
+    assert _saved(monkeypatch, rule, _NAMED, rules._ADDRESS_FACTS) is None
+    physical = await _physical(monkeypatch, rule)
+    assert rules._duckdb(physical.copy(), _DUCKDB_NAMED) == [1, 3]
+    for dialect in _OTHERS:
+        with pytest.raises(SubtypeOperationRefused):
+            source._written(physical.copy(), dialect)
 
 
 _NOT_AMONG = [
