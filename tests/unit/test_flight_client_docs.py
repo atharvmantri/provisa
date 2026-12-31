@@ -9,7 +9,8 @@
 # permission from the copyright holder.
 
 """The Arrow Flight, JDBC and browser examples of docs/integrations.md and docs/python-client.md
-connect as written: each is held to the code that reads it."""
+connect as written, and docs/security.md names the places Flight reads a credential: each is held
+to the code that reads it."""
 
 # Requirements: REQ-045, REQ-1263, REQ-2175
 
@@ -21,12 +22,14 @@ from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.flight as flight
+import pytest
 
 from provisa.api.flight.server import ProvisaFlightServer
 from provisa_client import browser
 
 _REPO = Path(__file__).resolve().parents[2]
 _INTEGRATIONS = (_REPO / "docs" / "integrations.md").read_text(encoding="utf-8")
+_SECURITY = (_REPO / "docs" / "security.md").read_text(encoding="utf-8")
 _CLIENT = (_REPO / "docs" / "python-client.md").read_text(encoding="utf-8")
 
 
@@ -78,6 +81,33 @@ def test_the_adbc_example_reaches_the_server_with_its_credential_and_role(monkey
     }
     assert described == [as_the_page_says]
     assert asked == [as_the_page_says]
+
+
+class _TokenHandshake(flight.ClientAuthHandler):
+    """A client that presents its token in the Flight handshake."""
+
+    def authenticate(self, outgoing, incoming):
+        outgoing.write(json.dumps({"token": "provisa_pat_..."}).encode())
+        incoming.read()
+
+    def get_token(self):
+        return b""
+
+
+def test_the_handshake_takes_no_credential_and_the_security_page_says_so():
+    """pyarrow answers the Handshake RPC itself and refuses it, whatever it carries."""
+    server = ProvisaFlightServer(_State(), location="grpc://127.0.0.1:0")
+    try:
+        with flight.connect(f"grpc://127.0.0.1:{server.port}") as client:
+            with pytest.raises(pa.ArrowNotImplementedError):
+                client.authenticate(_TokenHandshake())
+            with pytest.raises(pa.ArrowNotImplementedError):
+                client.authenticate_basic_token("alice", "secret")
+    finally:
+        server.shutdown()
+    (row,) = re.findall(r"^\| Arrow Flight \|.*$", _SECURITY, re.MULTILINE)
+    assert "`token` in the ticket payload" in row
+    assert "the handshake takes no credential" in row
 
 
 def test_every_ticket_written_out_names_a_role():
