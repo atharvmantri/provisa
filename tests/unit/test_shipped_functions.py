@@ -44,9 +44,19 @@ def _chdb(query: str) -> set[str]:
     return {line.strip('"').lower() for line in str(chdb.query(query, "CSV")).split()}
 
 
+#: What ClickHouse ships where it is built with ICU, which its macOS build is not.
+_OF_ICU = {
+    f"{name}utf8" for name in ("casefold", "lower", "removeaccents", "removediacritics", "upper")
+} | {
+    "convertcharset",
+    *(f"normalizeutf8{form}" for form in ("nfc", "nfd", "nfkc", "nfkccasefold", "nfkd")),
+}
+
+
 def test_clickhouses_lists_are_what_clickhouse_ships():
     of = "SELECT name FROM system.functions WHERE origin = 'System' AND "
-    assert shipped.CLICKHOUSE == _chdb(of + "NOT is_aggregate") - postgres_functions()
+    live = _chdb(of + "NOT is_aggregate") - postgres_functions()
+    assert shipped.CLICKHOUSE == live | _OF_ICU
     assert shipped.CLICKHOUSE_AGGREGATES == _chdb(of + "is_aggregate")
     combinators = _chdb("SELECT name FROM system.aggregate_function_combinators")
     assert set(shipped.CLICKHOUSE_COMBINATORS) == combinators

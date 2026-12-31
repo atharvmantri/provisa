@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -148,6 +148,8 @@ def written(call: exp.Expr) -> Written:
         schema = parent.args.get("db")
     elif isinstance(parent, exp.Dot) and parent.expression is call:
         schema = parent.this.expression if isinstance(parent.this, exp.Dot) else parent.this
+        if not isinstance(schema, exp.Identifier):
+            schema = None  # (value).f(), DuckDB's f(value)
     elif isinstance(parent, (exp.Filter, exp.WithinGroup)) and parent.this is call:
         # sqlglot reads a qualified call with FILTER or WITHIN GROUP as a column of its schema.
         held = parent.parent
@@ -191,15 +193,18 @@ def _combined(name: str) -> bool:
     )
 
 
+def _served_everywhere(name: str) -> bool:
+    return name in postgres_functions() or name in _GRAMMAR or name in _PROVISAS
+
+
 def is_shipped(name: str, dialect: str) -> bool:
     """Whether the function ``name``, in lower case, is one PostgreSQL or the engine of ``dialect``
     ships, or one Provisa defines."""
     return (
-        name in postgres_functions()
-        or name in _GRAMMAR
-        or name in _PROVISAS
+        _served_everywhere(name)
         or name in _engine_ships(dialect)
         or (dialect == "clickhouse" and _combined(name))
+        or (dialect == "duckdb" and name in _OPERATORS)  # "~~"(a, b)
     )
 
 
@@ -228,11 +233,13 @@ class Commands:
     """The registered commands a statement's calls are judged against. ``every``: all of them;
     ``usable``: those the role may use, an agent not offered to the person asking left out.
     ``transforms``: the names, in lower case, of the column transforms, which the pipeline applies
-    where the role may use them and refuses elsewhere (REQ-2131)."""
+    where the role may use them and refuses elsewhere (REQ-2131). ``is_column``: whether a name,
+    in lower case, is a registered column's."""
 
     every: tuple[dict, ...]
     usable: tuple[dict, ...]
     transforms: frozenset[str] = frozenset()
+    is_column: Callable[[str], bool] = lambda name: False
 
     def named(self, call: Written) -> list[dict]:
         """The commands ``call`` names: by SQL binding, or by the function its source holds. One
@@ -351,10 +358,12 @@ def _called_in_its_source(call: Written, command: Mapping) -> bool:
     return call.schema is None or _same_name(call.schema, command["schema_name"])
 
 
-def refused_calls(tree: exp.Expr, commands: Commands, dialect: str) -> list[ValidationViolation]:
+def refused_calls(
+    tree: exp.Expr, commands: Commands, dialect: Callable[[], str]
+) -> list[ValidationViolation]:
     """V009 for each function the statement ``tree`` calls that its role may not. ``tree`` is the
     statement as its caller wrote it, read as written (``sql_validator.READ``) and never changed;
-    ``dialect``, the engine's."""
+    ``dialect`` gives the engine's, asked for a name PostgreSQL does not ship."""
     refused: dict[str, ValidationViolation] = {}
     for call in tree.find_all(exp.Func):
         if isinstance(call, exp.Anonymous):
@@ -466,7 +475,7 @@ def refused_names(tree: exp.Expr) -> list[ValidationViolation]:
 
 
 def _refused_call(
-    call: exp.Anonymous, name: Written, commands: Commands, dialect: str
+    call: exp.Anonymous, name: Written, commands: Commands, dialect: Callable[[], str]
 ) -> ValidationViolation | None:
     named = commands.named(name)
     if named:
@@ -478,16 +487,27 @@ def _refused_call(
         # V006 compares a command's name in any case: one quoted as another name is no command.
         close = commands.named(Written(name.name, False, name.schema))
         return not_governed(call) if close else None
+    if low == "columns":
+        return None  # a form of the select list, refused as one (V006), whatever it is written of
     if low in MAPPINGS or refused_in_a_governed_statement(low, True) is not None:
         return None  # refused, or served, by its own rule (V006, V007)
     if name.quoted and name.name != low:
         return _unknown(name.name)  # PostgreSQL's and the engine's are named in lower case
-    if name.schema is not None and name.schema.name.lower() not in _OWN_SCHEMAS:
+    if (
+        name.schema is not None
+        and name.schema.name.lower() not in _OWN_SCHEMAS
+        # DuckDB reads column.upper() as upper(column); whether it is served is V003's to judge.
+        and not (dialect() == "duckdb" and commands.is_column(name.schema.name.lower()))
+    ):
         return _unknown(f"{name.schema.name}.{name.name}")
-    return None if is_shipped(low, dialect) else _unknown(name.name)
+    if _served_everywhere(low) or is_shipped(low, dialect()):
+        return None
+    return _unknown(name.name)
 
 
-def _refused_typed(call: exp.Expr, commands: Commands, dialect: str) -> ValidationViolation | None:
+def _refused_typed(
+    call: exp.Expr, commands: Commands, dialect: Callable[[], str]
+) -> ValidationViolation | None:
     """As :func:`_refused_call`, for a function sqlglot reads as a node of its own."""
     names = _typed_names(call)
     if not names or _read_as_relation(call):
@@ -499,14 +519,21 @@ def _refused_typed(call: exp.Expr, commands: Commands, dialect: str) -> Validati
         named = commands.named(as_written)
         if named:
             return _of_command(call, as_written, named, commands)
-    return None if any(is_shipped(n, dialect) for n in names) else _unknown(names[0])
+    if any(_served_everywhere(n) or is_shipped(n, dialect()) for n in names):
+        return None
+    return _unknown(names[0])
 
 
 def commands_of(
-    every: Iterable[dict], usable: Iterable[dict], transforms: Iterable[str] = ()
+    every: Iterable[dict],
+    usable: Iterable[dict],
+    transforms: Iterable[str] = (),
+    is_column: Callable[[str], bool] = lambda name: False,
 ) -> Commands:
     """:class:`Commands`, each command once: a registry holds one under several names."""
-    return Commands(_once(every), _once(usable), frozenset(n.lower() for n in transforms))
+    return Commands(
+        _once(every), _once(usable), frozenset(n.lower() for n in transforms), is_column
+    )
 
 
 def _once(commands: Iterable[dict]) -> tuple[dict, ...]:

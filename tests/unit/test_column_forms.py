@@ -46,6 +46,7 @@ def state(monkeypatch):
     ``acct`` with ``held_by`` hidden, which both ``pay`` and ``ssn`` are related to;
     ``kept`` with nothing hidden, which the role may write."""
     st = _state(["*"])
+    st.federation_engine = SimpleNamespace(dialect="duckdb")
     ctx = st.contexts["analyst"]
     acct = _meta(_ACCT, "acct", "acct")
     ctx.tables = {

@@ -238,6 +238,22 @@ def test_it_is_refused_wherever_it_stands(server, counted, form, name):
 
 
 @pytest.mark.parametrize(
+    "write",
+    [
+        "UPDATE sales.orders SET region = 'x' WHERE {f}(id) = 1",
+        "UPDATE sales.orders SET region = {f}(id)::text",
+        "DELETE FROM sales.orders WHERE id = 9 RETURNING {f}(id)",
+        "INSERT INTO sales.orders (id) SELECT {f}(id) + 10 FROM sales.orders",
+        "INSERT INTO sales.orders (id) VALUES ({f}(10))",
+    ],
+)
+@pytest.mark.parametrize("name", ["count_up", "hidden_up"])
+def test_it_is_refused_in_a_write(server, counted, write, name):
+    said = _refused(server, counted, "http", "org_admin", write.format(f=name))
+    assert "V009" in said, said
+
+
+@pytest.mark.parametrize(
     "call",
     [
         "public.levenshtein(region, 'a')",

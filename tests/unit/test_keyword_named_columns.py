@@ -289,7 +289,7 @@ def unregistered(embedded_postgres, pg, tmp_path, bind_org, monkeypatch):  # noq
 
 
 def _command(state, name: str, role: str) -> dict:
-    (table,) = [t for t in state.contexts[role].tables.values() if t.table_id == _TABLE_ID]
+    table = next(t for t in state.contexts[role].tables.values() if t.table_id == _TABLE_ID)
     return {
         "name": name,
         "source_id": table.source_id,

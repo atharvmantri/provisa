@@ -22,7 +22,7 @@ from typing import Any
 import sqlglot.expressions as exp
 
 
-def commands_judged(state: Any, role_id: str) -> Any:
+def commands_judged(state: Any, role_id: str, governance: Callable[[], Any] | None = None) -> Any:
     """The registered commands, and those ``role_id`` may use
     (``mutation_authz.command_reachable``), an agent only where its person is entitled to it."""
     from provisa.agents.as_command import withheld
@@ -33,11 +33,19 @@ def commands_judged(state: Any, role_id: str) -> Any:
     # A registry not loaded holds no command, and a name of none is refused.
     functions, webhooks, transforms = (getattr(state, r, None) or {} for r in registries)
     every = [*functions.values(), *webhooks.values()]
+
+    def is_column(name: str) -> bool:
+        return governance is not None and any(
+            column.lower() == name
+            for columns in governance().all_columns.values()
+            for column, _ in columns
+        )
+
     if not every:
-        return commands_of((), (), transforms)
+        return commands_of((), (), transforms, is_column)
     role = state.roles[role_id]
     usable = [c for c in every if command_reachable(c, role) and not withheld(state, role_id, c)]
-    return commands_of(every, usable, transforms)
+    return commands_of(every, usable, transforms, is_column)
 
 
 def columns_served(gov_ctx: Any) -> dict[str, bool]:
@@ -73,8 +81,8 @@ async def refuse_calls(
         return
     from provisa.compiler.called_functions import reads_fields, refused_calls, refused_fields
 
-    commands = commands_judged(state, role_id)
-    refused = refused_calls(tree, commands, state.federation_engine.dialect)
+    commands = commands_judged(state, role_id, governance)
+    refused = refused_calls(tree, commands, lambda: state.federation_engine.dialect)
     if reads_fields(tree):
         served = {} if governance is None else columns_served(governance())
         refused += refused_fields(tree, served)

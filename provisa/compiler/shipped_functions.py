@@ -153,62 +153,59 @@ DUCKDB = frozenset(
 #: ClickHouse's functions of a value.
 CLICKHOUSE = frozenset(
     """
-    __actionname __applyfilter __bitboolmaskand __bitboolmaskor __bitswaplasttwo
-    __bitwrapperfunc __divideintegers __getscalar __groupingforcube __groupingforgroupingsets
-    __groupingforrollup __groupingordinary __patchpartitionid __scalarsubqueryresult
-    __toyearcalendaronly _cast accuratecast accuratecastordefault accuratecastornull adddate
-    adddays addhours addinterval addmicroseconds addmilliseconds addminutes addmonths
-    addnanoseconds addquarters addresstoline addresstolinewithinlines addresstosymbol addseconds
-    addtupleofintervals addweeks addyears aes_decrypt_mysql aes_encrypt_mysql aiclassify aiembed
-    aiextract aifilter aigenerate airedact aisimilarity aitranslate alphatokens and
-    appendtrailingcharifabsent areacartesian areaspherical array array_union arrayall arrayauc
-    arrayaucpr arrayautocorrelation arrayavg arraybottomk arraycombinations arraycompact
-    arrayconcat arraycount arraycumsum arraycumsumnonnegative arraydifference arraydistinct
-    arraydotproduct arrayelement arrayelementornull arrayenumerate arrayenumeratedense
-    arrayenumeratedenseranked arrayenumerateuniq arrayenumerateuniqranked arrayexcept
-    arrayexists arrayfill arrayfilter arrayfirst arrayfirstindex arrayfirstornull arrayflatten
-    arrayflattenedlength arrayfold arrayintersect arrayjaccardindex arrayjoin arraylast
+    __actionname __applyfilter __bitboolmaskand __bitboolmaskor __bitswaplasttwo __bitwrapperfunc
+    __divideintegers __getscalar __groupingforcube __groupingforgroupingsets __groupingforrollup
+    __groupingordinary __patchpartitionid __scalarsubqueryresult __toyearcalendaronly _cast
+    accuratecast accuratecastordefault accuratecastornull adddate adddays addhours addinterval
+    addmicroseconds addmilliseconds addminutes addmonths addnanoseconds addquarters addresstoline
+    addresstolinewithinlines addresstosymbol addseconds addtupleofintervals addweeks addyears
+    aes_decrypt_mysql aes_encrypt_mysql aiclassify aiembed aiextract aifilter aigenerate airedact
+    aisimilarity aitranslate alphatokens and appendtrailingcharifabsent areacartesian areaspherical
+    array array_union arrayall arrayauc arrayaucpr arrayautocorrelation arrayavg arraybottomk
+    arraycombinations arraycompact arrayconcat arraycount arraycumsum arraycumsumnonnegative
+    arraydifference arraydistinct arraydotproduct arrayelement arrayelementornull arrayenumerate
+    arrayenumeratedense arrayenumeratedenseranked arrayenumerateuniq arrayenumerateuniqranked
+    arrayexcept arrayexists arrayfill arrayfilter arrayfirst arrayfirstindex arrayfirstornull
+    arrayflatten arrayflattenedlength arrayfold arrayintersect arrayjaccardindex arrayjoin arraylast
     arraylastindex arraylastornull arraylevenshteindistance arraylevenshteindistanceweighted
     arraymap arraymax arraymaxindex arraymin arrayminindex arraynormalizedgini
     arraypackbitgroupstofixedstring arraypackbitgroupstostring arraypackbitgroupstouint64
-    arraypackbitstofixedstring arraypackbitstostring arraypackbitstouint64
-    arraypartialpermutations arraypartialreversesort arraypartialshuffle arraypartialsort
-    arraypermutations arraypopback arraypopfront arrayprauc arrayproduct arraypushback
-    arraypushfront arrayrandomsample arrayreduce arrayreduceinranges arrayremove arrayremoveat
-    arrayresize arrayreverse arrayreversefill arrayreversesort arrayreversesplit arrayrocauc
-    arrayrotateleft arrayrotateright arrayshiftleft arrayshiftright arrayshingles arrayshuffle
-    arraysimilarity arrayslice arraysort arraysplit arraystringconcat arraysum
-    arraysymmetricdifference arraytopk arraytranspose arrayunion arrayuniq arraywithconstant
-    arrayzip arrayzipunaligned assigncentroid assumenotnull authenticateduser authuser avg2 bar
-    base32decode base32encode base58decode base58encode base64decode base64encode
-    base64urldecode base64urlencode basename bin bitcount bithammingdistance bitmapand
-    bitmapandcardinality bitmapandnot bitmapandnotcardinality bitmapbuild bitmapcardinality
-    bitmapcontains bitmaphasall bitmaphasany bitmapmax bitmapmin bitmapor bitmaporcardinality
-    bitmapsubsetinrange bitmapsubsetlimit bitmaptoarray bitmaptransform bitmapxor
-    bitmapxorcardinality bitmasktoarray bitmasktolist bitpositionstoarray bitrotateleft
+    arraypackbitstofixedstring arraypackbitstostring arraypackbitstouint64 arraypartialpermutations
+    arraypartialreversesort arraypartialshuffle arraypartialsort arraypermutations arraypopback
+    arraypopfront arrayprauc arrayproduct arraypushback arraypushfront arrayrandomsample arrayreduce
+    arrayreduceinranges arrayremove arrayremoveat arrayresize arrayreverse arrayreversefill
+    arrayreversesort arrayreversesplit arrayrocauc arrayrotateleft arrayrotateright arrayshiftleft
+    arrayshiftright arrayshingles arrayshuffle arraysimilarity arrayslice arraysort arraysplit
+    arraystringconcat arraysum arraysymmetricdifference arraytopk arraytranspose arrayunion
+    arrayuniq arraywithconstant arrayzip arrayzipunaligned assigncentroid assumenotnull
+    authenticateduser authuser avg2 bar base32decode base32encode base58decode base58encode
+    base64decode base64encode base64urldecode base64urlencode basename bin bitcount
+    bithammingdistance bitmapand bitmapandcardinality bitmapandnot bitmapandnotcardinality
+    bitmapbuild bitmapcardinality bitmapcontains bitmaphasall bitmaphasany bitmapmax bitmapmin
+    bitmapor bitmaporcardinality bitmapsubsetinrange bitmapsubsetlimit bitmaptoarray bitmaptransform
+    bitmapxor bitmapxorcardinality bitmasktoarray bitmasktolist bitpositionstoarray bitrotateleft
     bitrotateright bitslice bittest bittestall bittestany bitwise_and bitwise_or bitwise_xor
     blocknumber blockserializedsize blocksize buildid bytehammingdistance bytesize byteslice
-    byteswap casewithexpr casewithexpression casewithoutexpr casewithoutexpression cast
+    byteswap casefoldutf8 casewithexpr casewithexpression casewithoutexpr casewithoutexpression cast
     changeday changehour changeminute changemonth changesecond changeyear chdb cityhash64 clamp
-    coalesce coloroklabtosrgb coloroklchtosrgb colorsrgbtooklab colorsrgbtooklch
-    comparesubstrings concatassumeinjective concatwithseparator
-    concatwithseparatorassumeinjective connection_id connectionid conv cosinedistance
-    cosinedistancetransposed cosinedistancetransposedquantized countdigits countequal
-    countmatches countmatchescaseinsensitive countsubstrings countsubstringscaseinsensitive
-    countsubstringscaseinsensitiveutf8 crc32 crc32ieee crc64 curdate current_date
-    current_query_id current_timestamp current_timezone currentdatabase currenthandler
-    currentprofiles currentqueryid currentrequesturl currentroles currentschemas currentuser
-    cutfragment cutipv6 cutquerystring cutquerystringandfragment cuttofirstsignificantsubdomain
-    cuttofirstsignificantsubdomaincustom cuttofirstsignificantsubdomaincustomrfc
-    cuttofirstsignificantsubdomaincustomwithwww cuttofirstsignificantsubdomaincustomwithwwwrfc
-    cuttofirstsignificantsubdomainrfc cuttofirstsignificantsubdomainwithwww
-    cuttofirstsignificantsubdomainwithwwwrfc cuturlparameter cutwww dameraulevenshteindistance
-    database date_diff date_format datediff datename datetime64tosnowflakeid
-    datetimetosnowflakeid datetimetouuidv7 datetrunc day day_of_month day_of_week day_of_year
-    dayofmonth dayofweek dayofyear decodehtmlcomponent decodequotedprintable decodeurlcomponent
-    decodeurlformcomponent decodexmlcomponent decrypt defaultprofiles defaultroles
-    defaultvalueofargumenttype defaultvalueoftypename demangle dequantizeint8tobfloat16 dictget
-    dictgetall dictgetchildren dictgetdate dictgetdateordefault dictgetdatetime
+    coalesce coloroklabtosrgb coloroklchtosrgb colorsrgbtooklab colorsrgbtooklch comparesubstrings
+    concatassumeinjective concatwithseparator concatwithseparatorassumeinjective connection_id
+    connectionid conv convertcharset cosinedistance cosinedistancetransposed
+    cosinedistancetransposedquantized countdigits countequal countmatches
+    countmatchescaseinsensitive countsubstrings countsubstringscaseinsensitive
+    countsubstringscaseinsensitiveutf8 crc32 crc32ieee crc64 curdate current_date current_query_id
+    current_timestamp current_timezone currentdatabase currenthandler currentprofiles currentqueryid
+    currentrequesturl currentroles currentschemas currentuser cutfragment cutipv6 cutquerystring
+    cutquerystringandfragment cuttofirstsignificantsubdomain cuttofirstsignificantsubdomaincustom
+    cuttofirstsignificantsubdomaincustomrfc cuttofirstsignificantsubdomaincustomwithwww
+    cuttofirstsignificantsubdomaincustomwithwwwrfc cuttofirstsignificantsubdomainrfc
+    cuttofirstsignificantsubdomainwithwww cuttofirstsignificantsubdomainwithwwwrfc cuturlparameter
+    cutwww dameraulevenshteindistance database date_diff date_format datediff datename
+    datetime64tosnowflakeid datetimetosnowflakeid datetimetouuidv7 datetrunc day day_of_month
+    day_of_week day_of_year dayofmonth dayofweek dayofyear decodehtmlcomponent decodequotedprintable
+    decodeurlcomponent decodeurlformcomponent decodexmlcomponent decrypt defaultprofiles
+    defaultroles defaultvalueofargumenttype defaultvalueoftypename demangle dequantizeint8tobfloat16
+    dictget dictgetall dictgetchildren dictgetdate dictgetdateordefault dictgetdatetime
     dictgetdatetimeordefault dictgetdescendants dictgetfloat32 dictgetfloat32ordefault
     dictgetfloat64 dictgetfloat64ordefault dictgethierarchy dictgetint16 dictgetint16ordefault
     dictgetint32 dictgetint32ordefault dictgetint64 dictgetint64ordefault dictgetint8
@@ -217,66 +214,63 @@ CLICKHOUSE = frozenset(
     dictgetuint16 dictgetuint16ordefault dictgetuint32 dictgetuint32ordefault dictgetuint64
     dictgetuint64ordefault dictgetuint8 dictgetuint8ordefault dictgetuuid dictgetuuidordefault
     dicthas dictisin digits displayname distancecosine distancecosinetransposed distancel1
-    distancel2 distancel2squared distancel2transposed distancelinf distancelp divide
-    dividedecimal divideexact divideornull domain domainrfc domainwithoutwww domainwithoutwwwrfc
-    dotproduct dotproducttransposed dotproducttransposedquantized dumpcolumnstructure
-    dynamicelement dynamictype e editdistance editdistanceratio editdistanceratioutf8
-    editdistanceutf8 empty emptyarraydate emptyarraydatetime emptyarrayfloat32 emptyarrayfloat64
-    emptyarrayint16 emptyarrayint32 emptyarrayint64 emptyarrayint8 emptyarraystring
-    emptyarraytosingle emptyarrayuint16 emptyarrayuint32 emptyarrayuint64 emptyarrayuint8
-    enabledprofiles enabledroles encodequotedprintable encodeurlcomponent encodeurlformcomponent
-    encodexmlcomponent encrypt ends_with endswith endswithcaseinsensitive
-    endswithcaseinsensitiveutf8 endswithutf8 equals errorcodetoname evalmlmethod exp10 exp2
-    extractall extractallgroups extractallgroupshorizontal extractallgroupsvertical
-    extractgroups extractkeyvaluepairs extractkeyvaluepairswithescaping extracttextfromhtml
-    extracturlparameter extracturlparameternames extracturlparameters farmfingerprint64
-    farmhash64 file filesystemavailable filesystemcapacity filesystemunreserved
+    distancel2 distancel2squared distancel2transposed distancelinf distancelp divide dividedecimal
+    divideexact divideornull domain domainrfc domainwithoutwww domainwithoutwwwrfc dotproduct
+    dotproducttransposed dotproducttransposedquantized dumpcolumnstructure dynamicelement
+    dynamictype e editdistance editdistanceratio editdistanceratioutf8 editdistanceutf8 empty
+    emptyarraydate emptyarraydatetime emptyarrayfloat32 emptyarrayfloat64 emptyarrayint16
+    emptyarrayint32 emptyarrayint64 emptyarrayint8 emptyarraystring emptyarraytosingle
+    emptyarrayuint16 emptyarrayuint32 emptyarrayuint64 emptyarrayuint8 enabledprofiles enabledroles
+    encodequotedprintable encodeurlcomponent encodeurlformcomponent encodexmlcomponent encrypt
+    ends_with endswith endswithcaseinsensitive endswithcaseinsensitiveutf8 endswithutf8 equals
+    errorcodetoname evalmlmethod exp10 exp2 extractall extractallgroups extractallgroupshorizontal
+    extractallgroupsvertical extractgroups extractkeyvaluepairs extractkeyvaluepairswithescaping
+    extracttextfromhtml extracturlparameter extracturlparameternames extracturlparameters
+    farmfingerprint64 farmhash64 file filesystemavailable filesystemcapacity filesystemunreserved
     finalizeaggregation financialinternalrateofreturn financialinternalrateofreturnextended
     financialnetpresentvalue financialnetpresentvalueextended firstline firstnondefault
     firstsignificantsubdomain firstsignificantsubdomaincustom firstsignificantsubdomaincustomrfc
-    firstsignificantsubdomainrfc flatten flattentuple flipcoordinates format_bytes
-    format_datetime formatdatetime formatdatetimeinjodasyntax formatquery formatqueryfromjson
-    formatqueryornull formatquerysingleline formatquerysinglelineornull
-    formatreadabledecimalsize formatreadablequantity formatreadablesize formatreadabletimedelta
-    formatrow formatrownonewline fqdn fragment from_base32 from_base64 from_base64url from_days
-    from_hex from_unixtime from_utc_timestamp fromdayssinceyearzero fromdayssinceyearzero32
-    frommodifiedjulianday frommodifiedjuliandayornull fromunixtimestamp fromunixtimestamp64micro
-    fromunixtimestamp64milli fromunixtimestamp64nano fromunixtimestamp64second
-    fromunixtimestampinjodasyntax fromutctimestamp fullhostname fuzzbits fuzzquery gccmurmurhash
-    generaterandomstructure generateserialid generatesnowflakeid generateulid generateuuidv4
-    generateuuidv7 geodistance geohashdecode geohashencode geohashesinbox
-    geometryintersectcartesian geometryintersectspherical geotoh3 geotomgrs geotoutm
-    getclienthttpheader getmacro getmaxtablenamelengthfordatabase getmergetreesetting
-    getoskernelversion getserverport getserversetting getsetting getsettingordefault
-    getsizeofenumtype getsubcolumn gettypeserializationstreams globalin globalinignoreset
-    globalnotin globalnotinignoreset globalnotnullin globalnotnullinignoreset globalnullin
-    globalnullinignoreset globalvariable greatcircleangle greatcircledistance greater
+    firstsignificantsubdomainrfc flatten flattentuple flipcoordinates format_bytes format_datetime
+    formatdatetime formatdatetimeinjodasyntax formatquery formatqueryfromjson formatqueryornull
+    formatquerysingleline formatquerysinglelineornull formatreadabledecimalsize
+    formatreadablequantity formatreadablesize formatreadabletimedelta formatrow formatrownonewline
+    fqdn fragment from_base32 from_base64 from_base64url from_days from_hex from_unixtime
+    from_utc_timestamp fromdayssinceyearzero fromdayssinceyearzero32 frommodifiedjulianday
+    frommodifiedjuliandayornull fromunixtimestamp fromunixtimestamp64micro fromunixtimestamp64milli
+    fromunixtimestamp64nano fromunixtimestamp64second fromunixtimestampinjodasyntax fromutctimestamp
+    fullhostname fuzzbits fuzzquery gccmurmurhash generaterandomstructure generateserialid
+    generatesnowflakeid generateulid generateuuidv4 generateuuidv7 geodistance geohashdecode
+    geohashencode geohashesinbox geometryintersectcartesian geometryintersectspherical geotoh3
+    geotomgrs geotoutm getclienthttpheader getmacro getmaxtablenamelengthfordatabase
+    getmergetreesetting getoskernelversion getserverport getserversetting getsetting
+    getsettingordefault getsizeofenumtype getsubcolumn gettypeserializationstreams globalin
+    globalinignoreset globalnotin globalnotinignoreset globalnotnullin globalnotnullinignoreset
+    globalnullin globalnullinignoreset globalvariable greatcircleangle greatcircledistance greater
     greaterorequals greatest h3cellaream2 h3cellarearads2 h3distance h3edgeangle h3edgelengthkm
     h3edgelengthm h3exactedgelengthkm h3exactedgelengthm h3exactedgelengthrads h3getbasecell
     h3getdestinationindexfromunidirectionaledge h3getfaces h3getindexesfromunidirectionaledge
     h3getoriginindexfromunidirectionaledge h3getpentagonindexes h3getres0indexes h3getresolution
     h3getunidirectionaledge h3getunidirectionaledgeboundary h3getunidirectionaledgesfromhexagon
-    h3hexareakm2 h3hexaream2 h3hexring h3indexesareneighbors h3ispentagon h3isresclassiii
-    h3isvalid h3kring h3line h3numhexagons h3pointdistkm h3pointdistm h3pointdistrads
-    h3polygontocells h3polygontocellswithcontainment h3tocenterchild h3tochildren h3togeo
-    h3togeoboundary h3toparent h3tostring h3unidirectionaledgeisvalid halfmd5 has hasall
-    hasalltoken hasalltokens hasany hasanytoken hasanytokens hascolumnintable hasphrase
-    hassubsequence hassubsequencecaseinsensitive hassubsequencecaseinsensitiveutf8
-    hassubsequenceutf8 hassubstr hasthreadfuzzer hastoken hastokencaseinsensitive
-    hastokencaseinsensitiveornull hastokenornull hex highlight highlightquery hilbertdecode
-    hilbertencode hivehash hmac hop hopend hopstart hostname hour hypot icebergbucket icebergday
-    iceberghash iceberghour icebergmonth icebergtruncate icebergyear identity if ifnotfinite
-    ifnull ignore ilike in indexhint indexof indexofassumesorted inet6_aton inet6_ntoa inet_aton
-    inet_ntoa inignoreset initcaputf8 initial_query_id initial_query_start_time
+    h3hexareakm2 h3hexaream2 h3hexring h3indexesareneighbors h3ispentagon h3isresclassiii h3isvalid
+    h3kring h3line h3numhexagons h3pointdistkm h3pointdistm h3pointdistrads h3polygontocells
+    h3polygontocellswithcontainment h3tocenterchild h3tochildren h3togeo h3togeoboundary h3toparent
+    h3tostring h3unidirectionaledgeisvalid halfmd5 has hasall hasalltoken hasalltokens hasany
+    hasanytoken hasanytokens hascolumnintable hasphrase hassubsequence hassubsequencecaseinsensitive
+    hassubsequencecaseinsensitiveutf8 hassubsequenceutf8 hassubstr hasthreadfuzzer hastoken
+    hastokencaseinsensitive hastokencaseinsensitiveornull hastokenornull hex highlight
+    highlightquery hilbertdecode hilbertencode hivehash hmac hop hopend hopstart hostname hour hypot
+    icebergbucket icebergday iceberghash iceberghour icebergmonth icebergtruncate icebergyear
+    identity if ifnotfinite ifnull ignore ilike in indexhint indexof indexofassumesorted inet6_aton
+    inet6_ntoa inet_aton inet_ntoa inignoreset initcaputf8 initial_query_id initial_query_start_time
     initializeaggregation initialqueryid initialquerystarttime instr intdiv intdivornull
     intdivorzero intexp10 intexp2 inthash32 inthash64 ipcryptdecrypt ipcryptencrypt
-    ipcryptprefixdecrypt ipcryptprefixencrypt ipv4cidrtorange ipv4numtostring
-    ipv4numtostringclassc ipv4stringtonum ipv4stringtonumordefault ipv4stringtonumornull
-    ipv4toipv6 ipv6cidrtorange ipv6numtostring ipv6stringtonum ipv6stringtonumordefault
-    ipv6stringtonumornull is_finite is_infinite is_nan isascii isconstant isdecimaloverflow
-    isdistinctfrom isdynamicelementinshareddata isinfinite isipaddressinrange isipv4string
-    isipv6string ismergetreepartcoveredby isnan isnotdistinctfrom isnotnull isnull isnullable
-    isprime isprobableprime isvalidascii isvalidjson isvalidutf8 iszeroornull jarosimilarity
+    ipcryptprefixdecrypt ipcryptprefixencrypt ipv4cidrtorange ipv4numtostring ipv4numtostringclassc
+    ipv4stringtonum ipv4stringtonumordefault ipv4stringtonumornull ipv4toipv6 ipv6cidrtorange
+    ipv6numtostring ipv6stringtonum ipv6stringtonumordefault ipv6stringtonumornull is_finite
+    is_infinite is_nan isascii isconstant isdecimaloverflow isdistinctfrom
+    isdynamicelementinshareddata isinfinite isipaddressinrange isipv4string isipv6string
+    ismergetreepartcoveredby isnan isnotdistinctfrom isnotnull isnull isnullable isprime
+    isprobableprime isvalidascii isvalidjson isvalidutf8 iszeroornull jarosimilarity
     jarowinklersimilarity javahash javahashutf16le joinget joingetornull json_exists json_query
     json_remove json_value jsonallpaths jsonallpathswithtypes jsonallvalues jsonarraylength
     jsondynamicpaths jsondynamicpathswithtypes jsonextract jsonextractarrayraw
@@ -285,46 +279,46 @@ CLICKHOUSE = frozenset(
     jsonextractintcaseinsensitive jsonextractkeys jsonextractkeysandvalues
     jsonextractkeysandvaluescaseinsensitive jsonextractkeysandvaluesraw
     jsonextractkeysandvaluesrawcaseinsensitive jsonextractkeyscaseinsensitive jsonextractraw
-    jsonextractrawcaseinsensitive jsonextractstring jsonextractstringcaseinsensitive
-    jsonextractuint jsonextractuintcaseinsensitive jsonhas jsonkey jsonlength jsonmergepatch
-    jsonremove jsonshareddatapaths jsonshareddatapathswithtypes jsontype jumpconsistenthash
-    kafkamurmurhash keccak256 kostikconsistenthash kqlbin kqlbinat kqldatetimebinat kqldivide
-    kqlmultiply kqlparametercast kqlrangecount kqltotimespan l1distance l1norm l1normalize
-    l2distance l2distancetransposed l2distancetransposedquantized l2norm l2normalize
-    l2squareddistance l2squarednorm last_day last_day_of_month lcase least leftpad leftpadutf8
-    leftutf8 lengthcartesian lengthspherical lengthspheroid lengthutf8 less lessorequals
-    levenshtein_distance levenshteindistance levenshteindistanceutf8 levenshteinratio
-    levenshteinratioutf8 lgamma linfdistance linfnorm linfnormalize localtime localtimestamp
-    locate log1p log2 logtrace lowcardinalityindices lowcardinalitykeys lpdistance lpnorm
-    lpnormalize macnumtostring macstringtonum macstringtooui makedate makedate32 makedatetime
-    makedatetime64 map map_from_arrays map_keys map_values mapadd mapall mapapply mapconcat
-    mapcontains mapcontainskey mapcontainskeylike mapcontainskeyvalue mapcontainsvalue
-    mapcontainsvaluelike mapentries mapexists mapextractkeylike mapextractvaluelike mapfilter
-    mapfromarrays mapfromstring mapkeys mappartialreversesort mappartialsort mappopulateseries
-    mapremove mapreversesort mapsort mapsubtract mapupdate mapvalues match matchcaseinsensitive
-    matchphrase materialize max2 md4 mergetreepartinfo metrohash64 mgrstogeo microsecond mid
-    midpoint millisecond min2 minsamplesizecontinous minsamplesizecontinuous
-    minsamplesizeconversion minus minute mismatches modornull modulo modulolegacy moduloornull
-    moduloorzero month monthname mortondecode mortonencode multifuzzymatchallindices
-    multifuzzymatchany multifuzzymatchanyindex multiif multimatchallindices multimatchany
-    multimatchanyindex multiply multiplydecimal multisearchallpositions
-    multisearchallpositionscaseinsensitive multisearchallpositionscaseinsensitiveutf8
-    multisearchallpositionsutf8 multisearchany multisearchanycaseinsensitive
-    multisearchanycaseinsensitiveutf8 multisearchanyutf8 multisearchfirstindex
-    multisearchfirstindexcaseinsensitive multisearchfirstindexcaseinsensitiveutf8
-    multisearchfirstindexutf8 multisearchfirstposition multisearchfirstpositioncaseinsensitive
-    multisearchfirstpositioncaseinsensitiveutf8 multisearchfirstpositionutf8 murmurhash2_32
-    murmurhash2_64 murmurhash3_128 murmurhash3_32 murmurhash3_64 mvtboundingbox
-    mvtboundingboxmercator mvtencodegeom naivebayesclassifier naivebayesclassifierwithallprobs
-    naivebayesclassifierwithprob naivebayesngrams nanosecond natural_sort_key naturalsortkey
-    negate neighbor nested netloc ngramdistance ngramdistancecaseinsensitive
-    ngramdistancecaseinsensitiveutf8 ngramdistanceutf8 ngramminhash ngramminhasharg
-    ngramminhashargcaseinsensitive ngramminhashargcaseinsensitiveutf8 ngramminhashargutf8
-    ngramminhashcaseinsensitive ngramminhashcaseinsensitiveutf8 ngramminhashutf8 ngrams
-    ngramsearch ngramsearchcaseinsensitive ngramsearchcaseinsensitiveutf8 ngramsearchutf8
+    jsonextractrawcaseinsensitive jsonextractstring jsonextractstringcaseinsensitive jsonextractuint
+    jsonextractuintcaseinsensitive jsonhas jsonkey jsonlength jsonmergepatch jsonremove
+    jsonshareddatapaths jsonshareddatapathswithtypes jsontype jumpconsistenthash kafkamurmurhash
+    keccak256 kostikconsistenthash kqlbin kqlbinat kqldatetimebinat kqldivide kqlmultiply
+    kqlparametercast kqlrangecount kqltotimespan l1distance l1norm l1normalize l2distance
+    l2distancetransposed l2distancetransposedquantized l2norm l2normalize l2squareddistance
+    l2squarednorm last_day last_day_of_month lcase least leftpad leftpadutf8 leftutf8
+    lengthcartesian lengthspherical lengthspheroid lengthutf8 less lessorequals levenshtein_distance
+    levenshteindistance levenshteindistanceutf8 levenshteinratio levenshteinratioutf8 lgamma
+    linfdistance linfnorm linfnormalize localtime localtimestamp locate log1p log2 logtrace
+    lowcardinalityindices lowcardinalitykeys lowerutf8 lpdistance lpnorm lpnormalize macnumtostring
+    macstringtonum macstringtooui makedate makedate32 makedatetime makedatetime64 map
+    map_from_arrays map_keys map_values mapadd mapall mapapply mapconcat mapcontains mapcontainskey
+    mapcontainskeylike mapcontainskeyvalue mapcontainsvalue mapcontainsvaluelike mapentries
+    mapexists mapextractkeylike mapextractvaluelike mapfilter mapfromarrays mapfromstring mapkeys
+    mappartialreversesort mappartialsort mappopulateseries mapremove mapreversesort mapsort
+    mapsubtract mapupdate mapvalues match matchcaseinsensitive matchphrase materialize max2 md4
+    mergetreepartinfo metrohash64 mgrstogeo microsecond mid midpoint millisecond min2
+    minsamplesizecontinous minsamplesizecontinuous minsamplesizeconversion minus minute mismatches
+    modornull modulo modulolegacy moduloornull moduloorzero month monthname mortondecode
+    mortonencode multifuzzymatchallindices multifuzzymatchany multifuzzymatchanyindex multiif
+    multimatchallindices multimatchany multimatchanyindex multiply multiplydecimal
+    multisearchallpositions multisearchallpositionscaseinsensitive
+    multisearchallpositionscaseinsensitiveutf8 multisearchallpositionsutf8 multisearchany
+    multisearchanycaseinsensitive multisearchanycaseinsensitiveutf8 multisearchanyutf8
+    multisearchfirstindex multisearchfirstindexcaseinsensitive
+    multisearchfirstindexcaseinsensitiveutf8 multisearchfirstindexutf8 multisearchfirstposition
+    multisearchfirstpositioncaseinsensitive multisearchfirstpositioncaseinsensitiveutf8
+    multisearchfirstpositionutf8 murmurhash2_32 murmurhash2_64 murmurhash3_128 murmurhash3_32
+    murmurhash3_64 mvtboundingbox mvtboundingboxmercator mvtencodegeom naivebayesclassifier
+    naivebayesclassifierwithallprobs naivebayesclassifierwithprob naivebayesngrams nanosecond
+    natural_sort_key naturalsortkey negate neighbor nested netloc ngramdistance
+    ngramdistancecaseinsensitive ngramdistancecaseinsensitiveutf8 ngramdistanceutf8 ngramminhash
+    ngramminhasharg ngramminhashargcaseinsensitive ngramminhashargcaseinsensitiveutf8
+    ngramminhashargutf8 ngramminhashcaseinsensitive ngramminhashcaseinsensitiveutf8 ngramminhashutf8
+    ngrams ngramsearch ngramsearchcaseinsensitive ngramsearchcaseinsensitiveutf8 ngramsearchutf8
     ngramsimhash ngramsimhashcaseinsensitive ngramsimhashcaseinsensitiveutf8 ngramsimhashutf8
     normalizedqueryhash normalizedqueryhashkeepnames normalizedqueryhashunordered normalizel1
-    normalizel2 normalizelinf normalizelp normalizequery normalizequerykeepnames norml1 norml2
+    normalizel2 normalizelinf normalizelp normalizequery normalizequerykeepnames normalizeutf8nfc
+    normalizeutf8nfd normalizeutf8nfkc normalizeutf8nfkccasefold normalizeutf8nfkd norml1 norml2
     norml2squared normlinf normlp not notempty notequals nothas notilike notin notinignoreset
     notmatch notmatchcaseinsensitive notnullin notnullinignoreset notsimilarto now64 nowinblock
     nowinblock64 nullif nullin nullinignoreset numericindexedvectorallvaluesum
@@ -338,86 +332,83 @@ CLICKHOUSE = frozenset(
     obfuscatequerywithseed or overlayutf8 parsedatetime parsedatetime32besteffort
     parsedatetime32besteffortornull parsedatetime32besteffortorzero parsedatetime64
     parsedatetime64besteffort parsedatetime64besteffortornull parsedatetime64besteffortorzero
-    parsedatetime64besteffortus parsedatetime64besteffortusornull
-    parsedatetime64besteffortusorzero parsedatetime64injodasyntax
-    parsedatetime64injodasyntaxornull parsedatetime64injodasyntaxorzero parsedatetime64ornull
-    parsedatetime64orzero parsedatetimebesteffort parsedatetimebesteffortornull
-    parsedatetimebesteffortorzero parsedatetimebesteffortus parsedatetimebesteffortusornull
-    parsedatetimebesteffortusorzero parsedatetimeinjodasyntax parsedatetimeinjodasyntaxornull
-    parsedatetimeinjodasyntaxorzero parsedatetimeornull parsedatetimeorzero parseiso8601duration
-    parsequerytojson parsereadablesize parsereadablesizeornull parsereadablesizeorzero
-    parsetimedelta partitionid pathfull perimetercartesian perimeterspherical pggetuserbyid
-    pgtableisvisible plus pmod pmodornull pointinellipses pointinpolygon polygonareacartesian
-    polygonareaspherical polygonconvexhullcartesian polygonperimetercartesian
-    polygonperimeterspherical polygonsdistancecartesian polygonsdistancespherical
-    polygonsequalscartesian polygonsintersectcartesian polygonsintersectioncartesian
-    polygonsintersectionspherical polygonsintersectspherical polygonssymdifferencecartesian
-    polygonssymdifferencespherical polygonsunioncartesian polygonsunionspherical
-    polygonswithincartesian polygonswithinspherical port portrfc positioncaseinsensitive
-    positioncaseinsensitiveutf8 positionutf8 positive_modulo positive_modulo_or_null
-    positivemodulo positivemoduloornull prettyprintjson printf proportionsztest protocol
-    quantizebfloat16toint8 quarter query_id queryid querystring querystringandfragment rand
-    rand32 rand64 randbernoulli randbinomial randcanonical randchisquared randconstant
-    randexponential randfisherf randlognormal randnegativebinomial randnormal randomfixedstring
-    randomhadamardtransform randomprintableascii randomstring randomstringutf8 randpoisson
-    randstudentt randuniform range readwkb readwkblinestring readwkbmultilinestring
-    readwkbmultipoint readwkbmultipolygon readwkbpoint readwkbpolygon readwkt readwktlinestring
-    readwktmultilinestring readwktmultipoint readwktmultipolygon readwktpoint readwktpolygon
-    readwktring regexp_extract regexpextract regexpinstr regexpposition regexpquotemeta
-    regionhierarchy regionin regiontoarea regiontocity regiontocontinent regiontocountry
-    regiontodistrict regiontoname regiontopopulation regiontotopcontinent reinterpret
-    reinterpretasbfloat16 reinterpretasdate reinterpretasdatetime reinterpretasfixedstring
-    reinterpretasfloat32 reinterpretasfloat64 reinterpretasint128 reinterpretasint16
-    reinterpretasint256 reinterpretasint32 reinterpretasint64 reinterpretasint8
+    parsedatetime64besteffortus parsedatetime64besteffortusornull parsedatetime64besteffortusorzero
+    parsedatetime64injodasyntax parsedatetime64injodasyntaxornull parsedatetime64injodasyntaxorzero
+    parsedatetime64ornull parsedatetime64orzero parsedatetimebesteffort
+    parsedatetimebesteffortornull parsedatetimebesteffortorzero parsedatetimebesteffortus
+    parsedatetimebesteffortusornull parsedatetimebesteffortusorzero parsedatetimeinjodasyntax
+    parsedatetimeinjodasyntaxornull parsedatetimeinjodasyntaxorzero parsedatetimeornull
+    parsedatetimeorzero parseiso8601duration parsequerytojson parsereadablesize
+    parsereadablesizeornull parsereadablesizeorzero parsetimedelta partitionid pathfull
+    perimetercartesian perimeterspherical pggetuserbyid pgtableisvisible plus pmod pmodornull
+    pointinellipses pointinpolygon polygonareacartesian polygonareaspherical
+    polygonconvexhullcartesian polygonperimetercartesian polygonperimeterspherical
+    polygonsdistancecartesian polygonsdistancespherical polygonsequalscartesian
+    polygonsintersectcartesian polygonsintersectioncartesian polygonsintersectionspherical
+    polygonsintersectspherical polygonssymdifferencecartesian polygonssymdifferencespherical
+    polygonsunioncartesian polygonsunionspherical polygonswithincartesian polygonswithinspherical
+    port portrfc positioncaseinsensitive positioncaseinsensitiveutf8 positionutf8 positive_modulo
+    positive_modulo_or_null positivemodulo positivemoduloornull prettyprintjson printf
+    proportionsztest protocol quantizebfloat16toint8 quarter query_id queryid querystring
+    querystringandfragment rand rand32 rand64 randbernoulli randbinomial randcanonical
+    randchisquared randconstant randexponential randfisherf randlognormal randnegativebinomial
+    randnormal randomfixedstring randomhadamardtransform randomprintableascii randomstring
+    randomstringutf8 randpoisson randstudentt randuniform range readwkb readwkblinestring
+    readwkbmultilinestring readwkbmultipoint readwkbmultipolygon readwkbpoint readwkbpolygon readwkt
+    readwktlinestring readwktmultilinestring readwktmultipoint readwktmultipolygon readwktpoint
+    readwktpolygon readwktring regexp_extract regexpextract regexpinstr regexpposition
+    regexpquotemeta regionhierarchy regionin regiontoarea regiontocity regiontocontinent
+    regiontocountry regiontodistrict regiontoname regiontopopulation regiontotopcontinent
+    reinterpret reinterpretasbfloat16 reinterpretasdate reinterpretasdatetime
+    reinterpretasfixedstring reinterpretasfloat32 reinterpretasfloat64 reinterpretasint128
+    reinterpretasint16 reinterpretasint256 reinterpretasint32 reinterpretasint64 reinterpretasint8
     reinterpretasstring reinterpretasuint128 reinterpretasuint16 reinterpretasuint256
-    reinterpretasuint32 reinterpretasuint64 reinterpretasuint8 reinterpretasuuid replaceall
-    replaceone replaceregexpall replaceregexpone replicate reversebyseparator reverseutf8
-    revision rightpad rightpadutf8 rightutf8 ripemd160 roundage roundbankers rounddown
-    roundduration roundtoexp2 rownumberinallblocks rownumberinblock runningaccumulate
-    runningconcurrency runningdifference runningdifferencestartingwithfirstvalue scalarproduct
-    scalarproducttransposed schema second seriesdecomposestl seriesoutliersdetecttukey
-    servertimezone serveruuid sha1 sha512_256 shardcount shardnum showcertificate sigmoid
-    similarto simplejsonextractbool simplejsonextractfloat simplejsonextractint
-    simplejsonextractraw simplejsonextractstring simplejsonextractuint simplejsonhas siphash128
-    siphash128keyed siphash128reference siphash128referencekeyed siphash64 siphash64keyed sleep
-    sleepeachrow slice snowflakeidtodatetime snowflakeidtodatetime64 soundex space sparsegrams
-    sparsegramshashes sparsegramshashesutf8 sparsegramsutf8 splitbyalpha splitbychar
-    splitbynonalpha splitbyregexp splitbystring splitbywhitespace sqid sqiddecode sqidencode sqr
-    st_asmvtgeom st_length st_linefromwkb st_mlinefromwkb st_mpointfromwkb st_mpolyfromwkb
-    st_pointfromwkb st_polyfromwkb startswith startswithcaseinsensitive
-    startswithcaseinsensitiveutf8 startswithutf8 str_to_date str_to_map stringbytesentropy
-    stringbytesuniq stringjaccardindex stringjaccardindexutf8 stringsimilarityratio
-    stringsimilarityratioutf8 stringtoh3 structuretocapnprotoschema structuretoprotobufschema
-    subbitmap subdate substring_index substringindex substringindexutf8 substringutf8
-    subtractdays subtracthours subtractinterval subtractmicroseconds subtractmilliseconds
-    subtractminutes subtractmonths subtractnanoseconds subtractquarters subtractseconds
-    subtracttupleofintervals subtractweeks subtractyears svg tcpport tgamma throwif tid
-    time_bucket timediff timeseriescopytag timeseriescopytags timeseriesextracttag
+    reinterpretasuint32 reinterpretasuint64 reinterpretasuint8 reinterpretasuuid removeaccentsutf8
+    removediacriticsutf8 replaceall replaceone replaceregexpall replaceregexpone replicate
+    reversebyseparator reverseutf8 revision rightpad rightpadutf8 rightutf8 ripemd160 roundage
+    roundbankers rounddown roundduration roundtoexp2 rownumberinallblocks rownumberinblock
+    runningaccumulate runningconcurrency runningdifference runningdifferencestartingwithfirstvalue
+    scalarproduct scalarproducttransposed schema second seriesdecomposestl seriesoutliersdetecttukey
+    servertimezone serveruuid sha1 sha512_256 shardcount shardnum showcertificate sigmoid similarto
+    simplejsonextractbool simplejsonextractfloat simplejsonextractint simplejsonextractraw
+    simplejsonextractstring simplejsonextractuint simplejsonhas siphash128 siphash128keyed
+    siphash128reference siphash128referencekeyed siphash64 siphash64keyed sleep sleepeachrow slice
+    snowflakeidtodatetime snowflakeidtodatetime64 soundex space sparsegrams sparsegramshashes
+    sparsegramshashesutf8 sparsegramsutf8 splitbyalpha splitbychar splitbynonalpha splitbyregexp
+    splitbystring splitbywhitespace sqid sqiddecode sqidencode sqr st_asmvtgeom st_length
+    st_linefromwkb st_mlinefromwkb st_mpointfromwkb st_mpolyfromwkb st_pointfromwkb st_polyfromwkb
+    startswith startswithcaseinsensitive startswithcaseinsensitiveutf8 startswithutf8 str_to_date
+    str_to_map stringbytesentropy stringbytesuniq stringjaccardindex stringjaccardindexutf8
+    stringsimilarityratio stringsimilarityratioutf8 stringtoh3 structuretocapnprotoschema
+    structuretoprotobufschema subbitmap subdate substring_index substringindex substringindexutf8
+    substringutf8 subtractdays subtracthours subtractinterval subtractmicroseconds
+    subtractmilliseconds subtractminutes subtractmonths subtractnanoseconds subtractquarters
+    subtractseconds subtracttupleofintervals subtractweeks subtractyears svg tcpport tgamma throwif
+    tid time_bucket timediff timeseriescopytag timeseriescopytags timeseriesextracttag
     timeseriesfromgrid timeseriesgrouptosamplingkey timeseriesgrouptotags timeseriesidtogroup
     timeseriesidtotags timeseriesidtotagsgroup timeseriesjointags timeseriesmetrictypetosuffixes
     timeseriesprometheusvaluetostring timeseriesrange timeseriesremovealltagsexcept
     timeseriesremovetag timeseriesremovetags timeseriesreplacetag timeseriesslicesortedarray
     timeseriesstoretags timeseriestagsgrouptotags timeseriestagstogroup timeseriestagstomap
     timeseriesthrowduplicateseriesif timeslot timeslots timestamp_diff timestampdiff timezoneof
-    timezoneoffset to_base32 to_base64 to_base64url to_days to_unixtime to_utc_timestamp
-    tobfloat16 tobfloat16ornull tobfloat16orzero tobool tocolumntypename todate todate32
-    todate32ordefault todate32ornull todate32orzero todateordefault todateornull todateorzero
-    todatetime todatetime32 todatetime64 todatetime64ordefault todatetime64ornull
-    todatetime64orzero todatetimeordefault todatetimeornull todatetimeorzero today todayofmonth
-    todayofweek todayofyear todaysinmonth todayssinceyearzero todecimal128 todecimal128ordefault
-    todecimal128ornull todecimal128orzero todecimal256 todecimal256ordefault todecimal256ornull
-    todecimal256orzero todecimal32 todecimal32ordefault todecimal32ornull todecimal32orzero
-    todecimal64 todecimal64ordefault todecimal64ornull todecimal64orzero todecimalstring
-    tofixedstring tofloat32 tofloat32ordefault tofloat32ornull tofloat32orzero tofloat64
-    tofloat64ordefault tofloat64ornull tofloat64orzero tohour toint128 toint128ordefault
-    toint128ornull toint128orzero toint16 toint16ordefault toint16ornull toint16orzero toint256
-    toint256ordefault toint256ornull toint256orzero toint32 toint32ordefault toint32ornull
-    toint32orzero toint64 toint64ordefault toint64ornull toint64orzero toint8 toint8ordefault
-    toint8ornull toint8orzero tointerval tointervalday tointervalhour tointervalmicrosecond
-    tointervalmillisecond tointervalminute tointervalmonth tointervalnanosecond
-    tointervalquarter tointervalsecond tointervalweek tointervalyear toipv4 toipv4ordefault
-    toipv4ornull toipv4orzero toipv6 toipv6ordefault toipv6ornull toipv6orzero toisoweek
-    toisoyear tojsonstring tokenizequery tokens tokensforlikepattern tolastdayofmonth
+    timezoneoffset to_base32 to_base64 to_base64url to_days to_unixtime to_utc_timestamp tobfloat16
+    tobfloat16ornull tobfloat16orzero tobool tocolumntypename todate todate32 todate32ordefault
+    todate32ornull todate32orzero todateordefault todateornull todateorzero todatetime todatetime32
+    todatetime64 todatetime64ordefault todatetime64ornull todatetime64orzero todatetimeordefault
+    todatetimeornull todatetimeorzero today todayofmonth todayofweek todayofyear todaysinmonth
+    todayssinceyearzero todecimal128 todecimal128ordefault todecimal128ornull todecimal128orzero
+    todecimal256 todecimal256ordefault todecimal256ornull todecimal256orzero todecimal32
+    todecimal32ordefault todecimal32ornull todecimal32orzero todecimal64 todecimal64ordefault
+    todecimal64ornull todecimal64orzero todecimalstring tofixedstring tofloat32 tofloat32ordefault
+    tofloat32ornull tofloat32orzero tofloat64 tofloat64ordefault tofloat64ornull tofloat64orzero
+    tohour toint128 toint128ordefault toint128ornull toint128orzero toint16 toint16ordefault
+    toint16ornull toint16orzero toint256 toint256ordefault toint256ornull toint256orzero toint32
+    toint32ordefault toint32ornull toint32orzero toint64 toint64ordefault toint64ornull
+    toint64orzero toint8 toint8ordefault toint8ornull toint8orzero tointerval tointervalday
+    tointervalhour tointervalmicrosecond tointervalmillisecond tointervalminute tointervalmonth
+    tointervalnanosecond tointervalquarter tointervalsecond tointervalweek tointervalyear toipv4
+    toipv4ordefault toipv4ornull toipv4orzero toipv6 toipv6ordefault toipv6ornull toipv6orzero
+    toisoweek toisoyear tojsonstring tokenizequery tokens tokensforlikepattern tolastdayofmonth
     tolastdayofweek tolowcardinality tomicrosecond tomillisecond tominute tomodifiedjulianday
     tomodifiedjuliandayornull tomonday tomonth tomonthnumsinceepoch tonanosecond tonullable
     topleveldomain topleveldomainrfc toquarter torelativedaynum torelativehournum
@@ -430,31 +421,30 @@ CLICKHOUSE = frozenset(
     totimewithfixeddate totimezone totypename touint128 touint128ordefault touint128ornull
     touint128orzero touint16 touint16ordefault touint16ornull touint16orzero touint256
     touint256ordefault touint256ornull touint256orzero touint32 touint32ordefault touint32ornull
-    touint32orzero touint64 touint64ordefault touint64ornull touint64orzero touint8
-    touint8ordefault touint8ornull touint8orzero tounixtimestamp tounixtimestamp64micro
-    tounixtimestamp64milli tounixtimestamp64nano tounixtimestamp64second toutctimestamp touuid
-    touuidordefault touuidornull touuidorzero tovalidutf8 toweek toyear toyearnumsinceepoch
-    toyearweek toyyyymm toyyyymmdd toyyyymmddhhmmss transactionid transactionlatestsnapshot
-    transactionoldestsnapshot transform translateutf8 trim trimboth trimleft trimright truncate
-    trybase32decode trybase58decode trybase64decode trybase64urldecode trydecrypt tumble
-    tumbleend tumblestart tuple tupleconcat tupledivide tupledividebynumber tupleelement
-    tuplehammingdistance tupleintdiv tupleintdivbynumber tupleintdivorzero
-    tupleintdivorzerobynumber tupleminus tuplemodulo tuplemodulobynumber tuplemultiply
-    tuplemultiplybynumber tuplenames tuplenegate tupleplus tuplepositivemodulobynumber
-    tupletonamevaluepairs ucase ulidstringtodatetime unbin unhex uptime url_decode url_encode
-    url_extract_host url_extract_protocol urlhash urlhierarchy urlpathhierarchy user
-    utc_timestamp utctimestamp utmtogeo uuid uuidnumtostring uuidstringtonum uuidtonum
-    uuidv7todatetime validatenestedarraysizes variantelement varianttype vectordifference
-    vectorsum visiblewidth visitparamextractbool visitparamextractfloat visitparamextractint
-    visitparamextractraw visitparamextractstring visitparamextractuint visitparamhas week
-    week_of_year widthbucket wkb wkt wordshingleminhash wordshingleminhasharg
+    touint32orzero touint64 touint64ordefault touint64ornull touint64orzero touint8 touint8ordefault
+    touint8ornull touint8orzero tounixtimestamp tounixtimestamp64micro tounixtimestamp64milli
+    tounixtimestamp64nano tounixtimestamp64second toutctimestamp touuid touuidordefault touuidornull
+    touuidorzero tovalidutf8 toweek toyear toyearnumsinceepoch toyearweek toyyyymm toyyyymmdd
+    toyyyymmddhhmmss transactionid transactionlatestsnapshot transactionoldestsnapshot transform
+    translateutf8 trim trimboth trimleft trimright truncate trybase32decode trybase58decode
+    trybase64decode trybase64urldecode trydecrypt tumble tumbleend tumblestart tuple tupleconcat
+    tupledivide tupledividebynumber tupleelement tuplehammingdistance tupleintdiv
+    tupleintdivbynumber tupleintdivorzero tupleintdivorzerobynumber tupleminus tuplemodulo
+    tuplemodulobynumber tuplemultiply tuplemultiplybynumber tuplenames tuplenegate tupleplus
+    tuplepositivemodulobynumber tupletonamevaluepairs ucase ulidstringtodatetime unbin unhex
+    upperutf8 uptime url_decode url_encode url_extract_host url_extract_protocol urlhash
+    urlhierarchy urlpathhierarchy user utc_timestamp utctimestamp utmtogeo uuid uuidnumtostring
+    uuidstringtonum uuidtonum uuidv7todatetime validatenestedarraysizes variantelement varianttype
+    vectordifference vectorsum visiblewidth visitparamextractbool visitparamextractfloat
+    visitparamextractint visitparamextractraw visitparamextractstring visitparamextractuint
+    visitparamhas week week_of_year widthbucket wkb wkt wordshingleminhash wordshingleminhasharg
     wordshingleminhashargcaseinsensitive wordshingleminhashargcaseinsensitiveutf8
     wordshingleminhashargutf8 wordshingleminhashcaseinsensitive
     wordshingleminhashcaseinsensitiveutf8 wordshingleminhashutf8 wordshinglesimhash
-    wordshinglesimhashcaseinsensitive wordshinglesimhashcaseinsensitiveutf8
-    wordshinglesimhashutf8 wyhash64 xor xxh3 xxh3_128 xxhash32 xxhash64 xxhash64spark
-    yandexconsistenthash year year_of_week yearweek yesterday yyyymmddhhmmsstodatetime
-    yyyymmddhhmmsstodatetime64 yyyymmddtodate yyyymmddtodate32 zip zookeepersessionuptime
+    wordshinglesimhashcaseinsensitive wordshinglesimhashcaseinsensitiveutf8 wordshinglesimhashutf8
+    wyhash64 xor xxh3 xxh3_128 xxhash32 xxhash64 xxhash64spark yandexconsistenthash year
+    year_of_week yearweek yesterday yyyymmddhhmmsstodatetime yyyymmddhhmmsstodatetime64
+    yyyymmddtodate yyyymmddtodate32 zip zookeepersessionuptime
     """.split()
 )
 
