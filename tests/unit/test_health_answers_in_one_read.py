@@ -82,7 +82,6 @@ def deployment(control_plane, launched, monkeypatch):
                 )
             ).values(user_id="ada", role_id=PLATFORM_ADMIN_ROLE, domain_id="*")
         )
-    monkeypatch.setattr("provisa.api.app.state", state, raising=False)
     monkeypatch.setattr(deployment_settings, "current_stamp", lambda: 40)
     return state
 
