@@ -45,9 +45,17 @@ def marked_view(alias: str) -> str | None:
     return alias[len(VIEW_MARK) :] if alias.startswith(VIEW_MARK) else None
 
 
+def view_expanded(derived: exp.Subquery) -> str | None:
+    """The view ``derived``, a derived table of a statement expanded with ``mark``, was put in place
+    of; None for one that expands no view (:meth:`_Expansion._finish`)."""
+    query = derived.this
+    source = query.args.get("from_") if isinstance(query, exp.Select) else None
+    return None if source is None else marked_view(source.this.alias_or_name)
+
+
 def expanded_view(derived: exp.Subquery) -> str:
     """The view ``derived`` -- a derived table expanded with ``mark`` -- was put in place of."""
-    view = marked_view(derived.this.args["from_"].this.alias)
+    view = view_expanded(derived)
     assert view is not None  # _Expansion._finish
     return view
 

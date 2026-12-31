@@ -39,6 +39,7 @@ from __future__ import annotations
 import functools
 import hashlib
 from collections.abc import Collection, Mapping
+from itertools import chain
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -164,10 +165,15 @@ def build_of(view: str, state: Any) -> "MVDefinition | None":
 
 
 def _with_own_rules(view: str, body: str, gov: "GovernanceContext") -> "str | exp.Expr":
-    """``body`` under the rules declared on the view's own table (its row filter, masks and
-    column visibility), when it has any."""
+    """``body`` as the view's own table is read: each column the reader is served, in the model's
+    order and under the name it is registered by, under the rules declared on that table (its row
+    filter, masks and column visibility). One shape, whether or not a rule narrows it: ``body``
+    names its outputs as they are stored, and one of those names may be another column's
+    registered one."""
+    from provisa.compiler.cte_utils import RULE_NAME_AS_JUDGED  # noqa: PLC0415
+    from provisa.compiler.governed_relation import SOURCE_NAME  # noqa: PLC0415
     from provisa.compiler.sql_validator import served_columns  # noqa: PLC0415
-    from provisa.compiler.stage2 import govern_fragment  # noqa: PLC0415
+    from provisa.compiler.stage2 import govern_fragment, registered_name  # noqa: PLC0415
     from sqlglot import exp  # noqa: PLC0415
 
     from provisa.compiler.view_expand import expand_view_tree, view_table  # noqa: PLC0415
@@ -186,16 +192,55 @@ def _with_own_rules(view: str, body: str, gov: "GovernanceContext") -> "str | ex
     # clear (REQ-2201).
     if named == view and not served_columns(table_id, gov):
         raise PermissionError(f"[V003] No column of {view_table(view)!r} is visible to this role")
-    if not narrowed(table_id, gov):
-        return body
     # A view's name may be a reserved word (the Class "order"), and the fragment's alias is it.
     relation = _view_relation(named)
     own = govern_fragment(exp.select("*").from_(relation), gov)
     # The fragment reads only this view, by the name chosen here: bare, it is this view; under a
     # catalog, the derived source's (_qualified_view_name).
+    # Its star is the governed relation's columns, which are named: the relation is the read.
+    read = own.args["from_"].this.this
+    for column in read.find_all(exp.Column):
+        # A row rule names the table's columns as they are registered too; ``body``, which takes
+        # the table's place, gives each by its stored name.
+        if column.table == SOURCE_NAME and not column.meta.get(RULE_NAME_AS_JUDGED):
+            column.this.set("this", registered_name(gov, table_id, column.name))
+            column.this.set("quoted", True)
+            column.meta[RULE_NAME_AS_JUDGED] = True
     if relation.catalog:
-        return expand_view_tree(own, {view: body}, unqualified=True, view_catalog=relation.catalog)
-    return expand_view_tree(own, {view: body}, unqualified=True)
+        return expand_view_tree(read, {view: body}, unqualified=True, view_catalog=relation.catalog)
+    return expand_view_tree(read, {view: body}, unqualified=True)
+
+
+def _as_registered(view: str, body: str, gov: "GovernanceContext") -> "str | exp.Expr":
+    """``body`` with its outputs under the names the view's own table is read by, and under none of
+    that table's rules: what the V-rules judge of a view that keeps its reference through
+    governance, which applies them to it. ``body`` itself where it names them so already."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    from provisa.compiler.governed_relation import OWN_IDENTIFIER, SOURCE_NAME  # noqa: PLC0415
+    from provisa.compiler.stage2 import exposed_names, view_table_id  # noqa: PLC0415
+    from provisa.compiler.view_expand import parsed_view, readable_view  # noqa: PLC0415
+
+    table_id = view_table_id(view, gov.table_map)
+    if table_id is None:
+        return body
+    exposed = exposed_names(gov, table_id)
+    if all(name == stored for stored, name in exposed.items()):
+        return body
+    tree = parsed_view(readable_view(body))
+    assert isinstance(tree, exp.Query)  # a view is defined by a query
+    # A kept history's own columns (REQ-1163) are none of its definition's.
+    given = set(tree.named_selects)
+    source = exp.to_identifier(SOURCE_NAME, quoted=True)
+    source.meta[OWN_IDENTIFIER] = True
+    read = exp.select(
+        *(
+            exp.alias_(exp.column(stored, table=source.copy(), quoted=True), name, quoted=True)
+            for stored, name in exposed.items()
+            if "*" in given or stored in given
+        )
+    )
+    return read.from_(exp.Subquery(this=tree, alias=exp.TableAlias(this=source)))
 
 
 def _registered_view_name(view: str, gov: "GovernanceContext") -> str | None:
@@ -527,8 +572,14 @@ def semantic_trees(
     # Each expansion changes the tree it is given in place: the statement's own is read, never
     # changed (REQ-913), so each is given a copy.
     marked = expanded_statement(tree.copy(), bodies, mark=True, views=definitions, names=names)
+    if marked is not None:
+        name_as_registered(marked, gov)
     governed = tree if marked is None else marked
-    judged = {view: body for view, body in definitions.items() if view not in home_copies}
+    judged: dict[str, str | exp.Expr] = {
+        view: _as_registered(view, body, gov) if view in read and view not in bodies else body
+        for view, body in definitions.items()
+        if view not in home_copies
+    }
     validated = expanded_statement(
         governed.copy(), judged, mark=True, views=definitions, names=names
     )
@@ -536,9 +587,70 @@ def semantic_trees(
         return None
     if validated is None:
         validated = governed.copy()
+    else:
+        name_as_registered(validated, gov)
     governed = governed.copy() if marked is None else marked
     _hold_to_class_rules(governed, ruled, len(_class_reads(tree, ruled)), state, gov)
     return governed, validated
+
+
+def name_as_registered(marked: "exp.Expr", gov: "GovernanceContext") -> None:
+    """Name each column that ``marked`` -- a statement with its views expanded in it, marked --
+    reads of a view by its stored name as the view gives it, by its registered name, IN PLACE: as a
+    reference to a table is read (``stage2.read_as_registered``). A bare select item keeps the name
+    it was written with. An unqualified name is one view's only where no other relation it may read
+    has a column so called."""
+    from sqlglot import exp  # noqa: PLC0415
+    from sqlglot.optimizer.scope import Scope, traverse_scope  # noqa: PLC0415
+
+    from provisa.compiler.relation_columns import columns_given, model_columns  # noqa: PLC0415
+    from provisa.compiler.stage2 import read_as_registered, view_table_id  # noqa: PLC0415
+    from provisa.compiler.view_expand import view_expanded  # noqa: PLC0415
+
+    registered = model_columns(gov)
+    # A write is no query, and holds those it reads.
+    outermost = [q for q in marked.find_all(exp.Query) if q.find_ancestor(exp.Query) is None]
+    for scope in chain.from_iterable(map(traverse_scope, outermost)):
+        views: dict[str, int] = {}
+        for name, source in scope.sources.items():
+            derived = source.expression.parent if isinstance(source, Scope) else None
+            view = view_expanded(derived) if isinstance(derived, exp.Subquery) else None
+            table_id = None if view is None else view_table_id(view, gov.table_map)
+            if table_id is not None:
+                views[name] = table_id
+        if not views:
+            continue
+        others = [
+            source
+            if isinstance(source, exp.Table)
+            else source.expression
+            if isinstance(source.expression, exp.UDTF)
+            else source.expression.find_ancestor(exp.CTE, exp.Subquery, exp.Lateral)
+            for name, source in scope.sources.items()
+            if name not in views
+        ]
+        for column in scope.columns:
+            if isinstance(column.this, exp.Star):
+                continue
+            written = column.this
+            if column.table:
+                owners = [views[column.table]] if column.table in views else []
+            elif any(
+                o is None or columns_given(o, registered).has(column) is not False for o in others
+            ):
+                continue
+            else:
+                owners = list(views.values())
+            found = [
+                name
+                for table_id in owners
+                if (name := read_as_registered(gov, table_id, column)) is not None
+            ]
+            if len(found) != 1 or found[0] == written.name:
+                continue
+            column.set("this", exp.to_identifier(found[0], quoted=True))
+            if isinstance(column.parent, exp.Select) and column.arg_key == "expressions":
+                column.replace(exp.Alias(this=column.copy(), alias=written.copy()))
 
 
 def expanded_views(marked: "exp.Expr", table_map: Mapping[str, int]) -> tuple[int, ...]:
@@ -712,6 +824,11 @@ def _hold_to_class_rules(
     def on_the_row(node: exp.Expr, view: str, table_id: int, alias: str) -> exp.Expr:
         if not isinstance(node, exp.Column) or node.table != alias:
             return node
+        if all(node.name != c["column_name"] for c in state.class_tables[view]["columns"]):
+            raise PermissionError(
+                f"[V006] {view!r} cannot be read: its row rule for this role names a column the "
+                "Class does not have"
+            )
         served = gov.visible_columns[table_id]
         value = member_value(
             state.class_tables[view],
@@ -760,6 +877,7 @@ def _class_bodies(
         return definitions
     from provisa.compiler.ontology_classes import reader_tree  # noqa: PLC0415
     from provisa.compiler.sql_rewrite import lowered_to_catalog_physical  # noqa: PLC0415
+    from provisa.compiler.stage2 import exposed_names  # noqa: PLC0415
 
     bodies = dict(definitions)
     for view in read:
@@ -767,12 +885,15 @@ def _class_bodies(
         seen = tuple(
             (b["table_id"], gov.visible_columns[b["table_id"]]) for b in row["class_bindings"]
         )
+        # A branch reads its table as a statement does: by the names its columns are registered by.
+        named = {b["table_id"]: exposed_names(gov, b["table_id"]) for b in row["class_bindings"]}
         memo = state.class_bodies
-        key = (view, seen)
+        key = (view, seen, tuple(tuple(names.items()) for names in named.values()))
         if key not in memo:
             served = dict(seen)
             memo[key] = lowered_to_catalog_physical(
-                reader_tree(row, served.__getitem__), state.view_context
+                reader_tree(row, served.__getitem__, lambda table_id, c: named[table_id][c]),
+                state.view_context,
             ).sql(dialect="postgres")
         bodies[view] = memo[key]
     return bodies

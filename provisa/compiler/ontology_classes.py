@@ -66,6 +66,8 @@ DEFINITION_TABLES: tuple[str, ...] = (
 
 #: Served columns of a table by id: None when every column is served.
 Served = Callable[[int], "frozenset[str] | None"]
+#: The name a statement reads a table's stored column by, of a table by id.
+Named = Callable[[int, str], str]
 
 
 #: Ids of no registered table (registered ids are positive) lie below zero, each kind in its own
@@ -362,11 +364,17 @@ def _read(reads: list[list[str]], column: dict, visible: frozenset[str] | None) 
     return served[0] if served else exp.cast(exp.null(), to)
 
 
-def reader_tree(row: dict, served: Served) -> exp.Expr:
+def _as_stored(_table_id: int, column: str) -> str:
+    return column
+
+
+def reader_tree(row: dict, served: Served, named: Named = _as_stored) -> exp.Expr:
     """The SQL a reader reads the Class table ``row`` through: a branch for each of its tables the
     reader is served a column of, reading each column it is not served there as null. A reader
     served none of them reads no rows, and is served none of the Class's columns either
     (:func:`served_class_columns`), so a statement naming one is refused as for any table.
+    ``named``: how the reader's statement reads each table's columns, where that is by no stored
+    name: a stored name may be the one another column of the table is registered by.
     Built as a tree (REQ-913)."""
     branches: list[exp.Query] = []
     for binding in row["class_bindings"]:
@@ -377,9 +385,12 @@ def reader_tree(row: dict, served: Served) -> exp.Expr:
         items = [exp.alias_(exp.Literal.string(relation), SOURCE_TABLE_COLUMN, quoted=True)]
         for column in row["columns"][1:]:
             reads = binding["columns"].get(column["column_name"], [])
-            items.append(
-                exp.alias_(_read(reads, column, visible), column["column_name"], quoted=True)
-            )
+            value = _read(reads, column, visible)
+            for read in value.find_all(exp.Column):
+                read.set(
+                    "this", exp.to_identifier(named(binding["table_id"], read.name), quoted=True)
+                )
+            items.append(exp.alias_(value, column["column_name"], quoted=True))
         branches.append(exp.select(*items).from_(exp.to_table(relation, dialect="postgres")))
     if not branches:
         nulls = [

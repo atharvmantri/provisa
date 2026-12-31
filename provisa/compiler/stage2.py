@@ -466,6 +466,22 @@ def exposed_names(gov_ctx: GovernanceContext, tid: int) -> Mapping[str, str]:  #
     return _names(gov_ctx, tid).exposed
 
 
+def read_as_registered(
+    gov_ctx: GovernanceContext, tid: int, column: exp.Column
+) -> str | None:  # REQ-039, REQ-040
+    """The name a read of table ``tid`` exposes the column the reference ``column`` reads by, as
+    :meth:`_Relation.exposed` finds it: its exposed name first, else its stored one. None for a
+    name of no column of it. In SQL the role wrote, a name one of the columns it is served is
+    stored under is that one's, never a column's it is not served (:class:`_Names`)."""
+    own = gov_ctx.role_wrote and not _in_view_body(column)
+    columns = [
+        (out, physical)
+        for physical, out in exposed_names(gov_ctx, tid).items()
+        if not own or _served(gov_ctx, tid, physical)
+    ]
+    return _Relation(tid, "", columns).exposed(column.name, bool(column.this.quoted), gov_ctx)
+
+
 def names_read(gov_ctx: GovernanceContext, tid: int) -> set[str]:  # REQ-040
     """Every name a read of table ``tid`` may name one of its columns by."""
     stored = {column for column, _dtype in gov_ctx.all_columns.get(tid, [])}
