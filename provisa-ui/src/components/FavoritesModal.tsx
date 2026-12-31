@@ -28,8 +28,9 @@ import type {
   GraphDiagramId,
 } from "../api/favorites";
 import { relabelFavorite, removeFavorite, useFavorites } from "../hooks/useFavorites";
+import { useAuth } from "../context/AuthContext";
 import { explorerHandoff } from "../lib/explorerHandoff";
-import { diagramHref } from "../lib/entityHref";
+import { diagramHref, metricFavoriteHref } from "../lib/entityHref";
 import { ModalLayout } from "./modal/ModalLayout";
 import { FormField, FormFooter, FormLayout } from "./form/FormLayout";
 import { useRequiredFields } from "./form/useRequiredFields";
@@ -110,6 +111,7 @@ function RenameDialog({ favorite, onClose }: { favorite: Favorite; onClose: () =
 export function FavoritesModal({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { capabilities } = useAuth();
   const { favorites, error } = useFavorites();
   const [renaming, setRenaming] = useState<Favorite | null>(null);
 
@@ -126,7 +128,7 @@ export function FavoritesModal({ onClose }: { onClose: () => void }) {
         state: openedNow(),
       });
     } else if (favorite.kind === "metric") {
-      navigate(detailHref("metrics", favorite.objectId as string));
+      navigate(metricFavoriteHref(capabilities, favorite.objectId as string));
     } else {
       navigate(detailHref("reports", favorite.target as string));
     }
