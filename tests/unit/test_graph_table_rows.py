@@ -574,7 +574,7 @@ async def test_the_gate_on_what_a_view_reads_is_asked_of_the_joins(serve, monkey
         asked.append(domain_guard.referenced_table_names(view_sql))
         raise PermissionError("not the author's domain")
 
-    async def queue(_info, _kind, input):
+    async def queue(_info, _kind, input, _notes):
         queued.append(input.view_sql)
         return SimpleNamespace(success=True)
 

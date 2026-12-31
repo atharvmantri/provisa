@@ -48,9 +48,12 @@ _RELATIONSHIPS = [
 def engine():
     con = duckdb.connect()
     model.load(con, lambda source: con.execute(f"ATTACH ':memory:' AS {source}"))
-    con.execute("CREATE SCHEMA pg.mv")
+    # The view's stored rows, under the name governance leaves it: routing, which these tests stop
+    # at, puts the table they are stored in for it.
+    con.execute("ATTACH ':memory:' AS __derived__")
+    con.execute("CREATE SCHEMA __derived__.sales")
     con.execute(
-        "CREATE TABLE pg.mv.mv_clients AS "
+        "CREATE TABLE __derived__.sales.clients AS "
         "SELECT id, name, region, id AS cust_code FROM pg.sales.customers"
     )
     yield con
@@ -192,7 +195,7 @@ async def test_the_rule_holds_whichever_rows_answer_the_view(
             {
                 "rules": {
                     PARTY: "EXISTS (SELECT 1 FROM sales.orders n0 WHERE n0.taken_by = 7 "
-                    "AND n0.customer_id = 1 AND name = 'Ada')"
+                    "AND n0.cust_no = 1 AND name = 'Ada')"
                 }
             },
             {"Ada"},
@@ -232,14 +235,13 @@ async def test_the_edge_finds_what_the_class_alone_holds(engine, serve, stored, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("own", [None, "region = 'EU'"], ids=["no rule of its own", "its own"])
-async def test_the_rule_reads_a_column_the_view_serves_under_another_name(engine, serve, own):
+async def test_the_rule_reads_a_column_the_view_serves_under_another_name(engine, serve):
     serve(
-        rules={PARTY: "number <> 2", **({CLIENTS: own} if own else {})},
+        rules={PARTY: "number <> 2", CLIENTS: "region IN ('EU', 'US')"},
         properties={"number": [(CLIENTS, "cust_code")], "name": [(CLIENTS, "name")]},
     )
-    assert await _rows(engine, "SELECT code FROM sales.clients ORDER BY 1") != []
-    assert await _rows(engine, f"{_SHAPES['in reverse'][0]}") == [("Ada", 100), ("Ada", 101)]
+    assert await _rows(engine, "SELECT code FROM sales.clients") == [(1,), (2,), (3,)]
+    assert await _rows(engine, _SHAPES["in reverse"][0]) == [("Ada", 100), ("Ada", 101)]
 
 
 @pytest.mark.asyncio
@@ -294,7 +296,7 @@ async def test_a_class_masked_itself_is_read_alone(engine, serve, tables):
 async def test_the_rule_holds_under_a_pivot(engine, serve):
     counted = (
         f"SELECT * FROM (SELECT * FROM GRAPH_TABLE (provisa_graph MATCH {_HELD} {_PAIRS}) g) "
-        "PIVOT (count(id) FOR name IN ('Ada', 'Bo')) AS q"
+        'PIVOT (count(id) FOR name IN ("Ada", "Bo")) AS q'
     )
     serve()
     assert await _rows(engine, counted) == [(2, 1)]
