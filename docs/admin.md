@@ -525,7 +525,9 @@ A view's column or a calculated column is made from other columns. A tag that ap
 
 Three built-in tags show the range. `pii` is copied on any use, `identifier` only with the same values, and `natural_language` never. You cannot change the setting on a built-in tag.
 
-The tag is copied once, when the column is made or gains a source, and whoever makes the column can take it off before saving. Changing the setting affects columns made from then on. On a tag with the Sensitive data option, changing it needs the `sensitive_data` right in every domain.
+The tag is copied once, when the column is made or gains a source. The form lists each tag it will copy, with the source column, in its **Columns** section, and the form that adopts golden records lists them too. Whoever makes the column can untick a tag there before saving, and it then stays off. Once saved, a copied tag is removed like any other: on a tag with the Sensitive data option that needs the `sensitive_data` right.
+
+An adopted golden record gets `identifier` on the columns its entity declares as identifiers, and `pii` from the columns that feed it. Changing the setting affects columns made from then on. On a tag with the Sensitive data option, changing it needs the `sensitive_data` right in every domain.
 
 ### Tags report
 

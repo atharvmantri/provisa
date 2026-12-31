@@ -46,9 +46,12 @@ if TYPE_CHECKING:
 from provisa.api_source.openapi_endpoint import normalize_op_id
 from provisa.core.ir_types import measured_type
 from provisa.core.models import DERIVED_SOURCE_ID
+from provisa.mv.source_rules import copied_from
+from provisa.mv.source_tags import given
 from provisa.api.admin._table_reads import TableReads
 from provisa.api.admin.types import (
     ComputedColumnType,
+    CopiedTagType,
     ImplicitMeasureType,
     MutationResult,
     RegisteredTableType,
@@ -461,6 +464,8 @@ async def _fetch_table_with_columns(
             column_name=r["column_name"],
             visible_to=list(r["visible_to"]),
             masks=mask_entry_types(r["masks"]),
+            masks_copied_from=copied_from(r["rules_from"], "masks"),
+            readers_copied_from=copied_from(r["rules_from"], "readers"),
             alias=r.get("alias"),
             computed_sql_alias=r.get("alias") or apply_sql_name(r["column_name"]),
             computed_gql_alias=r.get("alias")
@@ -586,6 +591,16 @@ async def _fetch_table_with_columns(
             )
             for c in row["computed_columns"]
         ],  # REQ-2378
+        copied_tags=[  # REQ-1375
+            CopiedTagType(
+                column=tag.column,
+                tag_id=tag.tag_id,
+                sources=[".".join(address) for address in tag.sources],
+                hidden=0,
+            )
+            for tag in given(row["copied_tags"])
+            if tag.sources
+        ],
         api_endpoint=api_endpoint,
         api_endpoint_error=listing.endpoint_errors.get(row["source_id"]),
         role_ttl=[

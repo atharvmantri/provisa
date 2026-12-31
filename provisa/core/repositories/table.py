@@ -1144,6 +1144,7 @@ async def _upsert(
                 table_columns.c.synthetic_rule,
                 table_columns.c.fake_why,
                 table_columns.c.masks,
+                table_columns.c.rules_from,
             ).where(table_columns.c.table_id == table_id)
         )
     ).fetchall()
@@ -1314,6 +1315,8 @@ async def _upsert(
                 column_name=col.name,
                 visible_to=_ungrant_control_plane(col.visible_to, _control_plane),
                 masks=_stored_masks[col.name],
+                # REQ-1922: kept through a save: what the column was given is not copied again.
+                rules_from=_was.rules_from if (_was := _decided.get(col.name)) else None,
                 alias=getattr(col, "alias", None),
                 description=getattr(col, "description", None),
                 data_type=_data_type,
@@ -1384,10 +1387,12 @@ async def _upsert(
         # REQ-2282: and less those the configuration says were removed where it was written.
         if _supplied is not None:
             _supplied = _supplied.without(_removed)
+        # REQ-2281: an adopted golden record's columns are what its entity declares them to be, so
+        # none is told by its name (provisa.mv.source_tags tags its identifiers).
         await apply_first_registration(
             conn,
             table_id,
-            _registered,
+            _registered if table.golden_record is None else [],
             # A column whose technical was removed takes no model tag either: the store the
             # removal was made in, and one its configuration is loaded into, tag it alike.
             frozenset() if _offered is None else _offered.technical_columns(),

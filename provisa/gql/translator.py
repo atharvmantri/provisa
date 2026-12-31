@@ -80,7 +80,7 @@ from provisa.gql.path_expr import PathExprMixin
 from provisa.gql.terms import TermsMixin
 from provisa.gql.path_functions import PathFunctionsMixin
 from provisa.gql.path_walk import SessionWalkMixin
-from provisa.gql.shortest_by_length import reads_itself
+from provisa.gql.shortest_by_length import SEARCHED, reads_itself
 from provisa.gql.shortest_per_pair import free_names
 from provisa.gql.select_builder import ELEMENTS_BUILT, SelectBuilderMixin
 from provisa.gql.correlated_call import CorrelatedCallMixin, union_imports
@@ -2027,16 +2027,49 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
 
     def _cut_column(self) -> "exp.Expr":
         """REQ-2135: 1 when any path bounded by the depth limit was cut there, else 0."""
-        cut = self._cut_checks[0]
-        for check in self._cut_checks[1:]:
-            cut = exp.Or(this=cut, expression=check)
         self._graph_vars[CUT_COLUMN] = GraphVarKind.CUT
-        return exp.alias_(
-            exp.Case(ifs=[exp.If(this=cut, true=exp.Literal.number(1))]).else_(
-                exp.Literal.number(0)
-            ),
-            alias=CUT_COLUMN,
+        # A shortest path search that stopped short says after how many hops, one more than them
+        # so that 1 is a walk cut at the depth limit (take_overrun).
+        ifs = [
+            exp.If(this=check, true=exp.Literal.number(check.meta[SEARCHED] + 1))
+            for check in self._cut_checks
+            if SEARCHED in check.meta
+        ]
+        walks = [check for check in self._cut_checks if SEARCHED not in check.meta]
+        if walks:
+            cut = walks[0]
+            for check in walks[1:]:
+                cut = exp.Or(this=cut, expression=check)
+            ifs.append(exp.If(this=cut, true=exp.Literal.number(1)))
+        return exp.alias_(exp.Case(ifs=ifs).else_(exp.Literal.number(0)), alias=CUT_COLUMN)
+
+    def _told_when_short(self, result: "exp.Select | exp.Union") -> "exp.Select | exp.Union":
+        """REQ-348: ``result`` with a row of its own where a shortest path search stopped short,
+        its cut column alone set: an answer of no rows has none to say it on."""
+        short = [check for check in self._cut_checks if SEARCHED in check.meta]
+        if not short:
+            return result
+        with_ = result.args.get("with_")
+        result.set("with_", None)
+        told = exp.select(
+            *(
+                self._cut_column()
+                if name.name == CUT_COLUMN
+                else exp.Alias(this=exp.null(), alias=name.copy())
+                for name in _answered_names(result)
+            )
+        ).where(exp.or_(*(check.copy() for check in short)))
+        found: list[exp.Expr] = []
+        for name in _answered_names(result):
+            column = exp.column(name.copy(), table="_found")
+            column.meta[ELEMENTS_BUILT] = True  # built by the rows it is read from
+            found.append(column)
+        rows = exp.select(*found).from_(
+            exp.alias_(exp.Subquery(this=result), alias="_found", table=True)
         )
+        both = exp.Union(this=rows, expression=told, distinct=False)
+        both.set("with_", with_)
+        return both
 
     def _fold_union_parts(self, result: "exp.Select | exp.Union") -> "exp.Select | exp.Union":
         """Fold UNION / UNION ALL parts into result. A part that carries the cut column and one
@@ -2403,8 +2436,12 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             # Each part of a UNION orders, skips and limits its own rows before they are put
             # together (openCypher): its keys read its own variables, which the UNION has not.
             result = self._apply_order_limit(result, order_exprs)
+            told = self._told_when_short(result)
             if self._ast.union_parts:
-                result = self._fold_union_parts(_as_union_part(result, "_ub_first"))
+                # A part of two SELECTs is one relation, led by its own WITH.
+                part = _as_union_part if told is result else _in_subquery
+                told = self._fold_union_parts(part(told, "_ub_first"))
+            result = told
         return result
 
     def _mark_json_maps(self, result: "exp.Select | exp.Union") -> None:

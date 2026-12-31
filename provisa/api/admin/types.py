@@ -611,6 +611,9 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     )  # REQ-1093
     # REQ-2378: its computed columns, each a scalar SQL expression over the row's own columns.
     computed_columns: list[ComputedColumnType] = strawberry.field(default_factory=list)
+    # REQ-1375 (amended 2026-12-30): the tags its derived columns were given of the columns they
+    # come from, one since taken off among them; withheld as masks_copied_from is.
+    copied_tags: list[CopiedTagType] | None = strawberry.field(default_factory=list)
     api_endpoint: str | None = None
     # Why the table's OpenAPI source names no endpoint: its document could not be read.
     api_endpoint_error: str | None = None
@@ -901,6 +904,11 @@ class TableColumnType:  # REQ-040, REQ-041, REQ-393, REQ-399
     # search over it and a text written to it are embedded by.
     embedding: bool = False
     embedding_model: str | None = None
+    # REQ-1922: the source columns (schema.table.column) whose masks, and whose hidden roles, a
+    # materialized view's column started with; both are the view's own, for its owner to change.
+    # Null to a caller not shown the masks.
+    masks_copied_from: list[str] | None = strawberry.field(default_factory=list)
+    readers_copied_from: list[str] | None = strawberry.field(default_factory=list)
     is_primary_key: bool = False
     is_foreign_key: bool = False
     is_alternate_key: bool = False
@@ -1774,6 +1782,26 @@ class DeltaConfigInput:  # REQ-874
 
 
 @strawberry.input
+class DeclinedTagInput:  # REQ-1375 (amended 2026-12-30)
+    """A tag the save would copy to a derived column that its creator takes off it."""
+
+    column: str
+    tag_id: str
+
+
+@strawberry.type
+class CopiedTagType:  # REQ-1375 (amended 2026-12-30)
+    """A tag a derived column is given of the columns it comes from."""
+
+    column: str
+    tag_id: str
+    #: Those of its source columns the caller reads, each source.schema.table.column.
+    sources: list[str]
+    #: How many more there are.
+    hidden: int
+
+
+@strawberry.input
 class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     source_id: str
     domain_id: str
@@ -1930,6 +1958,9 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     # REQ-1934, REQ-2109: row rules of this table (table_id is the table being saved), saved with
     # it: a profiler result table is registered with the rules its profiled table has.
     row_rules: list[RLSRuleInput] | None = strawberry.UNSET
+    # REQ-1375 (amended 2026-12-30): the tags the save would copy to its derived columns
+    # (copiedTags lists them) that it leaves off. They stay off.
+    declined_tags: list[DeclinedTagInput] | None = None
 
 
 @strawberry.type

@@ -2597,6 +2597,9 @@ class Table(
     # REQ-1375, REQ-2282: the tags its source supplies for the table that were removed from it
     # (Column.removed_source_tags for a column's).
     removed_source_tags: list[str] = Field(default_factory=list)
+    # REQ-1375 (amended 2026-12-30): by derived column (a view's, or a calculated one), the tags of
+    # its sources it was given that were taken off it.
+    removed_copied_tags: dict[str, list[str]] = Field(default_factory=dict)
     description: str | None = None  # GraphQL type description
     cache_ttl: int | None = None  # overrides source-level; None = inherit; -1 never expires
     # REQ-1907: operator-set role -> TTL seconds. A reader's effective TTL on this table is

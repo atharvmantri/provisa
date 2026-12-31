@@ -180,7 +180,8 @@
       "parameter_wrong_type": "O parâmetro {{parameter}} recebe um valor do tipo {{type}}; '{{value}}' não é um.",
       "statement_failed": "A instrução falhou dentro do servidor ({{kind}}): {{error}}",
       "view_being_rebuilt": "A view {{view}} está sendo reconstruída: ela, ou uma view que ela lê, foi redefinida depois que suas linhas foram construídas. Ela poderá ser lida quando essa reconstrução terminar.",
-      "statement_not_served": "Esta instrução não é suportada: só são suportadas uma consulta, uma escrita de dados (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) e as tabelas temporárias da própria sessão."
+      "statement_not_served": "Esta instrução não é suportada: só são suportadas uma consulta, uma escrita de dados (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) e as tabelas temporárias da própria sessão.",
+      "view_not_built": "A view {{view}} ainda não foi construída. Ela poderá ser lida quando a sua primeira construção terminar."
     },
     "discovery": {
       "adapter_missing_discover_schema": "O adaptador para '{{source_type}}' não implementa discover_schema",
@@ -957,7 +958,8 @@
       "column_has_no_term": "A coluna {{column}} não tem um termo para receber a tag.",
       "also_term_needs_column": "Aplicar a tag ao termo em vez disso requer uma coluna.",
       "inherited_from_term": "Esta coluna é PII porque significa {{term}}. Desmarque esse significado, ou mova a coluna se ela significar outra coisa.",
-      "move_loses": "Esta movimentação retira tags de colunas que deixariam de tê-las. Confirme a perda de cada tag, ou leve as tags para o termo para o qual as colunas são movidas."
+      "move_loses": "Esta movimentação retira tags de colunas que deixariam de tê-las. Confirme a perda de cada tag, ou leve as tags para o termo para o qual as colunas são movidas.",
+      "not_copied": "A coluna {{column}} já tinha a tag {{tag}} antes deste salvamento, que por isso não pode omiti-la. Remova-a nas tags da coluna."
     },
     "data_product": {
       "status": {

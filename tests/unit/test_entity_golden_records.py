@@ -252,6 +252,29 @@ async def test_a_steward_adopts_an_entitys_records_in_a_domain(adopting):
     assert made.made_at is not None
 
 
+async def test_an_adoption_hands_on_the_tags_taken_off(adopting):
+    """REQ-1375 (amended 2026-12-30): the person may leave any copied tag off before it is saved."""
+    await _adopt({**_BODY, "declined_tags": [{"column": "email_address", "tag_id": "pii"}]})
+    [(given, _kw)] = adopting
+    assert [(d.column, d.tag_id) for d in given.declined_tags] == [("email_address", "pii")]
+
+
+async def test_the_tags_of_an_adoption_are_told_before_it_is_made(adopting):
+    """REQ-1375 (amended 2026-12-30): ``identifier`` is the entity's to say, and its key has none."""
+    told = await router.golden_record_tags(_adopter(), "party", "crm")
+    assert {(t["column"], t["tagId"]) for t in told["tags"]} == {("email_address", "identifier")}
+    assert adopting == []
+
+
+async def test_the_tags_of_an_adoption_need_the_right_to_make_it(adopting):
+    with pytest.raises(ApiError) as elsewhere:
+        await router.golden_record_tags(_adopter(), "party", "billing")
+    assert elsewhere.value.status_code == 403
+    with pytest.raises(ApiError) as outside:
+        await router.golden_record_tags(_request("outsider"), "party", "crm")
+    assert outside.value.status_code == 403
+
+
 async def test_without_the_right_to_materialize_an_adoption_is_a_request(adopting, monkeypatch):
     """REQ-2516: nothing is made; the request keeps the view and the record of who chose it."""
     raised: list[tuple] = []
@@ -307,6 +330,8 @@ async def test_adopting_needs_the_entities_domain(adopting):
         ({"table_name": "golden party"}, "entity.bad_golden_name"),
         ({"refresh_interval": 0}, "entity.bad_golden_refresh"),
         ({"refresh_interval": None}, "entity.bad_golden_refresh"),
+        ({"declined_tags": ["pii"]}, "entity.bad_golden_tags"),
+        ({"declined_tags": [{"column": "email_address"}]}, "entity.bad_golden_tags"),
     ],
 )
 async def test_an_adoption_is_refused_by_name(adopting, change, code):
@@ -507,3 +532,35 @@ async def test_the_refresh_that_first_builds_the_hub_builds_its_golden_records(
     assert built == []
     await _entity_tables.build_golden_records({"party"})
     assert built == ["views.golden_party"]
+
+
+@pytest.mark.parametrize("built_before", [False, True])
+async def test_a_refresh_builds_a_golden_record_view_never_built_though_its_hub_was(
+    adopting, monkeypatch, built_before
+):
+    """The event loop built the hub before the refresh did: the view is built if it never was."""
+    from provisa.api import _entity_tables
+    from provisa.mv import view_rebuild
+
+    built: list[str] = []
+
+    async def _activate(schema_name: str, table_name: str) -> None:
+        built.append(f"{schema_name}.{table_name}")
+
+    asked: list[str] = []
+
+    async def _never(_state, mv_id: str) -> bool:
+        asked.append(mv_id)
+        return not built_before
+
+    monkeypatch.setattr("provisa.api.admin.schema_common.activate_view_mv", _activate)
+    monkeypatch.setattr(view_rebuild, "built_here_never", _never)
+    db = appmod.state.model_db
+    assert db is not None
+    async with db.acquire() as conn:
+        await table_repo.upsert(conn, _view(golden_record=_MADE))
+    await _entity_tables.build_golden_records(set(), refreshed={"animal"})
+    assert (asked, built) == ([], [])
+    await _entity_tables.build_golden_records(set(), refreshed={"party"})
+    assert asked == ["view-views.golden_party"]
+    assert built == ([] if built_before else ["views.golden_party"])

@@ -391,6 +391,10 @@ export interface TableColumn {
   visibleTo: string[] | null;
   // The ordered mask list (null when not shown to the caller): the first entry a reader holds applies.
   masks: MaskEntry[] | null;
+  /** REQ-1922: the source columns whose masks a materialized view's column started with. */
+  masksCopiedFrom?: string[] | null;
+  /** REQ-1922: the source columns whose hidden roles it started with. */
+  readersCopiedFrom?: string[] | null;
   alias: string | null;
   computedSqlAlias: string;
   computedGqlAlias: string;
@@ -443,6 +447,19 @@ export interface TableColumn {
   declinedTags?: string[];
   // REQ-2282 (amended 2026-12-12): of a table not yet registered, the text tags stated for it.
   tags?: string[];
+}
+
+/** REQ-1375: a tag on a column. */
+export interface DeclinedTag {
+  column: string;
+  tagId: string;
+}
+
+/** REQ-1375: a tag a derived column is given of the columns it comes from: those the caller reads,
+ *  and how many more there are. */
+export interface CopiedTag extends DeclinedTag {
+  sources: string[];
+  hidden: number;
 }
 
 // REQ-1360: metadata-only Kimball measure annotation for a table's implicit_measures.
@@ -622,6 +639,10 @@ export interface RegisteredTable {
   writeGrants: WriteGrant[] | null;
   uniqueConstraints: UniqueConstraint[]; // REQ-1093
   computedColumns: ComputedColumn[]; // REQ-2378
+  // REQ-1375: the tags its derived columns were given of their sources; null: not told.
+  copiedTags?: CopiedTag[] | null;
+  /** Of a form not saved yet: the tags its save would copy that the person took off. */
+  declinedTags?: DeclinedTag[];
   apiEndpoint: string | null;
   /** Why the table names no endpoint: its OpenAPI source's document could not be read. */
   apiEndpointError: string | null;

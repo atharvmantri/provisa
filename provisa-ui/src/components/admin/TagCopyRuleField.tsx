@@ -12,7 +12,7 @@
 // columns can be copied to a derived one, so its form alone shows this.
 
 import { useTranslation } from "react-i18next";
-import { Select } from "@mantine/core";
+import { Select } from "../Select";
 import type { TagCopyRule } from "../../types/admin";
 import { FormField } from "../form/FormLayout";
 

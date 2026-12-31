@@ -317,12 +317,13 @@ async def assign_supplied_by_source(conn: "Connection", assignment: TagAssignmen
     await _put(conn, assignment, SOURCE)
 
 
-async def propose_from_document(conn: "Connection", assignment: TagAssignment) -> bool:
-    """REQ-2179, REQ-2208 (amended 2026-12-16): put a tag Find terms proposes on a term it created
-    or matched from a library document (the Defined tag, :mod:`provisa.term_finding.defined`, its
-    only caller), of origin model: a proposal a steward accepts, corrects or removes. An
-    assignment already held -- a person's, or an earlier scan's -- is kept as it is. True when
-    this put it."""
+async def assign_unless_held(conn: "Connection", assignment: TagAssignment) -> bool:
+    """Put a tag Provisa applies by itself, of origin model, where the object has none of it: one
+    Find terms proposes on a term it created or matched from a library document (REQ-2179, REQ-2208
+    amended 2026-12-16; :mod:`provisa.term_finding.defined`), or one a derived column is given of
+    its sources (REQ-1375 amended 2026-12-30; :mod:`provisa.mv.source_tags`). A steward accepts,
+    corrects or removes it. An assignment already held is kept as it is. True when this put
+    it."""
     held_in = _held_in(assignment.object_type)
     held = (
         await conn.execute_core(

@@ -14,6 +14,7 @@
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
 import { selectedDomainsQuery } from "./selectedDomains";
 import { changesTables } from "./servedTables";
+import type { CopiedTag } from "../types/admin";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -391,10 +392,14 @@ export interface EntityReferenceLink {
 /** An entity's references the caller may see, by domain, table and column; the rest a count. */
 export interface EntityReferences {
   references: Record<string, Record<string, Record<string, EntityReferenceLink[]>>>;
-  /** The names SQL serves those tables and columns by, under the same keys; null where none is set. */
+  /** The names SQL serves those tables and columns by, under the same keys; null where none is set.
+   * ``table_id``: the table; null once it is out of service. */
   names: Record<
     string,
-    Record<string, Record<string, { alias: string | null; column_alias: string | null }>>
+    Record<
+      string,
+      Record<string, { table_id: number | null; alias: string | null; column_alias: string | null }>
+    >
   >;
   hidden_count: number;
 }
@@ -492,9 +497,22 @@ export interface GoldenRecords {
 export const fetchGoldenRecords = (name: string) =>
   call<GoldenRecords>("fetchGoldenRecords", `/admin/entities/${encodeURIComponent(name)}/golden`);
 
+/** REQ-1375: the tags adopting the records in the domain would put on their columns. */
+export const fetchGoldenTags = (name: string, domain: string) =>
+  call<{ tags: CopiedTag[] }>(
+    "fetchGoldenTags",
+    `/admin/entities/${encodeURIComponent(name)}/golden/tags?domain_id=${encodeURIComponent(domain)}`,
+  );
+
 export const adoptGoldenRecords = (
   name: string,
-  body: { domain_id: string; table_name: string; refresh_interval: number },
+  body: {
+    domain_id: string;
+    table_name: string;
+    refresh_interval: number;
+    /** The tags left off: `fetchGoldenTags` lists them. */
+    declined_tags: { column: string; tag_id: string }[];
+  },
 ) =>
   changesTables(
     call<{

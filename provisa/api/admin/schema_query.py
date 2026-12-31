@@ -69,6 +69,8 @@ from provisa.api.admin._retired_objects import RetiredObjectType
 from provisa.api.admin._text_embeddings import listed as _listed_embeddings
 from provisa.api.admin.types import (
     ApprovalHookStatusType,
+    CopiedTagType,
+    TableInput,
     JoinThroughType,
     JsonScalar,
     CombinedFileType,
@@ -381,12 +383,18 @@ def _trim_table(
     if scope.governance and not scope.whole and table.view_sql is not None:
         shown = judge.shown(table.view_sql, lambda table_id: scope.served.get(table_id, set()))
         table.view_sql, table.view_sql_withheld = shown.sql, shown.withheld
+        if shown.withheld is not None:  # REQ-1922: nor named as what its columns' rules came from
+            for column in table.columns:
+                column.masks_copied_from = column.readers_copied_from = None
+            table.copied_tags = None
     if not scope.governance:
         table.view_sql = None
         table.write_grants = None  # REQ-2074: who may write is governance, as who may read is
         for column in table.columns:
             column.visible_to = None
             column.masks = None
+            column.masks_copied_from = column.readers_copied_from = None
+        table.copied_tags = None
     return table
 
 
@@ -2123,6 +2131,17 @@ class Query:  # REQ-021, REQ-042
             if named is not None:
                 column.data_type, column.subtype = base_type(column.data_type), named
         return columns
+
+    @strawberry.field
+    async def copied_tags(  # REQ-1375 (amended 2026-12-30)
+        self, info: StrawberryInfo, input: TableInput
+    ) -> list[CopiedTagType]:
+        """The tags saving ``input`` would copy to its derived columns, each with the columns it
+        would be copied from: what a table's or a view's form shows before it is saved. The save
+        leaves off those its ``declinedTags`` names."""
+        from provisa.api.admin.schema_mutation_ops import copied_tags
+
+        return await copied_tags(info, input)
 
     @strawberry.field
     async def text_proposal(  # REQ-2282

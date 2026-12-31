@@ -68,6 +68,7 @@ from provisa.security.sensitive import SENSITIVE_DATA
 from provisa.core.view_builds import view_build_id
 from provisa.api.org_runtime import saved_to_its_end
 from provisa.entities.model import EntityRefused
+from provisa.mv.source_tags import TagNotCopied, declined_by_column
 from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
 from provisa.core.repositories import source as source_repo, table as table_repo
 from provisa.core.repositories.integrity import ViewCallsAgent
@@ -3535,8 +3536,8 @@ async def _set_table_withdrawn(
 def _reached(input: Any, password_ref: str) -> Any:  # a codesource.builtin.Reached, or None
     """REQ-2486, REQ-2487: where a source being saved is reached, of a type whose built-in code
     is written from it (Trino, Elasticsearch; REQ-2491: Pinot, its broker named in its
-    federation hints, gRPC, its namespace, TLS and import paths in them, and Qdrant and Neo4j,
-    checked at their save); None for another."""
+    federation hints, gRPC, its namespace, TLS and import paths in them, and Qdrant, Neo4j
+    and SPARQL, checked at their save); None for another."""
     from provisa.codesource.builtin import reached_of
 
     row = {
@@ -6289,6 +6290,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
                         # REQ-2170: the keys its source declares are recorded with the input's; REQ-1375
                         # (amended 2026-12-09): a code table's tags with the code it was checked against.
+                        from provisa.mv import source_rules, source_tags
+
+                        _rules_before = await source_rules.stored_rules(_conn)
+                        _tags_before = await source_tags.derived_columns(_conn)  # REQ-1375
                         table_id = await table_repo.upsert(
                             _conn,
                             model,
@@ -6296,6 +6301,18 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             manifest=await registration_manifest(_conn, model),
                             confirmed=input.confirmed,  # REQ-1969
                         )
+                        # REQ-1922: a column added to a materialized view, and each of one made so,
+                        # starts with its sources' masks and hidden columns.
+                        if table_id is not None:
+                            await source_rules.copy_source_rules(
+                                _conn, _rules_before, only=table_id
+                            )
+                            await source_tags.copy_source_tags(
+                                _conn,
+                                _tags_before,
+                                only=table_id,
+                                declined=declined_by_column(input.declined_tags),
+                            )
                         if _moved_from is not None and table_id is not None:
                             from provisa.api.admin.domain_guard import (
                                 review_moved_relationships,
@@ -6317,6 +6334,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                                 message=_said,
                                 code="glossary.term_is_class",
                                 params={"term": _class.term, "tables": _tables},
+                            )
+                        )
+                    except TagNotCopied as _tag:  # REQ-1375
+                        raise TableSaveRefused(
+                            MutationResult(
+                                success=False, message=str(_tag), code=_tag.code, params=_tag.params
                             )
                         )
                     except EntityRefused as _shape:
