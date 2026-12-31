@@ -21,6 +21,7 @@ import respx
 import httpx
 
 from provisa_client.adbc import adbc_connect, AdbcConnection, AdbcCursor
+from provisa_client.dbapi import OperationalError
 
 BASE = "http://localhost:8001"
 
@@ -41,15 +42,14 @@ def test_adbc_connect_authenticates():
 
 
 @respx.mock
-def test_adbc_connect_falls_back_to_user_as_role_when_auth_fails():
+def test_adbc_connect_raises_and_opens_no_flight_connection_when_auth_fails():
     respx.post(f"{BASE}/auth/login").mock(
-        return_value=httpx.Response(401, json={"error": "bad creds"})
+        return_value=httpx.Response(401, json={"detail": "bad creds"})
     )
-    mock_flight = MagicMock()
-    with patch("pyarrow.flight.connect", return_value=mock_flight):
-        conn = adbc_connect(BASE, user="tester", password="wrong")
-    assert conn._token is None
-    assert conn._role == "tester"
+    with patch("pyarrow.flight.connect", return_value=MagicMock()) as flight:
+        with pytest.raises(OperationalError, match="401.*bad creds"):
+            adbc_connect(BASE, user="tester", password="wrong")
+    flight.assert_not_called()
 
 
 @respx.mock
