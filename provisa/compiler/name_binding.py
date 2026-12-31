@@ -91,12 +91,15 @@ class _Scope:
     """What a reference finds at one statement around it: ``shown``, the relations PostgreSQL
     reads it at there; ``held``, every one of that statement, any of which an engine might;
     ``rows``, the names of rows that are no relation of it; ``before``, the relations of a FROM
-    written before the reference, where another engine shows it more of them than PostgreSQL."""
+    written before the reference, where another engine shows it more of them than PostgreSQL;
+    ``joined``, those a join gives no column of (``cte_utils.gives_columns``), which a qualifier
+    past its ON may still name: ClickHouse reads them there."""
 
     shown: list[_Relation]
     held: _Held
     rows: frozenset[str] = frozenset()
     before: list[_Relation] | None = None
+    joined: list[_Relation] = field(default_factory=list)
 
     @property
     def seen(self) -> list[_Relation]:
@@ -278,8 +281,8 @@ class _Walk:
             given.extend(self._item(lateral, given, held, around))
         # A CTE of the statement reads none of its FROM; a row lock's names are no columns.
         self._under(node, "with_", around)
-        # ClickHouse reads the relation of a SEMI join past its ON: one ``held`` and not ``given``.
-        inside = _Around(_Scope(given, held, before=held), around)
+        joined = [r for r in held if not any(r is g for g in given)]
+        inside = _Around(_Scope(given, held, joined=joined), around)
         self._children(node, inside, but=("with_", "from_", "joins", "laterals", "locks"))
 
     def _under(self, node: exp.Expr, key: str, around: _Around | None) -> None:
@@ -710,11 +713,13 @@ def shown_to_each(tree: exp.Expr) -> Iterator[tuple[exp.Column, list[list[exp.Ex
 @dataclass(frozen=True, eq=False)
 class ItemsShown:
     """The FROM items of one statement around a column reference, a write's target among its own:
-    ``shown``, those PostgreSQL shows it; ``seen``, those any engine does; ``held``, them all.
+    ``shown``, those PostgreSQL shows it; ``seen``, those any engine does; ``named``, those a
+    qualifier may name, the relation of a SEMI or ANTI join among them; ``held``, them all.
     ``write``: whether the statement is a write."""
 
     shown: list[exp.Expr]
     seen: list[exp.Expr]
+    named: list[exp.Expr]
     held: list[exp.Expr]
     write: bool
 
@@ -728,10 +733,12 @@ def items_around_each(tree: exp.Expr) -> dict[int, list[ItemsShown]]:  # REQ-039
 
     def items(scope: _Scope) -> ItemsShown:
         if id(scope) not in made:
-            shown, seen, held = (
-                [r.node for r in of] for of in (scope.shown, scope.seen, scope.held)
+            seen = scope.seen
+            shown, seen, named, held = (
+                [r.node for r in of]
+                for of in (scope.shown, seen, [*seen, *scope.joined], scope.held)
             )
-            made[id(scope)] = ItemsShown(shown, seen, held, scope.held.write)
+            made[id(scope)] = ItemsShown(shown, seen, named, held, scope.held.write)
         return made[id(scope)]
 
     return {

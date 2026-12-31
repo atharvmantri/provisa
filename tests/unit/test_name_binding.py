@@ -779,3 +779,10 @@ def test_the_items_around_a_reference_are_those_written_before_it():
     assert shown["b.lat"] == [[], ["b"], ["t"]]
     assert shown["plain"] == [[], [], ["t"]]
     assert shown["arg"] == [["b", "c", "d"], ["t"]]
+
+
+def test_only_a_qualifier_names_the_relation_of_a_semi_join():
+    tree = sqlglot.parse_one("SELECT z.id FROM a LEFT SEMI JOIN z ON a.id = z.id")
+    (items,) = items_around_each(tree)[id(tree.expressions[0])]
+    assert [item.name for item in items.seen] == ["a"]
+    assert [item.name for item in items.named] == ["a", "z"]

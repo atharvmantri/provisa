@@ -1701,7 +1701,7 @@ def _may_read_hidden(  # REQ-039
     registered = model_columns(gov_ctx)
     for items in _items_around(col, around):
         ends = False
-        for item in items.seen:
+        for item in items.named if col.table else items.seen:
             called = _called(item)
             if col.table and folded(called) != folded(col.table):
                 continue
@@ -1739,7 +1739,7 @@ def _stars_in_other_letters(  # REQ-039
     """Whether ``star`` (``x.*``) names a registered table only in another letter case: DuckDB
     reads every column of its governed relation by it, one kept for a join among them."""
     for items in _items_around(star, around):
-        alike = [i for i in items.seen if folded(_called(i)) == folded(star.table)]
+        alike = [i for i in items.named if folded(_called(i)) == folded(star.table)]
         if any(_called(i) == star.table for i in alike):
             return False
         if _registered(alike, gov_ctx):
@@ -1850,7 +1850,7 @@ def _qualified_relation(  # REQ-039, REQ-2226
     column there is nothing to check: unresolved, ``o.secret`` was served to a role whose grant
     does not name it (REQ-2226)."""
     for items in _items_around(col, around):
-        for item in items.seen:
+        for item in items.named:
             if _called(item) != col.table:
                 continue
             if not isinstance(item, exp.Table) or not isinstance(item.this, exp.Identifier):
@@ -1861,7 +1861,7 @@ def _qualified_relation(  # REQ-039, REQ-2226
             if tid is None and not item.db:
                 tid = field_named.get(item.name)
             return tid
-        if any(col.table in _value_columns(item) for item in items.seen):
+        if any(col.table in _value_columns(item) for item in items.named):
             # ``"__b"."n"`` over ``UNNEST($1) AS _uw0(__b)``, ``"m"."k"`` over ``FROM _w0`` whose
             # SELECT gives ``m``: the qualifier is a value column of a derived relation, a field
             # of which the column reads -- checked where that relation's own SELECT is.
@@ -2009,7 +2009,7 @@ def _names_no_relation(col: exp.Column, around: Around) -> bool:  # REQ-039
     return bool(col.table) and not any(
         _called(item) == col.table or col.table in _value_columns(item)
         for items in _items_around(col, around)
-        for item in items.seen
+        for item in items.named
     )
 
 
