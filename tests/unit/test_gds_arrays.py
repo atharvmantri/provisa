@@ -21,14 +21,18 @@ Two workers are two handles on two engines of one control-plane database
 from __future__ import annotations
 
 import asyncio
+import functools
 import gzip
 import json
 import time
 import zlib
+from decimal import Decimal
 from pathlib import Path
 
+import duckdb
 import networkx as nx
 import numpy as np
+import pyarrow as pa
 import pytest
 from sqlalchemy import event, update
 
@@ -37,7 +41,11 @@ from provisa.api import graph_session
 from provisa.api.errors import ApiError
 from provisa.core import request_deadline
 from provisa.core.schema_org import graph_projections
-from provisa.graph_analytics import algorithms, catalog, kept, procedures
+from provisa.executor.drivers.duckdb_arrow import engine_rows
+from provisa.executor.result import ArrowResult, QueryResult
+from provisa.gql.assembler import PathDepthExceeded
+from provisa.gql.translator_types import CUT_COLUMN
+from provisa.graph_analytics import algorithms, catalog, columnar, kept, procedures
 from provisa.graph_analytics.arrays import MISSING, View, column_of, values_of
 from tests.unit import gds_answers
 from tests.unit.gds_graphs import compiled_graph, nodes_of, relationships_of
@@ -185,6 +193,59 @@ def test_the_least_used_copy_is_let_go_first_and_the_limit_holds():
     assert small.size() == (0, 0)
 
 
+# --- a read as columns ---------------------------------------------------------------------------
+
+_READ = """SELECT 'provisa:node-number:Pet|' || (i % 7) AS id,
+    CASE WHEN i % 5 = 0 THEN NULL ELSE 't' || (i % 3) END AS text, i AS whole,
+    CASE WHEN i % 4 = 0 THEN NULL ELSE i END AS some, i / 3.0::DOUBLE AS real,
+    (i / 4)::DECIMAL(10, 2) AS exact, i % 2 = 0 AS truth, [i, i + 1] AS list,
+    TIMESTAMP '2026-01-01' + to_days(i::INTEGER) AS at, i::REAL AS short, NULL AS nothing
+FROM range({rows}) AS t(i)"""
+
+
+@pytest.mark.parametrize("rows", [0, 1, 150_000])
+@pytest.mark.parametrize("of", ["the engine's table", "rows"])
+def test_the_columns_of_a_read_hold_what_its_rows_do(rows, of):
+    table = duckdb.sql(_READ.format(rows=rows)).to_arrow_table()
+    result: QueryResult = ArrowResult(table, to_rows=engine_rows)
+    expected = result.rows
+    if of == "rows":
+        result = QueryResult(rows=expected, column_names=list(table.column_names))
+    held = columnar._whole(result).held()
+    columns = columnar.Columns(list(held), rows, held)
+    assert columns.names == table.column_names
+    for i, name in enumerate(columns.names):
+        values = columns.values(name)
+        assert values == [row[i] for row in expected], name
+        assert {type(v) for v in values} == {type(row[i]) for row in expected}, name
+    if rows:
+        assert isinstance(held["id"], columnar.Texts) and len(held["id"].distinct) == min(rows, 7)
+
+
+def test_a_text_the_engine_writes_a_number_as_is_the_number():
+    """PostgreSQL's Arrow gives a numeric as its digits, and its rows a decimal; each column is
+    read by its place among them."""
+    from provisa.federation.pg_runtime import postgres_rows
+
+    table = pa.table({"name": ["1", "x"], "exact": ["1.50", None], "whole": [1, 2]})
+    result = ArrowResult(
+        table, to_rows=functools.partial(postgres_rows, oids=[25, 1700, 20], zone="UTC")
+    )
+    held = columnar._whole(result).held()
+    columns = columnar.Columns(list(held), 2, held)
+    assert columns.values("name") == ["1", "x"]
+    assert columns.values("exact") == [Decimal("1.50"), None]
+    assert columns.values("whole") == [1, 2]
+
+
+def test_a_walk_cut_at_the_depth_limit_is_refused_by_column_too():
+    whole = QueryResult(rows=[(1, 0), (2, None)], column_names=["id", CUT_COLUMN.upper()])
+    assert columnar._whole(whole).held().keys() == {"id"}
+    cut = QueryResult(rows=[(1, 0), (2, 1)], column_names=["id", CUT_COLUMN.upper()])
+    with pytest.raises(PathDepthExceeded):
+        columnar._whole(cut).held()
+
+
 # --- the row, and each worker's copy -------------------------------------------------------------
 
 
@@ -268,12 +329,17 @@ class TestCopies:
         # Both workers' copies are in this process: its own at once, the other's once told.
         _until(lambda: kept.copies.size()[0] == copies - 2)
 
-    async def test_the_end_of_a_session_frees_the_other_workers_copies(self, workers):  # noqa: F811
+    @pytest.mark.parametrize("how", ["clear", "rights"])
+    async def test_the_end_of_a_session_frees_the_other_workers_copies(self, workers, how):  # noqa: F811
         one, two = workers
         await _add(one)
         await _nodes(two)
         copies = kept.copies.size()[0]
-        await graph_session.clear(one, "ada")
+        if how == "clear":
+            await graph_session.clear(one, "ada")
+        else:
+            async with graph_session.session_for(one, "ada", [], writes=False):
+                pass  # its rights are others now
         _until(lambda: kept.copies.size()[0] == copies - 2)
 
     async def test_a_property_set_on_one_worker_replaces_the_others_copy(self, workers):  # noqa: F811

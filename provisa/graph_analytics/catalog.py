@@ -283,9 +283,9 @@ async def _changed(
     kept.copies.put(_owner(state, user_id), held.name, version, graph)
 
 
-def _told(state: Any, user_id: str, name: str, version: str | None) -> Any:
-    """What tells every worker that the row of ``user_id``'s projection ``name`` now holds
-    ``version`` (None: is gone), so each lets go of the copy it keeps."""
+def _told(state: Any, user_id: str, name: str | None, version: str | None) -> Any:
+    """What tells every worker that the row of ``user_id``'s projection ``name`` (None: of each) now
+    holds ``version`` (None: is gone), so each lets go of the copy it keeps."""
     from provisa.api.graph_session_cache import notify_projection
 
     return notify_projection(state.tenant_db.search_path, user_id, name, version)
@@ -381,7 +381,8 @@ async def free(state: Any, user_id: str) -> None:
     freed = delete(rows).where(rows.c.user_id == user_id)
     kept.copies.forget(_owner(state, user_id))
     held = graph_session.bound()
-    async with state.tenant_db.acquire() as conn:
+    async with state.tenant_db.acquire() as conn, conn.transaction():
+        await conn.execute_core(_told(state, user_id, None, None))  # sent as this commits
         if held is None or held.user_id != user_id:
             await conn.execute_core(freed)
             return

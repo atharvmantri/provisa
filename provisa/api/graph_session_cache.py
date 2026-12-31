@@ -99,9 +99,9 @@ def notify(schema: str, user_id: str, generation: int | None) -> Any:
     return select(func.pg_notify(CHANNEL, payload))
 
 
-def notify_projection(schema: str, user_id: str, name: str, version: str | None) -> Any:
+def notify_projection(schema: str, user_id: str, name: str | None, version: str | None) -> Any:
     """The statement that tells every worker the principal's projected graph ``name`` (REQ-2448)
-    was written, and now holds ``version`` (None once dropped): the copy another worker keeps of
+    (None: each of them) was written, and now holds ``version`` (None once dropped): the copy another worker keeps of
     it is of no more use there."""
     payload = json.dumps({"s": schema, "u": user_id, "p": name, "v": version})
     return select(func.pg_notify(CHANNEL, payload))
@@ -265,12 +265,9 @@ class Sessions:
     def _heard_of(self, payload: str) -> None:
         said = json.loads(payload)
         key = (said["s"], said["u"])
-        owner = kept.owner(self._engine, *key)
         if "p" in said:
-            kept.copies.forget(owner, said["p"], said["v"])
+            kept.copies.forget(kept.owner(self._engine, *key), said["p"], said["v"])
             return
-        if said["g"] is None:  # its projected graphs went with the session
-            kept.copies.forget(owner)
         with self._lock:
             self._heard[key] = self._heard.get(key, 0) + 1
             held = self._held.get(key)

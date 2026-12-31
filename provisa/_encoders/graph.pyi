@@ -13,25 +13,15 @@
 # as a bytearray numpy reads in place. What is worked out is worked out without the GIL.
 
 from collections.abc import Buffer, Sequence
-from typing import Any, Protocol, final
+from typing import Any, final
 
 #: What a node holds of a property: nothing, null or a value.
 ABSENT: int
 NULL: int
 VALUE: int
 
-class _Column(Protocol):
-    """A value for each of some nodes (graph_analytics.arrays.Column)."""
-
-    @property
-    def kind(self) -> str: ...
-    @property
-    def held(self) -> Any: ...
-    @property
-    def values(self) -> Any: ...
-    @property
-    def ends(self) -> Any: ...
-
+#: A value for each of some nodes (graph_analytics.arrays.Column), read by its fields.
+type _Column = Any
 type _Told = tuple[str, bytearray | None, bytearray, bytearray | None]
 
 @final

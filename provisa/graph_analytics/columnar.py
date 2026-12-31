@@ -23,8 +23,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -32,7 +33,7 @@ import numpy as np
 import pyarrow as pa
 
 from provisa.executor.result import ArrowResult
-from provisa.gql.assembler import answered_columns, take_overrun
+from provisa.gql.assembler import take_overrun
 from provisa.gql.translator_types import CUT_COLUMN
 from provisa.graph_analytics import node_numbers
 
@@ -85,7 +86,7 @@ class Reading:
     numbers: dict[str, int] = field(default_factory=dict)
 
     async def number(self, state: Any, identities: Iterable[str]) -> dict[str, int]:
-        new = sorted(set(identities) - self.numbers.keys())
+        new = await asyncio.to_thread(lambda: sorted(set(identities) - self.numbers.keys()))
         for at in range(0, len(new), _NUMBERED_AT_ONCE):
             some = new[at : at + _NUMBERED_AT_ONCE]
             self.numbers |= await node_numbers.numbers_of(state, some)
@@ -109,7 +110,7 @@ class _Column:
         self.values: list[Any] | None = None
 
     def add(self, values: Sequence[Any]) -> None:
-        if self.values is None:
+        if self.values is None and not self.numbers:
             try:
                 self._add_texts(pa.array(values, type=pa.string()))
                 return
@@ -117,14 +118,14 @@ class _Column:
                 pass  # not texts: held as they are
         self._as_values().extend(values)
 
-    def add_arrow(self, array: pa.Array, values: Any) -> None:
+    def add_arrow(self, array: pa.Array, values: Callable[[], Sequence[Any]]) -> None:
         """``array``, whose values as rows hold them ``values()`` gives."""
-        if self.values is None and not self.numbers and _is_text(array.type):
+        if self.values is None and not self.numbers and _is_ids(array):
             self._add_texts(array)
         elif self.values is None and not self.parts and _is_number(array.type):
             self.numbers.append(array)
         else:
-            self._as_values().extend(values())
+            self.add(values())
 
     def _add_texts(self, array: pa.Array) -> None:
         coded = array.dictionary_encode()
@@ -153,8 +154,13 @@ class _Column:
         return self._texts()
 
 
-def _is_text(kind: pa.DataType) -> bool:
-    return pa.types.is_string(kind) or pa.types.is_large_string(kind)
+def _is_ids(array: pa.Array) -> bool:
+    """Whether ``array`` holds the texts nodes are known by before they are numbered. Any other text
+    may stand for a value that is none: PostgreSQL's numerics come as their digits."""
+    if not (pa.types.is_string(array.type) or pa.types.is_large_string(array.type)):
+        return False
+    marks = (node_numbers.MARK, node_numbers.TEXT_MARK)
+    return all(text.startswith(marks) for text in array.unique().drop_null().to_pylist())
 
 
 def _is_number(kind: pa.DataType) -> bool:
@@ -166,6 +172,12 @@ def _is_number(kind: pa.DataType) -> bool:
         or pa.types.is_uint32(kind)
         or pa.types.is_float64(kind)
     )
+
+
+def _values_of(result: ArrowResult, batch: pa.RecordBatch) -> list[tuple[Any, ...]]:
+    """The values of each column of ``batch``, some of ``result``'s table, as its rows hold them."""
+    rows = result.rows_of(pa.Table.from_batches([batch]))
+    return list(zip(*rows)) if rows else [() for _ in batch.columns]
 
 
 class _Gathering:
@@ -182,44 +194,63 @@ class _Gathering:
             column.add(values)
 
     def table(self, result: ArrowResult) -> None:
-        table = result.table
-        self.count += table.num_rows
-        for i, column in enumerate(self.columns):
-            for batch in table.select([i]).to_batches():
+        self.count += result.table.num_rows
+        for batch in result.table.to_batches(max_chunksize=_ROWS):
+            # Only where a column needs its values: a result reads its rows whole, each column by
+            # its place among them.
+            values = functools.cache(functools.partial(_values_of, result, batch))
+            for i, column in enumerate(self.columns):
+                column.add_arrow(batch.column(i), lambda i=i: values()[i])
 
-                def values(batch: Any = batch) -> list[Any]:
-                    return [row[0] for row in result.rows_of(pa.Table.from_batches([batch]))]
-
-                column.add_arrow(batch.column(0), values)
+    def held(self) -> dict[str, Texts | pa.Array | list[Any]]:
+        """Each column, less the depth-limit one, which refuses a walk that reached the limit, as
+        every Cypher read does (``assembler.take_overrun``)."""
+        out = {name: column.held() for name, column in zip(self.names, self.columns)}
+        for name in [name for name in out if name.lower() == CUT_COLUMN]:
+            cut = Columns([name], self.count, {name: out.pop(name)})
+            take_overrun([{name: value} for value in cut.values(name)])
+        return out
 
     async def finished(self, state: Any, ids: frozenset[str], reading: Reading) -> Columns:
-        held = {}
-        for name, column in zip(self.names, self.columns):
-            value = await asyncio.to_thread(column.held)
-            if name.lower() == CUT_COLUMN:
-                cut = Columns([name], self.count, {name: value}).values(name)
-                # Refuses a walk that reached the depth limit, as every Cypher read does.
-                take_overrun([{name: v} for v in cut])
-                continue
-            held[name] = value if name not in ids else await _numbered(state, value, reading)
-        return Columns(answered_columns(self.names), self.count, held)
+        held: dict[str, Any] = await asyncio.to_thread(self.held)
+        for name in held.keys() & ids:
+            held[name] = await _numbered(state, held[name], reading)
+        return Columns(list(held), self.count, held)
 
 
 async def _numbered(state: Any, column: Any, reading: Reading) -> np.ndarray | list[Any]:
     """A column of node ids as the numbers of the nodes; its values, each id a number the row path
     would give, where it holds anything else beside them."""
     if not isinstance(column, Texts):
-        values = column.to_pylist() if isinstance(column, pa.Array) else column
-        rows = await node_numbers.numbered([{"id": v} for v in values], frozenset({"id"}), state)
-        return [row["id"] for row in rows]
+        return await _each_numbered(state, column)
     mark = node_numbers.MARK
-    if not all(text.startswith(mark) for text in column.distinct) or (column.of == NO_TEXT).any():
-        rows = [{"id": text} for text in [*column.distinct, None]]
-        rows = await node_numbers.numbered(rows, frozenset({"id"}), state)
-        return [rows[i]["id"] for i in column.of.tolist()]
-    identities = [text[len(mark) :] for text in column.distinct]
-    numbers = await reading.number(state, identities)
-    return np.array([numbers[i] for i in identities], dtype=np.int64)[column.of]
+
+    def identities() -> list[str] | None:
+        if not all(text.startswith(mark) for text in column.distinct):
+            return None
+        return None if (column.of == NO_TEXT).any() else [t[len(mark) :] for t in column.distinct]
+
+    known = await asyncio.to_thread(identities)
+    if known is None:
+        distinct = await _each_numbered(state, [*column.distinct, None])
+        return await asyncio.to_thread(lambda: [distinct[i] for i in column.of.tolist()])
+    numbers = await reading.number(state, known)
+
+    def taken() -> np.ndarray:
+        return np.array([numbers[i] for i in known], dtype=np.int64)[column.of]
+
+    return await asyncio.to_thread(taken)
+
+
+async def _each_numbered(state: Any, column: pa.Array | list[Any]) -> list[Any]:
+    """The values of ``column`` as the row path answers a column of node ids."""
+
+    def listed() -> list[dict[str, Any]]:
+        return [{"id": v} for v in (column if isinstance(column, list) else column.to_pylist())]
+
+    rows = await asyncio.to_thread(listed)
+    rows = await node_numbers.numbered(rows, frozenset({"id"}), state)
+    return [row["id"] for row in rows]
 
 
 async def answered(
@@ -244,8 +275,9 @@ def _whole(result: Any) -> _Gathering:
     if isinstance(result, ArrowResult) and result.table is not None:
         found.table(result)
     else:
-        for batch in result.batches(_ROWS):
-            found.rows(batch)
+        rows = result.rows
+        for at in range(0, len(rows), _ROWS):
+            found.rows(rows[at : at + _ROWS])
     return found
 
 
