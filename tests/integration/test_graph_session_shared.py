@@ -511,7 +511,7 @@ def test_a_projection_is_of_the_rows_its_caller_reads_and_a_drop_ends_it_on_ever
                 call = {"query": "CALL gds.degree.stream('jobs')"}
                 status, gone = _call(server, "POST", "/data/cypher", call, role)
                 assert (status, "jobs" in json.dumps(gone)) == (404, True), gone
-        (made,) = run("CALL gds.graph.project('boss', 'People', '*')")
+        (made,) = run("CALL gds.graph.project('boss', 'Sales:People', '*')")
         assert [made[k] for k in ("nodeCount", "relationshipCount")] == [2, 1]
     finally:
         with engine.connect() as conn:
