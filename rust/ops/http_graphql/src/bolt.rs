@@ -7,6 +7,7 @@
 
 use std::any::Any;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -311,7 +312,7 @@ pub struct Read {
 
 impl Read {
     pub fn closed(&self) -> bool {
-        self.statements.closed() || self.replicas.iter().any(|replica| replica.facts.retired())
+        self.columns.pythons.load(Ordering::Relaxed) || self.statements.closed() || self.replicas.iter().any(|replica| replica.facts.retired())
     }
 }
 
@@ -323,6 +324,9 @@ pub struct Columns {
     offsets: bool,
     rows_at_a_time: i32,
     numbers: Arc<Numbers>,
+    /// Whether a row since held what only Python writes: the read is no longer kept, for the next
+    /// RUN would meet it again.
+    pythons: AtomicBool,
 }
 
 impl Columns {
@@ -334,7 +338,7 @@ impl Columns {
         let records = Records::of(columns, None);
         let kinds: Vec<_> = read.iter().map(|(_, kind)| kind.clone()).collect();
         let rows_at_a_time = if json { ROWS_WITH_JSON } else { ROWS };
-        records.reads(&kinds).then_some(Self { records, read, offsets, rows_at_a_time, numbers })
+        records.reads(&kinds).then_some(Self { records, read, offsets, rows_at_a_time, numbers, pythons: AtomicBool::new(false) })
     }
 
     /// Whether `rows` are of the types the read was kept with.
@@ -411,6 +415,16 @@ impl<C: Cells> Cells for First<'_, C> {
 
 impl RowWriting for Writer {
     fn push(&mut self, rows: Rows, out: &mut Vec<u8>, ends: &mut Vec<usize>) -> Result<(), Unwritten> {
+        let written = self.batch(rows, out, ends);
+        if matches!(written, Err(Unwritten::Python)) {
+            self.columns.pythons.store(true, Ordering::Relaxed);
+        }
+        written
+    }
+}
+
+impl Writer {
+    fn batch(&mut self, rows: Rows, out: &mut Vec<u8>, ends: &mut Vec<usize>) -> Result<(), Unwritten> {
         let Rows::Pg(rows) = rows else { return Err(Unwritten::Python) };
         if !self.columns.fits(&rows) {
             return Err(Unwritten::Python);
@@ -427,9 +441,7 @@ impl RowWriting for Writer {
         }
         Ok(())
     }
-}
 
-impl Writer {
     fn write(&self, rows: &impl Cells, out: &mut Vec<u8>, ends: &mut Vec<usize>) -> Result<(), Unwritten> {
         let Columns { records, numbers, .. } = &*self.columns;
         let python = |_| Unwritten::Python;

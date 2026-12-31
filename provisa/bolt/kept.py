@@ -122,14 +122,22 @@ class Ran:
         way, and grant the session (``grants``) the reads kept for its role. In the RUN's own
         context: its org, its principal's values and its graph session are bound."""
         from provisa.api.errors import SourceBeingRebuilt
+        from provisa.auth import sign_in_turned_on
+        from provisa.auth.access_watch import Unconfirmed
 
         if self.message is None:
             return
         try:
+            if not caller.secured:
+                # REQ-120: what is kept with no sign-in lasts while this worker knows it is still
+                # off (http_graphql._hold_unsecured), which nobody else may ask while only open
+                # sessions read.
+                sign_in_turned_on.confirm_off(state)
             await self._keep(state, caller, cypher, parameters, columns, grants)
         except (
             kept_reads.Pythons,
             SourceBeingRebuilt,  # REQ-1914: its source has moved since
+            Unconfirmed,
         ) as why:
             log.debug("a Bolt read is not kept: %s", why)
 

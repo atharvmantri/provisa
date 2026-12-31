@@ -52,6 +52,11 @@ _MANY = "MATCH (m:Many) RETURN m.id AS id, m.label AS label ORDER BY id"
 _ONE = "MATCH (m:Many {id: $id}) RETURN m.id AS id, m.label AS label"
 #: A bookmark is its transaction's own.
 _BOOKMARK = re.compile(rb"provisa:[0-9a-f]{32}")
+#: Numbers inside JSON: an array's elements are read one by one, and a column's number is not.
+_SPANS = (
+    "CREATE TABLE public.spans (id integer PRIMARY KEY, ends double precision[]);"
+    "INSERT INTO public.spans VALUES (1, '{0.5,1}'), (2, '{2}')"
+)
 _KINDS = [q for q in _PACKED if ":Rides)" not in q]
 #: A map made in the statement is DuckDB's to read where that is the engine, and is not kept.
 _ENGINES = [q for q in _KINDS if "RETURN {" in q]
@@ -83,6 +88,7 @@ def _serving(postgres: Any, on: str, database: str, **more: Any) -> Iterator[Wor
         _table("fares-pg", "parcels", _PARCELS_COLUMNS),
         _table("fares-pg", "many", {"id": "integer", "score": "decimal(12,1)", "label": "varchar"}),
         _table("fares-pg", "boxes", {"id": "integer", "tags": "text[]", "seen": "timestamptz[]"}),
+        _table("fares-pg", "spans", {"id": "integer", "ends": "double[]"}),
         _table("fares-pg", "vast", {"id": "integer", "held": "decimal(25,0)"}),
     ]
     if on == "engine":
@@ -91,7 +97,7 @@ def _serving(postgres: Any, on: str, database: str, **more: Any) -> Iterator[Wor
         postgres,
         database,
         env=env,
-        setup=";".join([_SETUP, graph.SETUP]),
+        setup=";".join([_SETUP, graph.SETUP, _SPANS]),
         columns=({"name": "paid", "data_type": "money"},),
         tables=tuple(tables),
         app="tests.bolt_answer_main:app",
@@ -178,11 +184,16 @@ def test_a_repeat_of_each_statement_is_answered_from_its_kept_plan(server, role,
             asked = graph.turns(values, 4)
             _keep(server, False)
             pythons = [_whole(client, query, v, ordered=ordered) for v in asked]
-            _made_kept(server, client, query, **asked[-1])
-            kept = [_whole(client, query, v, ordered=ordered) for v in asked]
-            served = _keep(server, False)
-            if pythons != kept:
-                wrong.append((name, "differs", pythons, kept))
+            # An engine that has just built its copies settles for a while, and each change of what
+            # it holds ends every kept read.
+            for _ in range(3):
+                _made_kept(server, client, query, **asked[-1])
+                kept = [_whole(client, query, v, ordered=ordered) for v in asked]
+                served = _keep(server, False)
+                if pythons != kept:
+                    wrong.append((name, "differs", pythons, kept))
+                if served == len(asked):
+                    break
             if served != len(asked):
                 wrong.append((name, served, _state(server)["why"]))
     assert not wrong, "\n\n".join(str(w)[:1500] for w in wrong)
@@ -396,6 +407,19 @@ def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(server, on)
     assert recorded[0] == recorded[1]
 
 
+def _read_tables(conn: Any, on: str, table: str) -> list[str]:
+    """What the reads of ``table`` read: it, or the engine's copy of it."""
+    if on == "source":
+        return [f"public.{table}"]
+    copies = conn.execute(
+        "SELECT format('%%I.%%I', schemaname, tablename) FROM pg_tables "
+        "WHERE tablename LIKE %s AND schemaname <> 'public'",
+        [f"%{table}%"],
+    ).fetchall()
+    assert copies, "the engine holds no copy of it"
+    return [copy for (copy,) in copies]
+
+
 @contextlib.contextmanager
 def _reads_wait(boot: WorkerBoot, on: str) -> Iterator[Any]:
     """Every read of ``many`` waits, of the table or of the engine's copy of it."""
@@ -404,12 +428,7 @@ def _reads_wait(boot: WorkerBoot, on: str) -> Iterator[Any]:
             yield waiting
         return
     with psycopg.connect(boot.url.replace("postgresql+psycopg", "postgresql")) as holder:
-        copies = holder.execute(
-            "SELECT format('%I.%I', schemaname, tablename) FROM pg_tables "
-            "WHERE tablename LIKE '%many%' AND schemaname <> 'public'"
-        ).fetchall()
-        assert copies, "the engine holds no copy of it"
-        for (copy,) in copies:
+        for copy in _read_tables(holder, on, "many"):
             holder.execute(f"LOCK TABLE {copy} IN ACCESS EXCLUSIVE MODE".encode())
         with psycopg.connect(
             boot.url.replace("postgresql+psycopg", "postgresql"), autocommit=True
@@ -458,15 +477,27 @@ def test_nodes_first_seen_by_a_kept_read_get_their_numbers(server, postgres, on)
 
 
 def test_a_number_json_has_no_form_for_is_refused_as_python_refuses_it(server, postgres, on):
-    """REQ-1965: a node is read as JSON, whose source refuses the number by name."""
-    query = "MATCH (t:Trips) RETURN t ORDER BY t.id"
+    """REQ-1965: a node is read as JSON, and its source refuses such a number in an array by name."""
+    refused = on == "source"
+    query, table, nan, was = (
+        ("MATCH (s:Spans) RETURN s ORDER BY s.id", "spans", "ends = '{NaN}'", "ends = '{2}'")
+        if refused
+        else (
+            "MATCH (t:Trips) RETURN t ORDER BY t.id",
+            "trips",
+            "distance = 'NaN'",
+            "distance = NULL",
+        )
+    )
     answers, recorded = [], []
     with (
         psycopg.connect(postgres.dsn(_database(on)), autocommit=True) as conn,
         Client(server, "org_admin", (5, 4)) as client,
     ):
         _made_kept(server, client, query)
-        conn.execute("UPDATE public.trips SET distance = 'NaN' WHERE id = 2")
+        tables = _read_tables(conn, on, table)
+        for table in tables:
+            conn.execute(f"UPDATE {table} SET {nan} WHERE id = 2".encode())
         try:
             for keep in (False, True):
                 _keep(server, keep)
@@ -474,12 +505,66 @@ def test_a_number_json_has_no_form_for_is_refused_as_python_refuses_it(server, p
                 answers.append(_whole(client, query, {}))
                 recorded += records.take(1)
         finally:
-            conn.execute("UPDATE public.trips SET distance = NULL WHERE id = 2")
+            for table in tables:
+                conn.execute(f"UPDATE {table} SET {was} WHERE id = 2".encode())
             _keep(server, False)
-    assert b"json.non_finite_number" in answers[0]
+    assert (b"json.non_finite_number" in answers[0]) is refused
     assert answers[0] == answers[1]
-    assert recorded[0]["status_code"] == 422
+    assert recorded[0]["status_code"] == (422 if refused else 200)
     assert recorded[0] == recorded[1]
+
+
+def test_a_read_whose_rows_come_to_hold_what_only_python_writes_is_its_again(server, postgres, on):
+    """A row past the first ones cannot be taken back, and its client is told of a failure; the read
+    is kept no more."""
+    query = "MATCH (p:Parcels) RETURN p ORDER BY p.id"
+    with (
+        psycopg.connect(postgres.dsn(_database(on)), autocommit=True) as conn,
+        Client(server, "org_admin", (5, 4)) as client,
+    ):
+        tables = _read_tables(conn, on, "parcels")
+        for table in tables:
+            conn.execute(
+                f"INSERT INTO {table} (id) SELECT n FROM generate_series(1000, 1099) n".encode()
+            )
+        try:
+            _made_kept(server, client, query)
+            for table in tables:
+                conn.execute(
+                    f"""UPDATE {table} SET tags = '{{"virtual": true}}' WHERE id = 1099""".encode()
+                )
+            _keep(server, False)
+            python = _whole(client, query, {})
+            _keep(server, True)
+            ran, _, end = _whole(client, query, {})
+            assert (ran[1], end[1]) == (msg.SUCCESS, msg.FAILURE)
+            assert _whole(client, query, {}) == python
+            assert _keep(server, False) == 1
+        finally:
+            for table in tables:
+                conn.execute(f"DELETE FROM {table} WHERE id >= 1000".encode())
+
+
+def test_a_failure_of_a_result_set_aside_is_told_when_it_is_pulled(server):
+    """Its rows are read whole before the next RUN is answered, which it does not disturb."""
+    failing = "MATCH (m:Many) WHERE m.id < 2450 RETURN 1 / (m.id - $n) AS x ORDER BY m.id"
+    with Client(server, "org_admin", (5, 4)) as client:
+        _made_kept(server, client, failing, n=0)
+        _made_kept(server, client, _ONE, id=4)
+        _keep(server, False)
+        python = client.said(msg.RUN, failing, {"n": 2400}, {})[-1]
+        client.said(msg.RESET)
+        _keep(server, True)
+        client.said(msg.BEGIN, {})
+        (ran,) = client.said(msg.RUN, failing, {"n": 2400}, {})
+        assert ran[1] == msg.SUCCESS
+        assert client.said(msg.RUN, _ONE, {"id": 9}, {})[-1][1] == msg.SUCCESS
+        records = client.said(msg.PULL, {"n": -1, "qid": 1})
+        assert unpack(records[0][2:])[0] == 9
+        assert client.said(msg.PULL, {"n": -1, "qid": 0})[-1] == python
+        client.said(msg.RESET)
+        assert len(_whole(client, _MANY, {})[1]) == 2500
+        assert _keep(server, False) == 2
 
 
 def test_a_value_that_is_not_like_the_kept_one_is_answered_as_python_answers_it(server):
