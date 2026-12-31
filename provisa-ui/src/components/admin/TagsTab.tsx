@@ -9,6 +9,7 @@
 // permission from the copyright holder.
 
 import { useEffect, useMemo, useState } from "react";
+import { domainNames } from "../entityName";
 import { useRememberedChoice } from "../../hooks/useRememberedChoice";
 import { useLocation } from "react-router-dom";
 import { namedIn, useRememberedDetail } from "../list/useDetailParam";
@@ -532,7 +533,11 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
         />
       </FormField>
       <FormChecks>
-        <FormField help={t("tagsTab.sensitiveDesc")} size="medium">
+        <FormField
+          docs="test-data/#sensitive-columns"
+          help={t("tagsTab.sensitiveDesc")}
+          size="medium"
+        >
           <Switch
             label={t("tagsTab.sensitiveLabel")}
             checked={formSensitive}
@@ -676,7 +681,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
             ? [
                 {
                   label: t("sourceFormFieldsExtended.allowedDomains"),
-                  value: tag.allowedDomains.join(", "),
+                  value: domainNames(tag.allowedDomains),
                 },
               ]
             : []),

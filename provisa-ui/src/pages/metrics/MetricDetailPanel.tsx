@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 import { useTranslation } from "react-i18next";
-import { Fragment, type ReactNode } from "react";
+import { Fragment } from "react";
 import { ActionIcon, Badge, Group, Stack, Text } from "@mantine/core";
 import { Pencil } from "lucide-react";
 import type { Metric, MetricDimension } from "../../types/admin";
@@ -20,7 +20,7 @@ import { Tip } from "../../components/Tip";
 import { DetailFields } from "../../components/detail/DetailFields";
 import { TagControl } from "../../components/TagControl";
 import { EntityLink } from "../../components/EntityLink";
-import { entityName } from "../../components/entityName";
+import { commaSeparated, entityName } from "../../components/entityName";
 import { EntryRoles } from "../../components/RestrictedToCell";
 import { MetricQueryLinks } from "./MetricQueryLinks";
 
@@ -104,16 +104,6 @@ function MetricActions({
       </fieldset>
     </PanelActions>
   );
-}
-
-/** Names on one line of text, comma-separated. */
-function commaSeparated(names: readonly ReactNode[]): ReactNode {
-  return names.map((name, i) => (
-    <Fragment key={i}>
-      {i > 0 && ", "}
-      {name}
-    </Fragment>
-  ));
 }
 
 /** The expression as written, each table and column it names a link to it (REQ-2259). */
