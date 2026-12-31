@@ -30,6 +30,9 @@ const fetchFavorites = vi.mocked(favoritesApi.fetchFavorites);
 const renameFavorite = vi.mocked(favoritesApi.renameFavorite);
 const deleteFavorite = vi.mocked(favoritesApi.deleteFavorite);
 
+const auth = vi.hoisted(() => ({ capabilities: [] as string[] }));
+vi.mock("../../context/AuthContext", () => ({ useAuth: () => auth }));
+
 import { FavoritesModal } from "../FavoritesModal";
 
 const base = { createdAt: "2026-12-20T00:00:00Z", language: null, text: null, objectId: null };
@@ -136,6 +139,18 @@ describe("Favorites", () => {
     expect(await screen.findByTestId("where")).toHaveTextContent(
       "/admin/reports?report=usage_by_role",
     );
+  });
+
+  it.each([
+    ["create_view", "/metrics?metric=revenue"],
+    ["glossary_read", "/context/metrics?metric=revenue"],
+  ])("opens a metric on the Metrics page %s opens", async (capability, href) => {
+    auth.capabilities = [capability];
+    const metric = { ...FAVORITES[3], objectId: "revenue", target: "revenue", available: true };
+    fetchFavorites.mockResolvedValue({ favorites: [metric] });
+    renderFavorites();
+    fireEvent.click(await screen.findByTestId("favorite-open-4"));
+    expect(await screen.findByTestId("where")).toHaveTextContent(href);
   });
 
   it.each([
