@@ -132,6 +132,8 @@ def _config() -> dict:
                 "port": "${env:PG_PORT}",
                 "database": "${env:PG_DATABASE}",
                 **source_login.credentials(),
+                # The schema the PostgreSQL engine attaches of it.
+                "federation_hints": {"schema": _SCHEMA},
             }
         ],
         "tables": [
