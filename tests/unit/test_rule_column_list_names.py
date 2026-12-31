@@ -662,6 +662,18 @@ async def test_a_lateral_read(monkeypatch, postgres, rule, ids):
     assert _ids(postgres.execute(text).fetchall()) == ids
 
 
+@pytest.mark.asyncio
+async def test_a_name_no_column_of_a_whole_list_has_is_read_further_out(monkeypatch, postgres):
+    """``t(a, b)`` renames every column of the table, so ``fare`` is ``o``'s. ClickHouse runs no
+    correlated read of this shape."""
+    rule = _BESIDE.format(test="EXISTS", read="s.trips AS t(a, b)")
+    assert lists._saved(monkeypatch, rule, _TRIPS) is None
+    read = await lists._physical(monkeypatch, rule, _TRIPS)
+    assert lists._duckdb(read, _DDL) == [2]
+    text = await _written(monkeypatch, rule, "postgres")
+    assert _ids(postgres.execute(text).fetchall()) == [2]
+
+
 @pytest.mark.parametrize("rule", _REFUSED)
 def test_the_save_refuses_a_name_not_known_to_be_one_column(monkeypatch, rule):
     assert lists._saved(monkeypatch, rule, _TRIPS) is not None
