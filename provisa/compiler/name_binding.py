@@ -90,11 +90,20 @@ class _Held(list[_Relation]):
 class _Scope:
     """What a reference finds at one statement around it: ``shown``, the relations PostgreSQL
     reads it at there; ``held``, every one of that statement, any of which an engine might;
-    ``rows``, the names of rows that are no relation of it."""
+    ``rows``, the names of rows that are no relation of it; ``before``, the relations of a FROM
+    written before the reference, where DuckDB shows it more of them than PostgreSQL does."""
 
     shown: list[_Relation]
     held: _Held
     rows: frozenset[str] = frozenset()
+    before: list[_Relation] | None = None
+
+    @property
+    def seen(self) -> list[_Relation]:
+        """The relations either engine may read the reference at there."""
+        if self.held.write:
+            return self.held
+        return self.shown if self.before is None else self.before
 
 
 @dataclass(eq=False)
@@ -230,8 +239,11 @@ class _Walk:
         else:
             given = [self._relation(item, held)]
             if isinstance(item, (exp.Subquery, exp.Values)):
-                lateral = _Around(_Scope([], held), around)
-            self._children(item, lateral, but=("joins", "alias"))
+                lateral = _Around(_Scope([], held, before=list(before)), around)
+            self._children(item, lateral, but=("joins", "alias", "pivots"))
+        # A PIVOT reads the columns of the item it is written on.
+        for pivot in item.args.get("pivots") or []:
+            self._due.append((pivot, _Around(_Scope([*before, *given], held), around)))
         self._joined(item.args.get("joins"), given, before, held, around)
         return given
 
@@ -248,7 +260,8 @@ class _Walk:
         for join in joins or []:
             read = self._item(join.this, [*before, *given], held, around)
             both = read if is_comma(join) else [*side, *read]
-            self._children(join, _Around(_Scope(both, held), around), but=("this",))
+            condition = _Scope(both, held, before=[*before, *given, *read])
+            self._children(join, _Around(condition, around), but=("this",))
             if gives_columns(join):  # else nothing past its ON reads what it joined
                 side = both
                 given.extend(read)
@@ -690,6 +703,39 @@ def shown_to_each(tree: exp.Expr) -> Iterator[tuple[exp.Column, list[list[exp.Ex
     its own, that PostgreSQL shows it at each statement around it, nearest first."""
     for read in _Walk(tree).reads:
         yield read.column, [[r.node for r in scope.shown] for scope in read.around or ()]
+
+
+@dataclass(frozen=True, eq=False)
+class ItemsShown:
+    """The FROM items of one statement around a column reference, a write's target among its own:
+    ``shown``, those PostgreSQL shows it; ``seen``, those it or DuckDB does; ``held``, them all.
+    ``write``: whether the statement is a write."""
+
+    shown: list[exp.Expr]
+    seen: list[exp.Expr]
+    held: list[exp.Expr]
+    write: bool
+
+
+def items_around_each(tree: exp.Expr) -> dict[int, list[ItemsShown]]:  # REQ-039
+    """For each column reference of ``tree``, qualified or not, by its ``id``: the FROM items of
+    each statement around it, nearest first. An item reads those written before it, never one
+    after it; a CTE, none of the statement it is written in."""
+    walk = _Walk(tree)
+    made: dict[int, ItemsShown] = {}
+
+    def items(scope: _Scope) -> ItemsShown:
+        if id(scope) not in made:
+            shown, seen, held = (
+                [r.node for r in of] for of in (scope.shown, scope.seen, scope.held)
+            )
+            made[id(scope)] = ItemsShown(shown, seen, held, scope.held.write)
+        return made[id(scope)]
+
+    return {
+        id(read.column): [items(scope) for scope in read.around or ()]
+        for read in (*walk.reads, *walk.bare)
+    }
 
 
 def bind_written_columns(tree: exp.Expr, registered: RegisteredColumns) -> None:  # REQ-2204
