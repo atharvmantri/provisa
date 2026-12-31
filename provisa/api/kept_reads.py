@@ -274,9 +274,9 @@ def check_route(
             raise Pythons("the engine is woken for each read")  # REQ-1448
         if any(state.source_types.get(s) in CODE_SOURCES for s in plan.sources or ()):
             raise Pythons("a code source's sidecar is started again for a read")  # REQ-2267
-        if acts_on_its_server(plan.physical_tree):
+        if acts_on_its_server(plan.physical_tree, state.federation_engine.defines):
             # What it leaves on its session would be there for another request's read.
-            raise Pythons("it calls a function that acts on the engine's server")
+            raise Pythons("it calls a function that acts on the engine's server, or may")
         # Only a read the engine lends a connection (EngineRuntime.lends) says how its columns
         # are encoded from libpq: libpq_columns.
         if (

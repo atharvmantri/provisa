@@ -47,7 +47,6 @@ Security model / layer responsibilities:
 
 from __future__ import annotations
 
-import functools
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
@@ -91,7 +90,7 @@ from provisa.security.rights import (
     reaches_domain,
     unserved_join_message,
 )
-from provisa.transpiler.server_functions import refused_in_a_governed_statement
+from provisa.transpiler.server_functions import postgres_functions, refused_in_a_governed_statement
 from provisa.transpiler.xml_syntax import MAPPINGS
 
 if TYPE_CHECKING:
@@ -658,7 +657,7 @@ def _client_call(target: exp.Expr, table_functions: Collection[str]) -> bool:
     if isinstance(target, exp.Anonymous):
         name = target.name.lower()
         quoted = isinstance(target.this, exp.Identifier) and target.this.quoted
-        if quoted and target.name != name and name in _postgres_functions():
+        if quoted and target.name != name and name in postgres_functions():
             return False
         return name in table_functions
     written = _TYPED_TABLE_FUNCTIONS.get(type(target))
@@ -680,14 +679,6 @@ _JSON_ROWS = frozenset(
         "to_recordset",
     )
 ) | {"jsonb_path_query", "jsonb_path_query_tz"}
-
-
-@functools.cache
-def _postgres_functions() -> frozenset[str]:
-    """The name of every function PostgreSQL ships."""
-    from provisa.pgcatalog_core.pg17_procs import PROCS  # noqa: PLC0415
-
-    return frozenset(proc[1] for proc in PROCS)
 
 
 def _lateral_violation(  # REQ-001, REQ-266
@@ -713,7 +704,7 @@ def _lateral_violation(  # REQ-001, REQ-266
         or (
             isinstance(call, exp.Func)
             and _client_call(call, table_functions)
-            and pg_call_name(call) in _postgres_functions()
+            and pg_call_name(call) in postgres_functions()
         )
     ):
         return None

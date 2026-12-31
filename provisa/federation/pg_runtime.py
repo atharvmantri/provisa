@@ -91,7 +91,7 @@ from provisa.federation.psycopg2_reads import read_as_held
 from provisa.federation.replica_decimals import resized, sizes_checked
 from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 from provisa.transpiler.metadata_server_forms import RAISE_FUNCTIONS_SQL, SERVER_FORM_RAISE
-from provisa.transpiler.server_functions import acts_on_its_server
+from provisa.transpiler.server_functions import acts_on_its_server, postgres_defines
 from provisa.transpiler.bind_style import PYFORMAT, Statement, factored_select
 from provisa.transpiler.transpile import Lowered, written
 
@@ -2523,13 +2523,13 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         most one batch (the read :meth:`run_sync` reads whole), by its LIMIT or as an aggregate of
         everything it reads (:func:`_of_one_row`), that names no in-place
         Databricks view, which is pointed at its table's snapshot before each statement
-        (:meth:`refresh_live_relations`), and that calls no function that acts on the server: what
-        one leaves on its session, this pool does not wipe (:data:`_WIPE`), so its connection's
-        next user would have it."""
+        (:meth:`refresh_live_relations`), and that calls no function that acts on the server, nor
+        one of the database's own, which may: what one leaves on its session, this pool does not
+        wipe (:data:`_WIPE`), so its connection's next user would have it."""
         most = _stated_bound(statement)
         if (most is None or most > _STREAM_BATCH_ROWS) and not _of_one_row(statement):
             return False
-        if acts_on_its_server(_lowered_tree(statement)):
+        if acts_on_its_server(_lowered_tree(statement), postgres_defines):
             return False
         with self._dbx_lock:
             lowered = statement.text.lower()

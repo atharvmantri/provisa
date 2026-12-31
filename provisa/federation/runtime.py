@@ -489,6 +489,11 @@ class EngineRuntime:  # REQ-825, REQ-840
         """REQ-2404: whether the engine's own driver runs a kept read of the lowered ``tree``."""
         return self._backend.keeps(self._state, tree)
 
+    def defines(self, tree: "exp.Expr") -> bool:
+        """REQ-2404: whether all the lowered ``tree`` calls is the engine's own, or Provisa's
+        (``server_functions.acts_on_its_server``)."""
+        return self._backend.defines(self._state, tree)
+
     def execute_engine_kept(
         self,
         statement: "BoundStatement",

@@ -1315,6 +1315,12 @@ class EngineBackend:
         del state, tree
         return False
 
+    def defines(self, state: Any, tree: exp.Expr) -> bool:
+        """REQ-2404: whether all the lowered ``tree`` calls is the engine's own, or Provisa's. An
+        engine that keeps no read answers for none."""
+        del state, tree
+        return False
+
     def kept_read(self, state: Any, statement: BoundStatement) -> ResultStream | None:
         """REQ-2404: ``statement`` (one the engine :meth:`keeps`) run for the compiled adapter on
         a thread of its line, as :meth:`execute_sync` runs it for a request. None when something

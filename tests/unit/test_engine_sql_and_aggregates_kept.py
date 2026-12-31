@@ -21,13 +21,17 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import importlib.util
 import json
+import re
 import sys
 import threading
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -38,8 +42,9 @@ import pyarrow as pa
 import pytest
 import sqlalchemy as sa
 import sqlglot
+import sqlglot.expressions as exp
 
-from provisa.api import http_sql, kept_reads
+from provisa.api import http_graphql, http_sql, kept_reads
 from provisa.api.data import endpoint_dev
 from provisa.api.json_response import dumps
 from provisa.cache.hot_tables import HotTableManager
@@ -51,12 +56,20 @@ from provisa.executor.drivers.duckdb_arrow import (
 )
 from provisa.executor.json_encoders import _encoders, arrow_batches
 from provisa.executor.result import QueryResult
+from provisa.federation.duckdb_backend import DuckDBBackend
+from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 from provisa.federation.pg_runtime import PgFederationRuntime, _of_one_row, postgres_rows
 from provisa.pgwire import _pipeline
 from provisa.transpiler.bind_style import PYFORMAT
 from provisa.transpiler.router import CODE_SOURCES, Route
-from provisa.transpiler.server_functions import READS_THE_SERVER, acts_on_its_server
-from provisa.transpiler.transpile import Lowered
+from provisa.transpiler.server_functions import (
+    _WRITTEN_AS_POSTGRES_OWN,
+    READS_THE_SERVER,
+    acts_on_its_server,
+    postgres_defines,
+    postgres_functions,
+)
+from provisa.transpiler.transpile import Lowered, duckdb_lowered, lowered, written
 from tests import source_login
 from tests.embedded_pg import PASSWORD, ROLE
 from tests.helpers import stand_in_plan
@@ -117,6 +130,19 @@ BEGIN
 END $$;
 CREATE VIEW public.live_slow AS
     SELECT id, note, zone_id FROM public.live_trips WHERE id = 1 AND public.begins();
+CREATE FUNCTION public.sets_zone(z text) RETURNS integer LANGUAGE plpgsql VOLATILE AS $$
+BEGIN PERFORM set_config('TimeZone', z, false); RETURN 1; END $$;
+CREATE FUNCTION public.takes_lock(k bigint) RETURNS integer LANGUAGE plpgsql VOLATILE AS $$
+BEGIN PERFORM pg_try_advisory_lock(k); RETURN 1; END $$;
+CREATE FUNCTION public.makes_table(k bigint) RETURNS integer LANGUAGE plpgsql VOLATILE AS $$
+BEGIN EXECUTE format('CREATE TEMP TABLE IF NOT EXISTS made_%s (a integer)', k); RETURN 1; END $$;
+CREATE FUNCTION public.hex(k integer) RETURNS integer LANGUAGE sql VOLATILE AS
+    $$ SELECT public.takes_lock(k) $$;
+CREATE FUNCTION public.lower(k integer) RETURNS integer LANGUAGE sql VOLATILE AS
+    $$ SELECT public.takes_lock(k) $$;
+CREATE FUNCTION public.locks_row(r record) RETURNS integer LANGUAGE plpgsql VOLATILE AS
+    $$ BEGIN RETURN public.takes_lock(r.a); END $$;
+CREATE DOMAIN public.locking AS integer CHECK (public.takes_lock(VALUE) = 1);
 """
 _TRIPS = {
     "id": "integer",
@@ -727,6 +753,95 @@ def test_a_lock_a_read_takes_ends_with_its_request(on, postgres, number, form):
         assert json.loads(others.body)["data"]["sql"] == [{"v": True}]
 
 
+#: A call of a function of the database's own, which leaves something on its session.
+_OWN = {
+    "a setting": "public.sets_zone('Asia/Tokyo')",
+    "a lock": "public.takes_lock({key})",
+    "a temporary table": "public.makes_table({key})",
+}
+_ZONED = "CAST(CAST('2024-01-01 00:00:00Z' AS timestamptz) AS text)"
+#: A read of that call, and one that shows what its session was left with.
+_OWN_FORMS = {
+    "an aggregate of no table": ("SELECT max({call}) AS v", f"SELECT max({_ZONED}) AS z"),
+    "a limit and no table": ("SELECT {call} AS v LIMIT 1", f"SELECT {_ZONED} AS z LIMIT 1"),
+    "an aggregate of a copied table": (
+        "SELECT max({call}) AS v FROM sales.trips",
+        f"SELECT max({_ZONED}) AS z FROM sales.trips",
+    ),
+    "the rows of a copied table": (
+        "SELECT {call} AS v FROM sales.trips",
+        f"SELECT {_ZONED} AS z FROM sales.trips",
+    ),
+}
+#: Other spellings of a call of the function that takes a lock.
+_OWN_SPELLINGS = [
+    "SELECT takes_lock({key}) AS v LIMIT 1",
+    "SELECT hex({key}) AS v LIMIT 1",
+    "SELECT public.lower({key}) AS v LIMIT 1",
+    "SELECT max(CAST({key} AS public.locking)) AS v",
+    "SELECT CAST({key} AS locking) AS v LIMIT 1",
+    "SELECT (x).locks_row AS v FROM (SELECT {key} AS a) x LIMIT 1",
+    "SELECT x.locks_row AS v FROM (SELECT {key} AS a) x LIMIT 1",
+    "WITH x AS (SELECT {key} AS a) SELECT max(x.locks_row) AS v FROM x",
+    "SELECT v FROM public.takes_lock({key}) AS f(v) LIMIT 1",
+]
+
+
+def _nothing_left(on: Any, postgres: Any, key: int) -> None:
+    """No session holds the lock ``key``, or the temporary table named by it."""
+    with psycopg.connect(postgres.dsn(on.boot.database), autocommit=True) as conn:
+        for held in (
+            f"SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = {key}",
+            f"SELECT count(*) FROM pg_class WHERE relname = 'made_{key}'",
+        ):
+            assert conn.execute(held.encode()).fetchone() == (0,)
+
+
+@pytest.mark.parametrize("number, form", enumerate(_OWN_FORMS), ids=list(_OWN_FORMS))
+@pytest.mark.parametrize("left", _OWN)
+def test_what_a_databases_own_function_does_ends_with_its_request(on, postgres, left, number, form):
+    key = 9400 + 10 * list(_OWN).index(left) + number
+    calls, sees = _OWN_FORMS[form]
+    sql = calls.format(call=_OWN[left].format(key=key))
+    seen = _ask(on.boot, sees, role="masked", **_PYTHONS)
+    assert seen.status == 200, seen
+    pythons = _ask(on.boot, sql, **_PYTHONS)
+    # DuckDB has no such function.
+    assert (pythons.status == 200) == (on.engine == "pg"), pythons
+    for _ in range(6):
+        assert _ask(on.boot, sql) == pythons
+    with ThreadPoolExecutor(6) as pool:
+        others = list(pool.map(lambda _: _ask(on.boot, sees, role="masked"), range(24)))
+    assert [other for other in others if other != seen] == []
+    _nothing_left(on, postgres, key)
+
+
+@pytest.mark.parametrize("number, form", enumerate(_OWN_SPELLINGS), ids=_OWN_SPELLINGS)
+def test_a_databases_own_function_is_told_however_it_is_called(on, postgres, number, form):
+    key = 9500 + number
+    sql = form.format(key=key)
+    pythons = _ask(on.boot, sql, **_PYTHONS)
+    print(on.engine, sql, pythons.status, pythons.body[:200])
+    for _ in range(6):
+        assert _ask(on.boot, sql) == pythons
+    _nothing_left(on, postgres, key)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT t.locks_row AS v FROM sales.trips t LIMIT 1",
+        "SELECT max(x.locks_row) AS v FROM (SELECT * FROM sales.trips) x",
+    ],
+)
+def test_no_function_is_read_as_a_column_of_a_table(on, sql):
+    """``t.locks_row`` would call the function with the table's row."""
+    pythons = _ask(on.boot, sql, **_PYTHONS)
+    print(on.engine, sql, pythons.status, pythons.body[:300])
+    assert pythons.status >= 400
+    assert _ask(on.boot, sql) == pythons
+
+
 @pytest.mark.parametrize(
     "sql, acts",
     [
@@ -740,12 +855,181 @@ def test_a_lock_a_read_takes_ends_with_its_request(on, postgres, number, form):
     ],
 )
 def test_a_statement_that_acts_on_the_server_is_told_by_what_it_calls(sql, acts):
-    assert acts_on_its_server(sqlglot.parse_one(sql, read="postgres")) is acts
+    assert _acts(sql) is acts
+
+
+#: Statements all of whose calls PostgreSQL, Provisa or an extension it creates defines.
+_ENGINES_OWN = [
+    'SELECT PG_CATALOG.lower(a), "lower"(b), "Lower"(c) FROM t',
+    'SELECT row(a, 2), coalesce(a, b), CASE WHEN a THEN b END, a::tsvector, a::"char" FROM t',
+    "SELECT provisa_digest(a, b), levenshtein(a, b), a::vector(3) <-> b FROM t",
+    "SELECT a OPERATOR(pg_catalog.+) b FROM t",
+    "SELECT x.a FROM (SELECT x.a FROM t AS x WHERE x.b > 1) x",
+    "SELECT p.a FROM (SELECT * FROM (SELECT 1 AS a) q) p",
+    "WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT r.n + 1 FROM r) SELECT r.n FROM r",
+    "SELECT g.g, v.b, u.x FROM generate_series(1, 2) g, (VALUES (1, 2)) v(a, b), unnest(c) u(x)",
+    "SELECT e.key, i.value FROM t, jsonb_each(t.a) e, LATERAL jsonb_array_elements(t.b) i",
+    "SELECT t.a, (SELECT max(u.b) FROM u WHERE u.k = t.k) FROM t",
+]
+#: Statements the engine's database may define a part of.
+_THE_DATABASES = [
+    "SELECT own(a) FROM t",
+    "SELECT hex(a) FROM t",
+    'SELECT "Own"(a) FROM t',
+    'SELECT "JSONB_EACH"(a) FROM t',
+    "SELECT public.lower(a) FROM t",
+    "SELECT public.count(a) FILTER (WHERE b) FROM t",
+    "SELECT public.percentile_cont(0.5) WITHIN GROUP (ORDER BY a) FROM t",
+    "SELECT public.sum(a) OVER (ORDER BY b) FROM t",
+    "SELECT * FROM public.unnest(a)",
+    "SELECT * FROM t, LATERAL public.jsonb_each(a)",
+    "SELECT * FROM ROWS FROM (public.jsonb_each(a))",
+    "SELECT a::kind FROM t",
+    "SELECT a::public.vector FROM t",
+    "SELECT a::kind[] FROM t",
+    "SELECT a OPERATOR(public.+) b FROM t",
+    "SELECT (x).own FROM (SELECT 1 AS a) x",
+    "SELECT x.own FROM (SELECT 1 AS a) x",
+    "SELECT x.own FROM (SELECT * FROM (SELECT 1 AS a) y) x",
+    "WITH x AS (SELECT 1 AS a) SELECT max(x.own) FROM x",
+    "SELECT g.own FROM generate_series(1, 2) g",
+    "SELECT v.own FROM (VALUES (1, 2)) v(a, b)",
+    "SELECT setseed(0.5)",
+    "SELECT set_limit(0.5)",
+]
+
+
+def _acts(sql: str) -> bool:
+    return acts_on_its_server(sqlglot.parse_one(sql, read="postgres"), postgres_defines)
+
+
+@pytest.mark.parametrize("sql", _ENGINES_OWN)
+def test_a_statement_of_the_engines_own_functions_is_told(sql):
+    assert not _acts(sql)
+
+
+@pytest.mark.parametrize("sql", _THE_DATABASES)
+def test_a_statement_the_database_may_define_part_of_is_told(sql):
+    assert _acts(sql)
+
+
+def test_stars_over_stars_are_read_no_further_than_postgres_reads_them():
+    ctes = ["a0 AS (SELECT 1 AS a)"]
+    ctes += [f"a{n} AS (SELECT * FROM a{n - 1} x CROSS JOIN a{n - 1} y)" for n in range(1, 60)]
+    assert _acts(f"WITH {', '.join(ctes)} SELECT x.a FROM a59 x")
+
+
+@pytest.mark.parametrize(
+    "node", sorted(_WRITTEN_AS_POSTGRES_OWN, key=lambda n: n.__name__), ids=lambda n: n.__name__
+)
+def test_a_node_taken_for_postgres_own_is_written_as_its_own(node):
+    """With its required arguments, and with those it computes with."""
+    grammar = {"any", "array", "cast", "coalesce", "exists", "extract", "over", "then", "when"}
+    for more in (False, True):
+        given = {
+            name: [exp.column("a")] if name == "expressions" else exp.column("a")
+            for name, required in node.arg_types.items()
+            if required or (more and name in ("expression", "expressions"))
+        }
+        text = written(node(**given), "postgres")
+        called = {name.lower() for name in re.findall(r"([A-Za-z_]\w*)\(", text)}
+        assert called <= postgres_functions() | grammar, text
+
+
+_DEMO_QUERIES = Path(__file__).resolve().parents[2] / "demo/named/perf/bench/queries.py"
+
+
+def _performance_statements() -> list[str]:
+    """The SQL of the performance demo's queries, each ``:name`` a parameter."""
+    spec = importlib.util.spec_from_file_location("performance_demo_queries", _DEMO_QUERIES)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return [re.sub(r"(?<!:):[a-z_]+", "$1", query.sql) for query in module.QUERIES if query.sql]
+
+
+def _duckdb_defines(runtime: DuckDBFederationRuntime) -> Any:
+    backend = cast("Any", object.__new__(DuckDBBackend))
+    backend._runtime_for = lambda state: runtime
+    return lambda tree: backend.defines(None, tree)
+
+
+def test_the_performance_demos_statements_call_the_engines_own_alone():
+    statements = _performance_statements()
+    assert len(statements) > 5
+    runtime = DuckDBFederationRuntime()
+    try:
+        for sql in statements:
+            on_postgres = lowered(sql, "postgres", generated=False)
+            assert not acts_on_its_server(on_postgres, postgres_defines), sql
+            on_duckdb = duckdb_lowered(sql, generated=False)
+            assert not acts_on_its_server(on_duckdb, _duckdb_defines(runtime)), sql
+    finally:
+        runtime.close()
+
+
+def test_a_macro_of_an_attached_database_is_not_duckdbs_own(tmp_path):
+    runtime = DuckDBFederationRuntime()
+    try:
+        runtime._con.execute(f"ATTACH '{tmp_path / 'held.duckdb'}' AS held")
+        runtime._con.execute("CREATE MACRO held.main.own(x) AS x + 1")
+        runtime._con.execute("CREATE MACRO held.main.lower(x) AS x + 1")
+        defines = _duckdb_defines(runtime)
+        for sql, acts in (
+            ("SELECT count(*), lower(b), list_extract(c, 1) FROM t", False),
+            ("SELECT provisa_digest(a, b), json_extract_string(c, '$.d') FROM t", False),
+            ("SELECT own(a) FROM t", True),
+            ("SELECT held.main.own(a) FROM t", True),
+            ("SELECT held.main.lower(a) FROM t", True),
+            ("SELECT setseed(0.5)", True),
+        ):
+            tree = sqlglot.parse_one(sql, read="duckdb")
+            assert acts_on_its_server(tree, defines) is acts, sql
+    finally:
+        runtime.close()
+
+
+@pytest.mark.parametrize("front", ["statement", "GraphQL"])
+def test_an_engine_read_is_kept_by_one_rule_on_every_front(monkeypatch, front):
+    """GraphQL's fields, and the statements of SQL, Cypher and each other front, ask it."""
+    monkeypatch.setattr("provisa.pgwire._pipeline.wakes_engine", lambda state: False)
+    state = SimpleNamespace(
+        source_types={},
+        hot_manager=None,
+        federation_engine=SimpleNamespace(
+            kept_line=lambda: None, keeps_reads=True, defines=postgres_defines
+        ),
+    )
+
+    def asked(sql: str) -> None:
+        plan = stand_in_plan(
+            route=Route.ENGINE,
+            shared=True,
+            replicas_by_facts=[],
+            sources=["s"],
+            source_id=None,
+            physical_tree=sqlglot.parse_one(sql, read="postgres"),
+        )
+        read = SimpleNamespace(
+            plan=plan,
+            compiled=SimpleNamespace(api_args=None, gql_remote_extra_selections=None),
+            libpq_columns=[],
+        )
+        if front == "statement":
+            http_sql._check_plan(plan, read, state, engines=True)
+        else:
+            http_graphql._check_plan(read, state)
+
+    asked("SELECT count(*) FROM t")
+    for sql in ("SELECT count(own(a)) FROM t", "SELECT count(pg_advisory_lock(1))"):
+        with pytest.raises(kept_reads.Pythons, match="acts on the engine's server, or may"):
+            asked(sql)
 
 
 @pytest.mark.parametrize("name", sorted(READS_THE_SERVER))
 def test_no_function_that_reads_the_server_is_missed(name):
-    assert acts_on_its_server(sqlglot.parse_one(f"SELECT {name}(a) FROM t", read="postgres"))
+    assert _acts(f"SELECT {name}(a) FROM t")
 
 
 def test_the_engine_lends_no_connection_to_a_statement_that_acts_on_the_server():
@@ -760,6 +1044,8 @@ def test_the_engine_lends_no_connection_to_a_statement_that_acts_on_the_server()
     assert not lent("SELECT count(pg_advisory_lock(1))")
     assert lent("SELECT a FROM t LIMIT 1")
     assert not lent("SELECT pg_advisory_lock(1) LIMIT 1")
+    assert not lent("SELECT count(own(1))")
+    assert not lent("SELECT public.lower(1) LIMIT 1")
 
 
 #: Reads the engine makes of a view that counts its readings, and takes ``public.pace`` over each.
@@ -1219,7 +1505,9 @@ def test_an_engine_read_is_kept_for_sql_and_no_other_statement_front(monkeypatch
     )
     state = SimpleNamespace(
         source_types={"code": next(iter(CODE_SOURCES))},
-        federation_engine=SimpleNamespace(kept_line=lambda: None, keeps_reads=True),
+        federation_engine=SimpleNamespace(
+            kept_line=lambda: None, keeps_reads=True, defines=postgres_defines
+        ),
         hot_manager=None,
     )
     with pytest.raises(kept_reads.Pythons, match="its route is"):
@@ -1249,7 +1537,9 @@ def test_sql_on_the_engine_is_kept_of_no_table_held_in_memory(monkeypatch, place
     )
     state = SimpleNamespace(
         source_types={"s": "postgresql"},
-        federation_engine=SimpleNamespace(kept_line=lambda: None, keeps_reads=True),
+        federation_engine=SimpleNamespace(
+            kept_line=lambda: None, keeps_reads=True, defines=postgres_defines
+        ),
         hot_manager=hot,
     )
     result = SimpleNamespace(libpq_columns=None)
