@@ -1770,6 +1770,11 @@ class TrinoBackend(EngineBackend):
             return "connection"
         return trino_lifecycle.classify_error(exc)
 
+    def refusal_of(self, exc: Exception) -> ReadRefused | None:
+        from provisa.federation import trino_lifecycle
+
+        return trino_lifecycle.refusal_of(exc)
+
     def write_config(self, state: Any, config_path: str) -> None:
         from provisa.federation import trino_lifecycle
 

@@ -78,6 +78,8 @@
     "outsideItem": "{{kind}} {{name}}, in {{domains}}",
     "templateSection": "Modello",
     "noMatch": "Nessun tag corrisponde al filtro",
-    "scope_domain": "Dominio"
+    "scope_domain": "Dominio",
+    "sensitiveLabel": "Dati sensibili",
+    "sensitiveDesc": "Una colonna con questo tag è una colonna sensibile. Per cambiare il modo in cui è nascosta serve il diritto sensitive_data. Per attivare o disattivare l'opzione serve quel diritto in ogni dominio."
   }
 }

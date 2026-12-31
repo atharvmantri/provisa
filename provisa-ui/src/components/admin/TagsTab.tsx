@@ -79,11 +79,12 @@ import { useDomainFilter } from "../../context/DomainFilterContext";
 import { assignableDomainIds } from "../../lib/internalDomains";
 import { fetchContextTags, type ContextTagUse } from "../../api/contextViews";
 import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
-import { TagDependents, TagWhereApplied } from "./TagUses";
+import { ContextColumns, TagUsesRead } from "./TagUses";
 import { dependentsSummary, whereAppliedSummary } from "../../lib/tagUseSummary";
 import { EntityLink } from "../EntityLink";
 import { CommandColumnTags } from "./CommandColumnTags";
 import { ColumnRules } from "./ColumnRules";
+import { TagCopyRuleField } from "./TagCopyRuleField";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
 import { CreateButton } from "../CreateButton";
@@ -116,9 +117,6 @@ const POLICIES: TagFieldPolicy[] = ["hidden", "optional", "required"];
 // `entity` alongside `entity:customer` would need a reading, and the only reading available is a
 // guessed entity type.
 const PARAM_POLICIES: TagParamPolicy[] = ["none", "required"];
-
-// REQ-1375: only a tag that goes on columns can be copied to a derived one.
-const COPY_RULES: TagCopyRule[] = ["never", "same_values", "any_use"];
 
 // REQ-1374: one org-level tag registry, viewed one scope at a time. The scope tabs filter the
 // single list; a multi-scope tag appears under each scope its appliesTo names.
@@ -234,6 +232,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
   const [formExpiresPolicy, setFormExpiresPolicy] = useState<TagFieldPolicy>("optional");
   const [formParamPolicy, setFormParamPolicy] = useState<TagParamPolicy>("none");
   const [formCopyRule, setFormCopyRule] = useState<TagCopyRule>("never");
+  const [formSensitive, setFormSensitive] = useState(false);
   const [formRequiresCitation, setFormRequiresCitation] = useState(false);
   const [formRequired, setFormRequired] = useState(false);
   // REQ-2208: the domains whose objects the tag is offered on, as a source's; none = every domain.
@@ -273,6 +272,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
     setFormExpiresPolicy("optional");
     setFormParamPolicy("none");
     setFormCopyRule("never");
+    setFormSensitive(false);
     setFormRequiresCitation(false);
     setFormRequired(false);
     setFormDomains([]);
@@ -321,6 +321,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
     setFormExpiresPolicy(tag.expiresPolicy);
     setFormParamPolicy(tag.paramPolicy);
     setFormCopyRule(tag.copyToDerived);
+    setFormSensitive(tag.sensitive);
     setFormRequiresCitation(tag.requiresCitation);
     setFormRequired(tag.required);
     setFormDomains([...tag.allowedDomains]);
@@ -337,6 +338,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
     setFormExpiresPolicy(tag.expiresPolicy);
     setFormParamPolicy(tag.paramPolicy);
     setFormCopyRule(tag.copyToDerived);
+    setFormSensitive(tag.sensitive);
     setFormRequiresCitation(tag.requiresCitation);
     setFormRequired(tag.required);
     setFormDomains([...tag.allowedDomains]);
@@ -378,23 +380,24 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
     const id = formId.trim();
     // A new tag is created; the open one updated (a create refuses an id that exists).
     const save = editingId === null ? createTag : updateTag;
-    const result = await save(
+    const result = await save({
       id,
-      formDescription.trim(),
-      formScopes,
-      formReasonPolicy,
-      formExpiresPolicy,
-      formParamPolicy,
-      formRequiresCitation,
-      formRequired,
-      formCited.map(({ documentId, sectionHeading, sectionPage }) => ({
+      description: formDescription.trim(),
+      appliesTo: formScopes,
+      reasonPolicy: formReasonPolicy,
+      expiresPolicy: formExpiresPolicy,
+      paramPolicy: formParamPolicy,
+      requiresCitation: formRequiresCitation,
+      required: formRequired,
+      citations: formCited.map(({ documentId, sectionHeading, sectionPage }) => ({
         documentId,
         sectionHeading,
         sectionPage,
       })),
-      formDomains,
-      formScopes.includes("column") ? formCopyRule : "never",
-    );
+      allowedDomains: formDomains,
+      copyToDerived: formScopes.includes("column") ? formCopyRule : "never",
+      sensitive: formSensitive,
+    });
     if (result.success) {
       notifications.show({ color: "green", message: t("tagsTab.saved", { id }) });
       // The saved tag is the panel's, read -- or, where the save narrowed its domains, still in its
@@ -536,22 +539,17 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
         />
       </FormField>
       {formScopes.includes("column") && (
-        <FormField
-          docs="admin/#copying-a-tag-to-derived-columns"
-          help={t("tagsTab.copyToDerivedDesc")}
-          size="medium"
-        >
-          <Select
-            label={t("tagsTab.copyToDerivedLabel")}
-            data={COPY_RULES.map((r) => ({ label: t(`tagsTab.copyToDerived_${r}`), value: r }))}
-            value={formCopyRule}
-            allowDeselect={false}
-            onChange={(v) => setFormCopyRule(v as TagCopyRule)}
-            data-testid="tags-copy-to-derived"
-          />
-        </FormField>
+        <TagCopyRuleField value={formCopyRule} onChange={setFormCopyRule} />
       )}
       <FormChecks>
+        <FormField help={t("tagsTab.sensitiveDesc")} size="medium">
+          <Switch
+            label={t("tagsTab.sensitiveLabel")}
+            checked={formSensitive}
+            onChange={(e) => setFormSensitive(e.currentTarget.checked)}
+            data-testid="tags-sensitive"
+          />
+        </FormField>
         <FormField
           docs="admin/#tags-library-sections-and-objects"
           help={t("tagCitations.requiresCitationDesc")}
@@ -729,6 +727,10 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
                     },
                   ]
                 : []),
+              {
+                label: t("tagsTab.sensitiveLabel"),
+                value: tag.sensitive ? t("detailFields.yes") : t("detailFields.no"),
+              },
               {
                 label: t("tagCitations.requiresCitationLabel"),
                 value: tag.requiresCitation ? t("detailFields.yes") : t("detailFields.no"),
@@ -1034,61 +1036,6 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
       >
         {panelBody}
       </SplitPane>
-    </>
-  );
-}
-
-/** The open tag's context read, once loaded: a tag the read does not hold is a defect. */
-function tagUse(tag: Tag, uses: Map<string, ContextTagUse>): ContextTagUse {
-  const use = uses.get(tag.id);
-  if (use === undefined) throw new Error(`tag ${tag.id} is missing from the context read`);
-  return use;
-}
-
-/** REQ-2259, REQ-2208: the panel's Where applied and Depends on it, on the Context Tags page. */
-function TagUsesRead({ tag, uses }: { tag: Tag; uses: Map<string, ContextTagUse> | null }) {
-  if (uses === null) return null;
-  const use = tagUse(tag, uses);
-  return (
-    <>
-      <TagWhereApplied tagId={tag.id} use={use} />
-      <TagDependents tagId={tag.id} use={use} />
-    </>
-  );
-}
-
-/** REQ-2259, REQ-2208: a tag's tables, columns and domains and what depends on it, on the
- * Context Tags page, one line each: the counts; the panel names them. A derived tag is computed off each table's
- * registration and never assigned, so it is applied nowhere by name. */
-function ContextColumns({ tag, uses }: { tag: Tag; uses: Map<string, ContextTagUse> | null }) {
-  const { t } = useTranslation();
-  if (uses === null) {
-    return (
-      <>
-        <Table.Td />
-        <Table.Td />
-      </>
-    );
-  }
-  const use = tagUse(tag, uses);
-  return (
-    <>
-      <Table.Td data-testid={`tags-where-summary-${tag.id}`}>
-        <Text
-          size="xs"
-          c={use.usages.length + use.domains.length + use.hiddenUsages === 0 ? "dimmed" : undefined}
-        >
-          {whereAppliedSummary(use, t)}
-        </Text>
-      </Table.Td>
-      <Table.Td data-testid={`tags-dependents-summary-${tag.id}`}>
-        <Text
-          size="xs"
-          c={use.rowFilters + use.classificationKinds.length === 0 ? "dimmed" : undefined}
-        >
-          {dependentsSummary(use, t)}
-        </Text>
-      </Table.Td>
     </>
   );
 }

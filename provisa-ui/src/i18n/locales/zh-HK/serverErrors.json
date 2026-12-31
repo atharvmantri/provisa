@@ -776,7 +776,9 @@
       "non_finite_number": "答案包含 JSON 無法表示的數字：{{column}} 為 {{value}}。",
       "try_cast_needs_postgres_16": "對可能無法轉換的值使用 toInteger、toFloat 及 toBoolean，需要此引擎上的 PostgreSQL 16 或更新版本。",
       "relationship_unread": "有一項關係無法讀取，因此不顯示其邊：{{statement}}：{{reason}}",
-      "_modelPartKept": "此陳述式在失敗前寫入的模型資料會保留；它在圖形工作階段中寫入的內容已復原。"
+      "_modelPartKept": "此陳述式在失敗前寫入的模型資料會保留；它在圖形工作階段中寫入的內容已復原。",
+      "nested_too_deep": "查詢巢狀過深，此引擎無法為其產生計劃。路徑的每一跳都會增加一層：請為路徑設定跳數上限，或降低該上限。",
+      "too_many_stages": "此查詢的階段數超過了此引擎在一個查詢中可執行的數量。路徑的每一跳都會增加階段：請降低路徑的跳數上限，或指定較少的關係類型。"
     },
     "requests": {
       "approver_outside_domains": "你核准關係的權限未涵蓋此請求涉及的任何網域（{{domains}}）",

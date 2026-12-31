@@ -78,6 +78,8 @@
     "outsideItem": "{{kind}} {{name}}, in {{domains}}",
     "templateSection": "Template",
     "noMatch": "No tags match the filter",
-    "scope_domain": "Domain"
+    "scope_domain": "Domain",
+    "sensitiveLabel": "Sensitive data",
+    "sensitiveDesc": "A column with this tag is a sensitive column. Changing how it is hidden needs the sensitive_data right. Turning this on or off needs that right in every domain."
   }
 }

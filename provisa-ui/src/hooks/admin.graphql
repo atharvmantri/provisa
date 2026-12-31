@@ -255,6 +255,7 @@ query TagsQuery {
       value
       description
     }
+    sensitive
     requiresCitation
     required
     allowedDomains

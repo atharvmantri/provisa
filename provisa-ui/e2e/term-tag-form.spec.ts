@@ -58,6 +58,7 @@ const PII = {
   expiresPolicy: "hidden",
   paramPolicy: "none",
   copyToDerived: "never",
+  sensitive: false,
   paramValues: [],
   requiresCitation: true,
   required: false,

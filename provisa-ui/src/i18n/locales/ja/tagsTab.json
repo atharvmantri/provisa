@@ -78,6 +78,8 @@
     "outsideItem": "{{kind}} {{name}}（{{domains}}）",
     "templateSection": "テンプレート",
     "noMatch": "フィルターに一致するタグはありません",
-    "scope_domain": "ドメイン"
+    "scope_domain": "ドメイン",
+    "sensitiveLabel": "機密データ",
+    "sensitiveDesc": "このタグが付いた列は機密列です。隠し方の変更には sensitive_data 権限が必要です。この設定の切り替えには、すべてのドメインでその権限が必要です。"
   }
 }

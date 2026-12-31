@@ -78,6 +78,8 @@
     "outsideItem": "{{kind}} {{name}}, in {{domains}}",
     "templateSection": "Vorlage",
     "noMatch": "Keine Tags entsprechen dem Filter",
-    "scope_domain": "Domäne"
+    "scope_domain": "Domäne",
+    "sensitiveLabel": "Sensible Daten",
+    "sensitiveDesc": "Eine Spalte mit diesem Tag ist eine sensible Spalte. Wer ändert, wie sie verborgen wird, braucht das Recht sensitive_data. Zum Ein- oder Ausschalten ist dieses Recht in jeder Domäne nötig."
   }
 }

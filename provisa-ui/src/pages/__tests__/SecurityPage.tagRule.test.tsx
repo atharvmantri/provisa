@@ -78,6 +78,7 @@ const tag = (id: string, over: Record<string, unknown> = {}) => ({
   expiresPolicy: "hidden",
   paramPolicy: "none",
   copyToDerived: "never",
+  sensitive: false,
   paramValues: [],
   ...over,
 });

@@ -78,6 +78,8 @@
     "outsideItem": "{{kind}} {{name}}，位于 {{domains}}",
     "templateSection": "模板",
     "noMatch": "没有符合筛选条件的标签",
-    "scope_domain": "域"
+    "scope_domain": "域",
+    "sensitiveLabel": "敏感数据",
+    "sensitiveDesc": "带有此标签的列是敏感列。更改其隐藏方式需要 sensitive_data 权限。开启或关闭此选项需要在每个域中都拥有该权限。"
   }
 }

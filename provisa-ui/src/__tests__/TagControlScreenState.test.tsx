@@ -50,6 +50,7 @@ function tag(id: string, over: Partial<Tag> = {}): Tag {
     expiresPolicy: "optional",
     paramPolicy: "none",
     copyToDerived: "never",
+    sensitive: false,
     paramValues: [],
     requiresCitation: false,
     citations: [],

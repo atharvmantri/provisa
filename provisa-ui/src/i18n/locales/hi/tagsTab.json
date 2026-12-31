@@ -78,6 +78,8 @@
     "outsideItem": "{{kind}} {{name}}, {{domains}} में",
     "templateSection": "टेम्पलेट",
     "noMatch": "फ़िल्टर से मेल खाता कोई टैग नहीं",
-    "scope_domain": "डोमेन"
+    "scope_domain": "डोमेन",
+    "sensitiveLabel": "संवेदनशील डेटा",
+    "sensitiveDesc": "इस टैग वाला कॉलम संवेदनशील कॉलम है। उसे छिपाने का तरीका बदलने के लिए sensitive_data अधिकार चाहिए। इसे चालू या बंद करने के लिए हर डोमेन में यह अधिकार चाहिए।"
   }
 }

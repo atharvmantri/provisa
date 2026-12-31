@@ -78,6 +78,8 @@
     "outsideItem": "{{kind}} {{name}}, en {{domains}}",
     "templateSection": "Plantilla",
     "noMatch": "Ninguna etiqueta coincide con el filtro",
-    "scope_domain": "Dominio"
+    "scope_domain": "Dominio",
+    "sensitiveLabel": "Datos sensibles",
+    "sensitiveDesc": "Una columna con esta etiqueta es una columna sensible. Cambiar cómo se oculta requiere el derecho sensitive_data. Activar o desactivar esta opción requiere ese derecho en todos los dominios."
   }
 }

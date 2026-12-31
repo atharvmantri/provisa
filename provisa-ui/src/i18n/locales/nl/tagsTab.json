@@ -78,6 +78,8 @@
     "outsideItem": "{{kind}} {{name}}, in {{domains}}",
     "templateSection": "Sjabloon",
     "noMatch": "Geen tags komen overeen met het filter",
-    "scope_domain": "Domein"
+    "scope_domain": "Domein",
+    "sensitiveLabel": "Gevoelige gegevens",
+    "sensitiveDesc": "Een kolom met deze tag is een gevoelige kolom. Wijzigen hoe die wordt verborgen vereist het recht sensitive_data. Deze optie in- of uitschakelen vereist dat recht in elk domein."
   }
 }
