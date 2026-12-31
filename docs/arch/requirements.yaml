@@ -8198,7 +8198,7 @@
 
   When the background loop refreshes it and a query targets that view
 
-  Then the query uses the MV; if the MV is stale, it falls back to live execution
+  Then the query uses the MV; if the MV is stale, it is served from its stored rows as they are, never from a live read (REQ-1922, amended 2026-12-27)
 
   '
   integration_test: required
@@ -10877,9 +10877,8 @@
   feature: cypher-and-graph-analytics-writes
   priority: MUST
   type: constraint
-  description: 'Relationships in Cypher cannot be written. They are derived from foreign-key joins in the semantic layer, not stored edges. CREATE, SET, and DELETE cannot target relationship entities. Attempting to write a relationship is a hard error at translation time. (Amended 2026-10-27, JUNCTION RELATIONSHIPS ARE WRITABLE:) Maintainer 2026-10-27: a relationship backed by a registered junction table (REQ-1586) is a row of that table, so Cypher writes it as one. CREATE of such a relationship between two matched nodes inserts the junction row (its two keys and any properties given), DELETE of it deletes that row, and SET of its properties updates that row; each is governed exactly like any other table write on the junction table (write grants, row rules, masks, the role''s admission). A relationship backed by a foreign key or by columns on one of its end tables stays read-only through Cypher, and writing one is refused by name as before. The rule that write clauses never create new labels or relationship types (REQ-661) is unchanged: only registered junction relationships are writable. (Amended 2026-10-27, JUNCTION WRITES ARE CONSTRAINED:) Maintainer 2026-10-27: a junction write adds or removes an instance of a relationship the model already declares; it never creates a new class of relationship. A CREATE naming a relationship type the model does not register, or one registered between other labels than the two nodes it joins, is refused by name at translation, as is any write that would need a new junction table. Both end nodes must already exist (matched in the statement); a relationship write never creates its end nodes. The junction write is governed as any write to that table (writable source, the role''s write grant, row rules, masks, admission), and a write that would break the relationship''s declared keys or cardinality is refused by name. (Amended 2026-10-27, A JUNCTION CREATE MAY END ON ROWS THE SAME STATEMENT CREATES:) 2026-10-28, maintainer decision: a governed junction CREATE may end on rows the same statement creates, as a Neo4j client expects (CREATE (a:Person {...}) CREATE (b:Person {...}) CREATE (a)-[:KNOWS {...}]->(b) RETURN a, b, k): the end rows and the junction row are written in one governed write, a generated key is returned as the row''s identity, and RETURN after the CREATE answers the written rows. This replaces ''a relationship write never creates its end nodes''; both ends must still be governed rows of the junction''s end tables. (Amended 2026-12-29, maintainer: A MODEL''S RELATIONSHIP NAME DOES NOT CLOSE IT TO THE SESSION BETWEEN OTHER TABLES.) What a relationship CREATE or MERGE between two model nodes is, is decided by the relationship''s name and the two tables it joins, not by the name alone. Where the model has that name from the first table to the second, it is a write to the model as before: a row of the registered junction table, or refused by name when the relationship comes from a foreign key. Where the model has the name but not between those two tables, it is a session relationship (REQ-2176), kept in the graph session, never written to a source, and gone when the session ends; the answer says that it was kept in the session only. A read of that type returns the model''s relationships and the session''s, and each end stays the one model node it is: no copy or alias of it is made. This supersedes, here, the refusal of a type registered between other labels than the two nodes it joins and, in REQ-2176, the sentence that a CREATE of a model type between two model nodes is always a junction write. (Amended 2026-12-29, maintainer: A WRITE THE MODEL CAN HOLD UPDATES THE MODEL, ANY OTHER IS THE SESSION''S; FOREIGN KEYS TOO.) The maintainer''s principle: anything written on a model node that could update the model does update it, and otherwise it goes into the graph session. Maintainer, the same day: a write the model could hold and the role may not make becomes a session change too, instead of a refusal. It covers creating a node, creating a relationship and setting a column; the source is not touched, and the answer says that the change was kept in the session only because the role may not write there. A source that takes no writes is the same case. The session''s change is seen by that session alone. It never widens what the role reads: row rules, masks and hidden columns are judged on the source''s own values, never on the session''s. A statement that is wrong in itself (a value of the wrong type, an unknown column in a governed write) is still an error. So a relationship that comes from a foreign key is writable through Cypher. CREATE or MERGE of it between two model rows sets the key column on the row that holds the key, as a governed update of that row (write grant, row rules, masks, admission). When that row already points to this other row it is a no-op: it succeeds, writes nothing and counts no relationship created. When that row already points to a different row, the model cannot hold a second one, so the relationship is a session relationship (REQ-2176), nothing is overwritten, and the answer says it was kept in the session only. The same holds for a CREATE that gives the relationship properties, which a key column cannot hold, and for a join whose key would not name exactly the one row meant. DELETE of a relationship a foreign key gives clears the key column, and is refused by name where the column may not be empty. No write turns a foreign key into a junction table: that is a change of the model. This supersedes the statements above that a relationship backed by a foreign key is read-only through Cypher and that MERGE of one is refused, here and in REQ-2176. (Amended 2026-12-29, maintainer: A DELETE THE ROLE MAY NOT MAKE HIDES THE ROW IN THE SESSION.) The same rule holds for DELETE: a DELETE of a model node or relationship that the role may not make, or that the model cannot take (a source that takes no writes, a key column that may not be empty), hides it in that graph session only, and the answer says so. Every read of the session leaves it out: a match, a count, a path, and the relationships of a hidden node. The source keeps the row, every other session still reads it, and it is back when the session ends. DELETE of a node that still has relationships is an error without DETACH, as it is in Neo4j. Hiding tells a role nothing about a row it may not read. This supersedes, for a session, the refusal of a DELETE of a foreign-key relationship whose column may not be empty. (Amended 2026-12-29, maintainer: ALL WRITES ARE ALLOWED IN A SESSION.) Every write openCypher allows is allowed in a user''s graph session. What the role may write and the model can hold is written to the model; all others are kept as overlays of that session, and the answer says which were kept there and why. So no write is refused because the model has no place for it, because the role has no right to it or because of the form of the statement: the choice is made for each node, relationship and property written, not for the statement, and one statement may do both. REMOVE of a declared property empties its column where the role may write it and it may be empty, and otherwise removes it in the session. DETACH DELETE of a node whose relationships come from foreign keys is made in the model where each key column may be emptied and the role may write it, and otherwise hides the node and its relationships in the session. What is not valid openCypher is still an error. Nothing here widens what a role reads. (Amended 2026-12-29, maintainer: A VALUE THE SOURCE REFUSES IS KEPT IN THE SESSION TOO.) A write the role may make and the source refuses, because the value is not of the column''s type, a required column has no value or a constraint of the source is broken, is kept in that session as an overlay, as any other write the model cannot hold, and the answer says so with the source''s reason as the role may read it: it names no row or value the role may not read. A source that cannot be reached is not a refusal: that is an error, and nothing is kept. This supersedes the sentence above that a value of the wrong type is still an error.'
-  use_case: Relationship immutability prevents accidental FK manipulation and keeps relationship metadata
-    consistent with the declared join paths.
+  description: 'Relationships in Cypher cannot be written. They are derived from foreign-key joins in the semantic layer, not stored edges. CREATE, SET, and DELETE cannot target relationship entities. Attempting to write a relationship is a hard error at translation time. (Amended 2026-10-27, JUNCTION RELATIONSHIPS ARE WRITABLE:) Maintainer 2026-10-27: a relationship backed by a registered junction table (REQ-1586) is a row of that table, so Cypher writes it as one. CREATE of such a relationship between two matched nodes inserts the junction row (its two keys and any properties given), DELETE of it deletes that row, and SET of its properties updates that row; each is governed exactly like any other table write on the junction table (write grants, row rules, masks, the role''s admission). A relationship backed by a foreign key or by columns on one of its end tables stays read-only through Cypher, and writing one is refused by name as before. The rule that write clauses never create new labels or relationship types (REQ-661) is unchanged: only registered junction relationships are writable. (Amended 2026-10-27, JUNCTION WRITES ARE CONSTRAINED:) Maintainer 2026-10-27: a junction write adds or removes an instance of a relationship the model already declares; it never creates a new class of relationship. A CREATE naming a relationship type the model does not register, or one registered between other labels than the two nodes it joins, is refused by name at translation, as is any write that would need a new junction table. Both end nodes must already exist (matched in the statement); a relationship write never creates its end nodes. The junction write is governed as any write to that table (writable source, the role''s write grant, row rules, masks, admission), and a write that would break the relationship''s declared keys or cardinality is refused by name. (Amended 2026-10-27, A JUNCTION CREATE MAY END ON ROWS THE SAME STATEMENT CREATES:) 2026-10-28, maintainer decision: a governed junction CREATE may end on rows the same statement creates, as a Neo4j client expects (CREATE (a:Person {...}) CREATE (b:Person {...}) CREATE (a)-[:KNOWS {...}]->(b) RETURN a, b, k): the end rows and the junction row are written in one governed write, a generated key is returned as the row''s identity, and RETURN after the CREATE answers the written rows. This replaces ''a relationship write never creates its end nodes''; both ends must still be governed rows of the junction''s end tables. (Amended 2026-12-29, maintainer: A MODEL''S RELATIONSHIP NAME DOES NOT CLOSE IT TO THE SESSION BETWEEN OTHER TABLES.) What a relationship CREATE or MERGE between two model nodes is, is decided by the relationship''s name and the two tables it joins, not by the name alone. Where the model has that name from the first table to the second, it is a write to the model as before: a row of the registered junction table, or refused by name when the relationship comes from a foreign key. Where the model has the name but not between those two tables, it is a session relationship (REQ-2176), kept in the graph session, never written to a source, and gone when the session ends; the answer says that it was kept in the session only. A read of that type returns the model''s relationships and the session''s, and each end stays the one model node it is: no copy or alias of it is made. This supersedes, here, the refusal of a type registered between other labels than the two nodes it joins and, in REQ-2176, the sentence that a CREATE of a model type between two model nodes is always a junction write. (Amended 2026-12-29, maintainer: A WRITE THE MODEL CAN HOLD UPDATES THE MODEL, ANY OTHER IS THE SESSION''S; FOREIGN KEYS TOO.) The maintainer''s principle: anything written on a model node that could update the model does update it, and otherwise it goes into the graph session. Maintainer, the same day: a write the model could hold and the role may not make becomes a session change too, instead of a refusal. It covers creating a node, creating a relationship and setting a column; the source is not touched, and the answer says that the change was kept in the session only because the role may not write there. A source that takes no writes is the same case. The session''s change is seen by that session alone. It never widens what the role reads: row rules, masks and hidden columns are judged on the source''s own values, never on the session''s. A statement that is wrong in itself (a value of the wrong type, an unknown column in a governed write) is still an error. So a relationship that comes from a foreign key is writable through Cypher. CREATE or MERGE of it between two model rows sets the key column on the row that holds the key, as a governed update of that row (write grant, row rules, masks, admission). When that row already points to this other row it is a no-op: it succeeds, writes nothing and counts no relationship created. When that row already points to a different row, the model cannot hold a second one, so the relationship is a session relationship (REQ-2176), nothing is overwritten, and the answer says it was kept in the session only. The same holds for a CREATE that gives the relationship properties, which a key column cannot hold, and for a join whose key would not name exactly the one row meant. DELETE of a relationship a foreign key gives clears the key column, and is refused by name where the column may not be empty. No write turns a foreign key into a junction table: that is a change of the model. This supersedes the statements above that a relationship backed by a foreign key is read-only through Cypher and that MERGE of one is refused, here and in REQ-2176. (Amended 2026-12-29, maintainer: A DELETE THE ROLE MAY NOT MAKE HIDES THE ROW IN THE SESSION.) The same rule holds for DELETE: a DELETE of a model node or relationship that the role may not make, or that the model cannot take (a source that takes no writes, a key column that may not be empty), hides it in that graph session only, and the answer says so. Every read of the session leaves it out: a match, a count, a path, and the relationships of a hidden node. The source keeps the row, every other session still reads it, and it is back when the session ends. DELETE of a node that still has relationships is an error without DETACH, as it is in Neo4j. Hiding tells a role nothing about a row it may not read. This supersedes, for a session, the refusal of a DELETE of a foreign-key relationship whose column may not be empty. (Amended 2026-12-29, maintainer: ALL WRITES ARE ALLOWED IN A SESSION.) Every write openCypher allows is allowed in a user''s graph session. What the role may write and the model can hold is written to the model; all others are kept as overlays of that session, and the answer says which were kept there and why. So no write is refused because the model has no place for it, because the role has no right to it or because of the form of the statement: the choice is made for each node, relationship and property written, not for the statement, and one statement may do both. REMOVE of a declared property empties its column where the role may write it and it may be empty, and otherwise removes it in the session. DETACH DELETE of a node whose relationships come from foreign keys is made in the model where each key column may be emptied and the role may write it, and otherwise hides the node and its relationships in the session. What is not valid openCypher is still an error. Nothing here widens what a role reads. (Amended 2026-12-29, maintainer: A VALUE THE SOURCE REFUSES IS KEPT IN THE SESSION TOO.) A write the role may make and the source refuses, because the value is not of the column''s type, a required column has no value or a constraint of the source is broken, is kept in that session as an overlay, as any other write the model cannot hold, and the answer says so with the source''s reason as the role may read it: it names no row or value the role may not read. A source that cannot be reached is not a refusal: that is an error, and nothing is kept. This supersedes the sentence above that a value of the wrong type is still an error. (Amended 2026-12-31, maintainer: A SESSION''S OWN RELATIONSHIP IS APPROVED FOR THAT SESSION.) Where a role may join only along approved relationships, a relationship the person adds in their own session counts as approved in that session, at once and without a request. No one else sees it, the model does not change, and it widens nothing the role may read: every table, column and row it reaches keeps its rules.'
+  use_case: Relationship immutability prevents accidental FK manipulation and keeps relationship metadata consistent with the declared join paths.
   code:
   - provisa/cypher/write_translator.py
   - provisa/gql/label_map.py
@@ -10889,15 +10888,13 @@
   - tests/unit/test_cypher_translator.py
   - tests/unit/test_sql_to_cypher.py
   integration_test: not_required
-  integration_test_reason: Relationship immutability is a compile-time constraint verifiable through unit
-    tests.
+  integration_test_reason: Relationship immutability is a compile-time constraint verifiable through unit tests.
   stakeholders:
   - data-engineer
   - compliance
   competitive_position:
     status: gap
-    rationale: 'In-progress: relationship immutability enforcement in Cypher write translation is not
-      yet implemented.'
+    rationale: 'In-progress: relationship immutability enforcement in Cypher write translation is not yet implemented.'
   docs:
   - cypher.md
 - id: REQ-666
@@ -19785,12 +19782,12 @@
   since: 2026-01
   scenario: 'Given a Hasura v2 project with event triggers, a cron trigger, an action and a section with
     no Provisa counterpart
-  
+
     When the converter runs
-  
+
     Then each feature with a counterpart is converted and reported, what has none is warned about by name,
     and conversion completes
-  
+
     '
   integration_test: not_required
   integration_test_reason: Warning emission for unmappable features is pure control flow, unit testable.
@@ -20314,13 +20311,13 @@
   - tests/steps/steps_hasura_migration_converters.py
   since: 2026-01
   scenario: 'Given a completed Hasura v2 or DDN conversion
-  
+
     When the output config is inspected
-  
+
     Then a DDN source carries placeholder credentials (host: localhost, password: ${env:DB_PASSWORD}), and
     a v2 source whose connection the export does not carry has no invented host and its report says to enter
     it
-  
+
     '
   integration_test: not_required
   integration_test_reason: Placeholder credential insertion is pure config generation, verifiable by parsing
@@ -20437,12 +20434,12 @@
   - tests/steps/steps_hasura_migration_converters.py
   since: 2026-01
   scenario: 'Given a Hasura v2 source with database_url as an env var reference
-  
+
     When the v2 converter runs
-  
+
     Then no connection value is invented, the report says to enter it, and the import''s source settings
     supply it
-  
+
     '
   integration_test: not_required
   integration_test_reason: Placeholder substitution on parse failure is pure conditional config generation,
@@ -25408,7 +25405,7 @@
   - REQ-826
   - REQ-830
 - id: REQ-826
-  status: complete
+  status: in-progress
   since: 2026-07
   group: 6. Execution, Routing, Caching & Performance
   category: Caching
@@ -25424,101 +25421,142 @@
     the engine reads in place, exposed as a CREATE VIEW with no data moved; freshness follows the underlying
     file, cache_ttl irrelevant. For DuckDB this spans read_parquet/read_csv/read_json, httpfs over S3/HTTP/GCS/Azure,
     Iceberg/Delta via extension, ATTACH of external DuckDB/SQLite, and other scanner extensions; the engine
-    declares what it can scan. (3) MATERIALIZED: no virtual or scan representation (live APIs, NoSQL,
-    or an RDBMS deliberately cached for latency); data is INSERTed/COPYed in. MATERIALIZED is the ONLY
-    strategy where cache_ttl means a reload interval and the load-scheduling/invalidation logic runs;
-    VIRTUAL and SCAN are effectively free.
+    declares what it can scan. (3) MATERIALIZED: no virtual or scan representation (live APIs, NoSQL, or
+    an RDBMS deliberately cached for latency); data is INSERTed/COPYed in. MATERIALIZED is the ONLY strategy
+    where cache_ttl means a reload interval and the load-scheduling/invalidation logic runs; VIRTUAL and
+    SCAN are effectively free.
 
-    The federation strategy is STATEFUL. It owns residency, reload state, and freshness; the execution
-    pipeline (transpile → transport) is stateless per query and must not carry this state. The chosen
-    strategy depends on BOTH datasource capability and engine capability, so the same source may federate
-    by different strategies on different engines. This unifies today''s three separate mechanisms — OpenAPI
-    PG response cache (provisa/openapi/pg_cache.py), NoSQL mapping catalogs, and warm-tables/MV materialization
-    — into one federate() operation. NoSQL scanners (mongo, cassandra, elasticsearch) infer schema on
-    read; because governance in the semantic layer binds to columns, federate() MUST pin the schema on
-    the CREATE VIEW from the semantic layer''s mapping (REQ-251), never trust re-inference. The router
-    must not attempt a live/VIRTUAL route when federate() reports only a MATERIALIZED strategy for that
-    source; it uses the strategy federate() returns. Only the TENANT MATERIALIZATION STORE (durable: API/GraphQL/gRPC results, warm tables, MVs; REQ-830) is a true MATERIALIZED strategy: the data becomes
-    a real relation the engine reads, so it PARTICIPATES in federation (joinable/scannable like any source).
-    The TENANT HOT CACHE is NOT a federation strategy and is orthogonal to virtual|scan|materialized. It is a codegen-time VALUES-CTE injection inlined into the SQL at the PLAN stage, never an engine
-    relation and never federated; tier exclusivity (REQ-241) chooses hot over materialization store. DONE
-    (2026-07): federate(source, engine) is implemented (provisa/federation/strategy.py), resolving each
-    source to VIRTUAL | SCAN | MATERIALIZED and returning which was chosen. The choice depends on BOTH
-    source capability and engine capability: an ATTACH connector on a live DB → VIRTUAL, an ATTACH connector
-    on a file/object type (csv/parquet/iceberg/...) → SCAN, a LAND connector (warehouse-native) → MATERIALIZED,
-    and an API/NoSQL source with no connector → MATERIALIZED (loaded into the store). The same source
-    therefore federates differently per engine (csv SCANs on DuckDB but is UnreachableSource on a Trino
-    build without a csv connector). prefer_materialized forces MATERIALIZED for a live source deliberately
-    cached for latency. requires_residency(strategy) is the REQ-825 stage-4b signal (only MATERIALIZED
-    needs a prep step). REMAINING (kept in-progress): the STATEFUL side — wiring residency / reload-scheduling
-    / invalidation and unifying the three existing mechanisms (openapi pg_cache, NoSQL mapping catalogs,
-    warm-tables/MV) behind this one federate() operation, and having the router consume the returned strategy
-    — lands with the materialization store (REQ-844-848/830) and the PLAN stage. (Amended 2026-09-30,
-    prefer_materialized is a floor:) [SUPERSEDED by REQ-826, 2026-09-30 -- prefer_materialized is a floor
-    with or without a refresh policy; see the next amendment. Kept here for history; do not implement
-    against it.] prefer_materialized with a refresh policy (cache_ttl, an off-peak window or a probing
-    change_signal; core.operator_floor.floor_setting) is the operator''s floor for that source: its reads
-    come from the landed copy on every engine path, routing never sends it DIRECT, and a request route=direct
-    hint is rejected (REQ-030). Without a refresh policy it stays inert, per REQ-1141''s boundary principle.
-    [END SUPERSEDED BLOCK] (Amended 2026-09-30, prefer_materialized alone is a floor:) prefer_materialized
-    blocks live reads on its own (core.operator_floor.floor_setting returns prefer_materialized whenever
-    it resolves true): reads come from the landed copy on every engine path, routing never sends it DIRECT,
-    and route=direct is rejected (REQ-030). Its refresh timing follows REQ-1907: read-triggered only
-    when a TTL and/or freshness check says so; with neither it lands once, then refreshes only via a change
-    feed or the scheduler. (Amended 2026-10-01, PREFER_MATERIALIZED IS AN INTEGER HOT THRESHOLD:) prefer_materialized
-    is an integer, set per table, not a boolean. 0 means always: reads come from the landed copy, which
-    is what prefer_materialized true meant, and everything above about the floor applies to it. N greater
-    than 0 means when busy -- the table is read live until it is queried more than N times in a refresh
-    interval, then it is treated exactly as 0 until it falls back below the threshold; demotion happens
-    at a lower level than promotion so a table near the threshold is not landed and dropped repeatedly.
-    -1 means never if it can be avoided -- the table is read live wherever a live path exists, and is
-    landed only where landing is the sole way to reach it (a cross-source query on an engine that cannot
-    attach the source). Not set means the global default threshold applies. The setting only ever removes
-    live reads, so it means the same on every engine; the engine decides only what a read below the threshold does: live through the source or the attach where one exists, the landed copy at its TTL where none
-    does. The former warm settings fold into it (REQ-238, REQ-240) -- warm true is 0 and warm false is
-    -1 -- and the size guard warm_tables.max_rows still stops automatic promotion of a larger table. load_protected
-    with -1 is contradictory and is refused at config load and in the UI. The query count behind the threshold
-    is per request on every transport and shared by all workers and instances. The Load Management and
-    Timeliness panel presents it as one drop-down of standard values, never a raw number field. The entries,
-    each naming when the table is materialized, are Default (not set), Never (-1), Hot-50 (50), Hot-100
-    (100), Hot-500 (500), Hot-1000 (1,000), Hot-10000 (10,000) and Always (0). Only Always is a guarantee: reads come from the landed copy and a failed landing is an error. Never is best effort: live wherever a live path exists, landed where there is none. The Hot entries are best effort. Past the threshold the table is materialized when it can be (the size guard may refuse it, and reads stay live
-    until the copy has landed), and they never fail a read. The entries use these short names, and the
-    (i) tooltip on the panel states that only Always is a guarantee and the others are best effort. The
-    panel also states the effective behaviour of the table on the current engine. A value set in config
-    that is not one of the standard ones is shown as it is and kept. (Amended 2026-10-01, REPLICA IS THE
-    STANDARD TERM, THE SETTING IS replicate:) A verbatim copy of a source table held in the engine store
-    is a replica, and making or refreshing it is replication, the REPLICA role of REQ-844. These two
-    words replace materialized, landed and landing wherever those mean a copy of a source table, in requirements,
-    docs, UI, config and code. Materialized view keeps its name. It is the VIEW role, a dataset defined
-    by SQL, and is not a replica. A replica is refreshed on the timeliness settings of its table (TTL,
-    freshness check, change feed where one exists); it is not a continuous change stream, and the docs
-    and the tooltip say so. The setting described above is named replicate, and the drop-down is labelled
-    Replicate. The same integer exists at source level as the inherited default: a table with no value
-    of its own takes the value of its source, and the global threshold applies when neither is set. Automatic
-    promotion (the Hot entries) needs a Redis shared by all workers for the query count; in a deployment
-    without one the Hot entries do not promote, reads stay live, and the panel says that automatic promotion
-    needs a shared Redis. Never and Always do not depend on it. The currently promoted set is held in
-    the control plane so every worker and instance sees the same set, and a promotion or demotion invalidates
-    kept routing decisions for the table. The count is of governed statements, taken where the audit record
-    is made, which every statement on every transport reaches exactly once. (Amended 2026-10-03, A PROMOTED
-    TABLE IS READ LIVE UNTIL ITS FIRST BUILD COMPLETES:) A promoted table is served from its replica only
-    once that replica''s first build has completed in the engine''s store: serving means promoted and
-    built in that store, and until then the table is read live. The replica stamp advances when a table
+    The federation strategy is STATEFUL. It owns residency, reload state, and freshness; the execution pipeline
+    (transpile → transport) is stateless per query and must not carry this state. The chosen strategy depends
+    on BOTH datasource capability and engine capability, so the same source may federate by different strategies
+    on different engines. This unifies today''s three separate mechanisms — OpenAPI PG response cache (provisa/openapi/pg_cache.py),
+    NoSQL mapping catalogs, and warm-tables/MV materialization — into one federate() operation. NoSQL scanners
+    (mongo, cassandra, elasticsearch) infer schema on read; because governance in the semantic layer binds
+    to columns, federate() MUST pin the schema on the CREATE VIEW from the semantic layer''s mapping (REQ-251),
+    never trust re-inference. The router must not attempt a live/VIRTUAL route when federate() reports only
+    a MATERIALIZED strategy for that source; it uses the strategy federate() returns. Only the TENANT MATERIALIZATION
+    STORE (durable: API/GraphQL/gRPC results, warm tables, MVs; REQ-830) is a true MATERIALIZED strategy:
+    the data becomes a real relation the engine reads, so it PARTICIPATES in federation (joinable/scannable
+    like any source). The TENANT HOT CACHE is NOT a federation strategy and is orthogonal to virtual|scan|materialized.
+    It is a codegen-time VALUES-CTE injection inlined into the SQL at the PLAN stage, never an engine relation
+    and never federated; tier exclusivity (REQ-241) chooses hot over materialization store. DONE (2026-07):
+    federate(source, engine) is implemented (provisa/federation/strategy.py), resolving each source to VIRTUAL
+    | SCAN | MATERIALIZED and returning which was chosen. The choice depends on BOTH source capability and
+    engine capability: an ATTACH connector on a live DB → VIRTUAL, an ATTACH connector on a file/object
+    type (csv/parquet/iceberg/...) → SCAN, a LAND connector (warehouse-native) → MATERIALIZED, and an API/NoSQL
+    source with no connector → MATERIALIZED (loaded into the store). The same source therefore federates
+    differently per engine (csv SCANs on DuckDB but is UnreachableSource on a Trino build without a csv
+    connector). prefer_materialized forces MATERIALIZED for a live source deliberately cached for latency.
+    requires_residency(strategy) is the REQ-825 stage-4b signal (only MATERIALIZED needs a prep step). REMAINING
+    (kept in-progress): the STATEFUL side — wiring residency / reload-scheduling / invalidation and unifying
+    the three existing mechanisms (openapi pg_cache, NoSQL mapping catalogs, warm-tables/MV) behind this
+    one federate() operation, and having the router consume the returned strategy — lands with the materialization
+    store (REQ-844-848/830) and the PLAN stage. (Amended 2026-09-30, prefer_materialized is a floor:) [SUPERSEDED
+    by REQ-826, 2026-09-30 -- prefer_materialized is a floor with or without a refresh policy; see the next
+    amendment. Kept here for history; do not implement against it.] prefer_materialized with a refresh policy
+    (cache_ttl, an off-peak window or a probing change_signal; core.operator_floor.floor_setting) is the
+    operator''s floor for that source: its reads come from the landed copy on every engine path, routing
+    never sends it DIRECT, and a request route=direct hint is rejected (REQ-030). Without a refresh policy
+    it stays inert, per REQ-1141''s boundary principle. [END SUPERSEDED BLOCK] (Amended 2026-09-30, prefer_materialized
+    alone is a floor:) prefer_materialized blocks live reads on its own (core.operator_floor.floor_setting
+    returns prefer_materialized whenever it resolves true): reads come from the landed copy on every engine
+    path, routing never sends it DIRECT, and route=direct is rejected (REQ-030). Its refresh timing follows
+    REQ-1907: read-triggered only when a TTL and/or freshness check says so; with neither it lands once,
+    then refreshes only via a change feed or the scheduler. (Amended 2026-10-01, PREFER_MATERIALIZED IS
+    AN INTEGER HOT THRESHOLD:) prefer_materialized is an integer, set per table, not a boolean. 0 means
+    always: reads come from the landed copy, which is what prefer_materialized true meant, and everything
+    above about the floor applies to it. N greater than 0 means when busy -- the table is read live until
+    it is queried more than N times in a refresh interval, then it is treated exactly as 0 until it falls
+    back below the threshold; demotion happens at a lower level than promotion so a table near the threshold
+    is not landed and dropped repeatedly. -1 means never if it can be avoided -- the table is read live
+    wherever a live path exists, and is landed only where landing is the sole way to reach it (a cross-source
+    query on an engine that cannot attach the source). Not set means the global default threshold applies.
+    The setting only ever removes live reads, so it means the same on every engine; the engine decides only
+    what a read below the threshold does: live through the source or the attach where one exists, the landed
+    copy at its TTL where none does. The former warm settings fold into it (REQ-238, REQ-240) -- warm true
+    is 0 and warm false is -1 -- and the size guard warm_tables.max_rows still stops automatic promotion
+    of a larger table. load_protected with -1 is contradictory and is refused at config load and in the
+    UI. The query count behind the threshold is per request on every transport and shared by all workers
+    and instances. The Load Management and Timeliness panel presents it as one drop-down of standard values,
+    never a raw number field. The entries, each naming when the table is materialized, are Default (not
+    set), Never (-1), Hot-50 (50), Hot-100 (100), Hot-500 (500), Hot-1000 (1,000), Hot-10000 (10,000) and
+    Always (0). Only Always is a guarantee: reads come from the landed copy and a failed landing is an error.
+    Never is best effort: live wherever a live path exists, landed where there is none. The Hot entries
+    are best effort. Past the threshold the table is materialized when it can be (the size guard may refuse
+    it, and reads stay live until the copy has landed), and they never fail a read. The entries use these
+    short names, and the (i) tooltip on the panel states that only Always is a guarantee and the others
+    are best effort. The panel also states the effective behaviour of the table on the current engine. A
+    value set in config that is not one of the standard ones is shown as it is and kept. (Amended 2026-10-01,
+    REPLICA IS THE STANDARD TERM, THE SETTING IS replicate:) A verbatim copy of a source table held in the
+    engine store is a replica, and making or refreshing it is replication, the REPLICA role of REQ-844.
+    These two words replace materialized, landed and landing wherever those mean a copy of a source table,
+    in requirements, docs, UI, config and code. Materialized view keeps its name. It is the VIEW role, a
+    dataset defined by SQL, and is not a replica. A replica is refreshed on the timeliness settings of its
+    table (TTL, freshness check, change feed where one exists); it is not a continuous change stream, and
+    the docs and the tooltip say so. The setting described above is named replicate, and the drop-down is
+    labelled Replicate. The same integer exists at source level as the inherited default: a table with no
+    value of its own takes the value of its source, and the global threshold applies when neither is set.
+    Automatic promotion (the Hot entries) needs a Redis shared by all workers for the query count; in a
+    deployment without one the Hot entries do not promote, reads stay live, and the panel says that automatic
+    promotion needs a shared Redis. Never and Always do not depend on it. The currently promoted set is
+    held in the control plane so every worker and instance sees the same set, and a promotion or demotion
+    invalidates kept routing decisions for the table. The count is of governed statements, taken where the
+    audit record is made, which every statement on every transport reaches exactly once. (Amended 2026-10-03,
+    A PROMOTED TABLE IS READ LIVE UNTIL ITS FIRST BUILD COMPLETES:) A promoted table is served from its
+    replica only once that replica''s first build has completed in the engine''s store: serving means promoted
+    and built in that store, and until then the table is read live. The replica stamp advances when a table
     is marked promoted and when that first build completes, and at no other point of promotion. A promoted
-    table belongs to the data replicator''s declared set from the moment of promotion, so convergence
-    (REQ-1915) never retires a table that was just promoted.
-    (Amended 2026-12-12 by the lead, applying the exactness rule of REQ-2171 to automatic promotion, A COPY THAT IS NOT
-    EXACT IS NOT MADE: on an engine other than PostgreSQL, a table is not promoted for being busy when that engine cannot
-    hold its values exactly: a numeric declared with more than 38 digits, money, an interval, an array, or a float column
-    that holds NaN or an infinity. An unsized numeric does not count, because REQ-1961 serves it as a double either way. The
-    table stays live, the admin summary gives the reason, and a promoted table whose float column comes to hold such a value
-    is demoted. Always, load protection and a source the engine reaches only through a replica are not affected.)
-    (Amended 2026-12-12 by the lead, after a copy into DuckDB was found to round decimals, A COPY KEEPS A DECIMAL''S SIZE:
-    a replica column holds a decimal with the precision and scale its registered type declares, on every engine and every
-    way a replica is built; numeric(20,5) is never stored with fewer than 5 decimal places. An engine that cannot hold the
-    declared size never rounds it without saying so: the exactness rule above decides. A decimal with no declared size is
-    held as a double on every engine but PostgreSQL, and written as a double where a hot table''s rows are inlined, since
-    REQ-1961 serves it as one. A replica built with a narrower decimal than this rule gives is rebuilt, not kept.) (Amended 2026-12-12, maintainer, KEY COLUMNS MUST DECLARE A SIZE: a numeric column that is part of a primary key, a unique key or a relationship''s key declares its precision and scale, because a copy holds a numeric with no size as a double, where two keys above 2^53 can become one value. Declaring such a key on a numeric column with no size is refused, naming the table and the column and saying to give the column a size; this holds in the registration and relationship forms, the admin API, config load and MCP. The form that declares the key is where the size is given. An integer type has a size.) (Amended 2026-12-13 by the lead on an independent review, A NUMERIC WITH NO SIZE IS NOT EXACT. This replaces the sentence of 2026-12-12 that an unsized numeric does not count.) A numeric with no declared size is served as a double only where it is shown as it is; a filter, a join, an aggregate or an expression over it computes on the source''s exact value, so a copy that holds a double can return other rows. It therefore counts as not exact: on an engine other than PostgreSQL, a table with such a column is not promoted for being busy and its rows are not inlined as a hot table; it stays live, the admin summary names the column and says that giving it a size lets the table be copied. Where a table must be replicated (always, load protection, or a source the engine reaches only through a replica) the column is still held as a double, and the summary says its filters and totals are approximate. (Amended 2026-12-13 by the lead on an independent review, A MEASURED SIZE IS NOT A DECLARED ONE.) Where a source reports a numeric with no size and registration measures one from its values, the model records that the size was measured. A measured size does not make the column exact, since a later value can have more decimals: the table is treated as one with an unsized numeric, as above, until a person declares the size. A domain over a numeric is judged by its base type. The summary''s advice to declare a size says that the size must fit every value the column can hold. A materialized view that stands in for a statement follows the same exactness rule as a replica. (Amended 2026-12-13, A MEASURED SIZE CAN BE DECLARED.) Lead decision 2026-12-13, open to the maintainer. A numeric size that was measured from the data is marked as measured until a person declares one. Saving the form unchanged does not declare it; the column has a control, and the column input a field, that declares the measured size as it stands. A table that must be replicated holds a measured column at the measured size, and its summary says a later value with more decimals is rounded; a measured size is enough for a key column, because the copy holds it as a decimal. A column over a PostgreSQL domain registers as the domain''s base type.'
+    table belongs to the data replicator''s declared set from the moment of promotion, so convergence (REQ-1915)
+    never retires a table that was just promoted. (Amended 2026-12-12 by the lead, applying the exactness
+    rule of REQ-2171 to automatic promotion, A COPY THAT IS NOT EXACT IS NOT MADE: on an engine other than
+    PostgreSQL, a table is not promoted for being busy when that engine cannot hold its values exactly:
+    a numeric declared with more than 38 digits, money, an interval, an array, or a float column that holds
+    NaN or an infinity. An unsized numeric does not count, because REQ-1961 serves it as a double either
+    way. The table stays live, the admin summary gives the reason, and a promoted table whose float column
+    comes to hold such a value is demoted. Always, load protection and a source the engine reaches only
+    through a replica are not affected.) (Amended 2026-12-12 by the lead, after a copy into DuckDB was found
+    to round decimals, A COPY KEEPS A DECIMAL''S SIZE: a replica column holds a decimal with the precision
+    and scale its registered type declares, on every engine and every way a replica is built; numeric(20,5)
+    is never stored with fewer than 5 decimal places. An engine that cannot hold the declared size never
+    rounds it without saying so: the exactness rule above decides. A decimal with no declared size is held
+    as a double on every engine but PostgreSQL, and written as a double where a hot table''s rows are inlined,
+    since REQ-1961 serves it as one. A replica built with a narrower decimal than this rule gives is rebuilt,
+    not kept.) (Amended 2026-12-12, maintainer, KEY COLUMNS MUST DECLARE A SIZE: a numeric column that is
+    part of a primary key, a unique key or a relationship''s key declares its precision and scale, because
+    a copy holds a numeric with no size as a double, where two keys above 2^53 can become one value. Declaring
+    such a key on a numeric column with no size is refused, naming the table and the column and saying to
+    give the column a size; this holds in the registration and relationship forms, the admin API, config
+    load and MCP. The form that declares the key is where the size is given. An integer type has a size.)
+    (Amended 2026-12-13 by the lead on an independent review, A NUMERIC WITH NO SIZE IS NOT EXACT. This
+    replaces the sentence of 2026-12-12 that an unsized numeric does not count.) A numeric with no declared
+    size is served as a double only where it is shown as it is; a filter, a join, an aggregate or an expression
+    over it computes on the source''s exact value, so a copy that holds a double can return other rows.
+    It therefore counts as not exact: on an engine other than PostgreSQL, a table with such a column is
+    not promoted for being busy and its rows are not inlined as a hot table; it stays live, the admin summary
+    names the column and says that giving it a size lets the table be copied. Where a table must be replicated
+    (always, load protection, or a source the engine reaches only through a replica) the column is still
+    held as a double, and the summary says its filters and totals are approximate. (Amended 2026-12-13 by
+    the lead on an independent review, A MEASURED SIZE IS NOT A DECLARED ONE.) Where a source reports a
+    numeric with no size and registration measures one from its values, the model records that the size
+    was measured. A measured size does not make the column exact, since a later value can have more decimals:
+    the table is treated as one with an unsized numeric, as above, until a person declares the size. A domain
+    over a numeric is judged by its base type. The summary''s advice to declare a size says that the size
+    must fit every value the column can hold. A materialized view that stands in for a statement follows
+    the same exactness rule as a replica. (Amended 2026-12-13, A MEASURED SIZE CAN BE DECLARED.) Lead decision
+    2026-12-13, open to the maintainer. A numeric size that was measured from the data is marked as measured
+    until a person declares one. Saving the form unchanged does not declare it; the column has a control,
+    and the column input a field, that declares the measured size as it stands. A table that must be replicated
+    holds a measured column at the measured size, and its summary says a later value with more decimals
+    is rounded; a measured size is enough for a key column, because the copy holds it as a decimal. A column
+    over a PostgreSQL domain registers as the domain''s base type. (Amended 2026-12-31 by the maintainer,
+    NEVER ALSO KEEPS THE TABLE OUT OF THE HOT CACHE AND BEHIND NO VIEW.) Replicate = Never (-1), set on
+    the table or inherited from its source, also means: the table is never kept in the hot cache, so hot:
+    true together with Never is a contradiction and is refused with both settings named; and no materialized
+    view is swapped in for a statement that reads the table. The view is still built, and still answers
+    when it is queried by its name. Two things do not change: a table the engine can reach only through
+    a replica is still replicated, and the response cache stays opt-in, blocked by a Cache TTL of 0. This
+    takes the place of REQ-2206 (volatile tables); its rule that a fresh replica is landed before every
+    read is dropped on purpose.'
   use_case: Concentrates the real complexity of federation — strategy selection, residency, reload scheduling,
     and invalidation — in one stateful federate() operation, so any datasource (RDBMS, files, NoSQL, APIs)
     joins the engine's surface by the best available strategy with predictable freshness, independent
@@ -25576,6 +25614,7 @@
   - REQ-825
   - REQ-827
   - REQ-830
+  - REQ-2206
   docs:
   - admin-graphql.md
   - arch/vectors.md
@@ -74074,7 +74113,7 @@
   priority: SHOULD
   type: structural
   target: 2026-Q4
-  description: 'Regions: separate clusters on one shared model. A deployment may run more than one Provisa cluster off a single model store (REQ-1919). The model -- every source, table, relationship, role, rule, view, freshness setting and limit -- is declared once and is the same for every cluster, so definitions cannot diverge between regions. Everything else belongs to a cluster. Each cluster is in one region and has its own nodes (REQ-1916), its own engine, its own storage for replicas and materialized views, its own cache, its own state store (REQ-1920), its own record, and its own address. A node is started for one cluster and region. Clients connect to a region by its address. What a reader may see is decided by the model''s rules on the reader''s attributes, the same in every region; where the work is done and where anything is kept is decided by the cluster the reader connected to. A reader in a country who connects to that country''s address is served by nodes, an engine, storage and a cache that are all in the country; a reader elsewhere is served by another cluster and receives what the rules allow. Reach is not what separates regions. Every source of every region, and every region''s stores, are declared in the one model, so any node can reach any of them; the rules say what it may do with them. The row and column rules decide what a reader gets, and a table''s region decides where whole-table copies of it are built (REQ-1921). So a table that names a region is served to readers in other regions from that region''s replica, read in place under the reader''s rules. What is per cluster is the work and what it leaves: each cluster builds and refreshes only its own replicas and views, writes only its own cache, state store and record, which stay in its region, and applies the limits on background work (REQ-1915) to itself. A change to the model reaches every cluster by the same stamp (REQ-1914); each cluster then converges on its own. [SUPERSEDED by REQ-1922 amendment, 2026-10-03 -- the platform declares the physical regions; each org''s model selects the regions it uses and declares its own stores in each. Kept here for history; do not implement against it.] The model declares the regions and, for each, its engine, storage, cache and address, and may declare for a source or table which region is its home (REQ-1921). [END SUPERSEDED BLOCK] A cluster that cannot reach the model store keeps serving the model it last loaded and reports that it is behind. A deployment with one cluster is the ordinary case and needs none of this declared. (Amended 2026-10-02, REGION FLAG) A node is launched in a region by a command line flag, beside its mode (REQ-1916). A node started with no region belongs to the deployment''s single cluster. The additions to the model are few: the list of regions with each one''s engine, storage, cache, state store, record and address, and an optional region on a source or table that says where whole-table copies of it are allowed (REQ-1921). (Amended 2026-10-02, HOW LITTLE CHANGES) A node does what it does today. It is launched in a region and reads from the one model which engine, replica and view storage, cache, state store and record belong to that region; from then on it addresses them exactly as a node in a deployment with a single cluster does, and no address gains a region. The changes are these and no others. To the model: the list of regions, each with its stores and its address, and an optional region on a source or table. To the run time: two rules. One, an identity processing within a node carries the node''s region as its region attribute, so a build such as a materialized view''s is governed for the region it is built in (REQ-1921). Two, a table that names a region is replicated only by that region''s nodes, and a node of another region reads that replica in the named region''s storage, which it finds from the model. (Amended 2026-10-03, A NODE MUST NAME ITS REGION, AND STATE IS PER REGION FROM THE FIRST VERSION:) A node started without `--region` while the model declares regions refuses to start and prints the regions available. The per-region split of the state store and the record is part of the first version: in a region the model store holds the connection to the shared model database and `tenant_db` is the region''s own database, and model reads that bypass the model store move into it. (Amended 2026-10-03, AN ORG IS A COLLECTION OF REGIONS:) The platform declares the physical regions its nodes run in (for example eu and us), and a node is started with `--region` naming one of them. [SUPERSEDED by REQ-1922, 2026-11-05 -- the platform admin grants regions to an org and assigns its stores; the org admin sees them read-only. Kept here for history; do not implement against it.] Each org''s model selects which platform regions the org uses and declares the org''s own stores in each: engine, replica and view storage, cache, state store, record and address. [END SUPERSEDED BLOCK] A node started in a region serves that region of every org that uses it. An org that does not use the region is not served by that node, and a request for it there is refused with an error naming the org and the region. Each org has one model store, shared by all its regions; its state store and its record are per org and region. The rule that a node started without `--region` refuses to start and prints the regions available applies when the platform declares regions, and the regions printed are the platform''s. The region of a table or a source must be one of its org''s selected regions; any other is refused when the object is saved and when a configuration is loaded, with an error naming the org''s regions. (Amended 2026-10-03, WITH NO REGIONS DECLARED THERE IS ONE IMPLICIT REGION, AND NO USER SEES IT:) When the platform declares no regions there is one implicit region, held as an internal default value, as a single-tenant install has one implicit org. Region is then not a concept anywhere a user sees: the admin UI shows no region field, column, badge or setting; a node needs no `--region` flag; a source or table carries no region, and a configuration that sets one is refused with an error saying the platform declares no regions; and the record''s visible columns carry no region. Every per-region store is simply the org''s store. The UI shows regions only when the platform declares them. This implicit region is a default this requirement mandates, not a fallback. (Amended 2026-10-04, THE ADMIN LISTS ARE FILTERED BY REGION:) Every admin list of objects that can name a region -- sources, tables, materialized views, replica status and hot tables -- has one region selector, the same on every page. It starts at the region the operator is connected to, which shows the objects homed in that region together with the objects that name no region, since both are built or served there; the other choices are all regions, no region, and each other region of the org by name. The list says how many objects the selection hides, so nothing appears to be missing, and a search by name finds an object in any region and labels it with its region. Each row shows the object''s region. The selection is remembered for the viewer. Like every region control, the selector is absent when the platform declares no regions. (Amended 2026-10-04, REGIONS MAY SHARE A DATABASE INSTANCE:) Every object a region keeps in a store carries the region in its name -- the schemas of its state, record, replicas and materialized views, and the key prefix of its cache -- so the stores of two or more regions may be one database instance, one Redis or one object-store bucket without colliding, as readily as separate ones. Which instance a region''s store is remains the org''s declaration; nothing about the names depends on it. The one implicit region keeps the names it has today. (Amended 2026-10-14, EVERY VIEW BUILD IS GOVERNED, REGIONS OR NOT:) The build of a materialized view -- SQL-defined or a join pattern -- is governed as the organisation''s administrator through the one query pipeline whether or not the platform declares regions; with none declared the administrator''s region attribute is the one implicit region. The view''s definition is read as a direct statement reads it, so every table it reads is read the same way -- a search table under its arguments among them -- and no build runs the view''s precompiled physical SQL straight on the engine. A materialized view keeps its reference through governance, its stored rows put in after, only while its build is fresh and the reader sees it whole; otherwise it is expanded into the statement as its own SQL and governed with it. (Amended 2026-11-05, REGIONS ARE EDITED IN THE UI:) Regions have two UI surfaces. The platform''s regions [SUPERSEDED by REQ-1922, 2026-11-05 -- a platform region no longer has an address. Kept here for history; do not implement against it.] (each an id and its node''s address) [END SUPERSEDED BLOCK] are edited by the platform admin on a Platform page and take effect on restart, since a node reads them before it opens any store. [SUPERSEDED by REQ-1922, 2026-11-05 -- the platform admin grants regions to an org and assigns its stores; the org admin sees them read-only. Kept here for history; do not implement against it.] An org''s stores and regions (each region''s engine, replicas, views, cache, state and record stores) are edited by the org admin on Admin > Regions, validated as the config is (validate_regions), a refusal naming the field. [END SUPERSEDED BLOCK] (Amended 2026-11-05, THE PLATFORM PAGE IS READ-ONLY IN A SANDBOX:) In a demo sandbox the visitor can open the Platform page''s regions read-only, with a note that it is shown to explain regions and cannot be changed there; nothing on it can be edited or saved from a sandbox. (Amended 2026-11-05, A PLATFORM REGION IS AN ID AND ITS DATA ADDRESSES:) A platform region is declared logically by its id, with the data addresses (REQ-1916) the UI sends that region''s data calls to when a load balancer, a pool or a single node is in front; with none declared the UI is offered the region''s registered nodes. A platform region has no other address: the address field is removed, and a refusal that lists the platform''s regions lists their ids. (Amended 2026-11-05, THE FEDERATION PAGE HAS A TAB PER REGION:) When the org uses regions, Admin > Federation shows one tab per region, each the same engine form editing that region''s engine store (the store Admin > Regions names as the region''s engine). With no regions the page has no tabs and edits the one engine as before. (Amended 2026-11-05, THE PLATFORM GRANTS REGIONS AND ASSIGNS STORES:) Which regions an org uses is the platform''s decision: the platform admin grants regions to an org and assigns the org''s stores in each granted region (engine, replicas, views, cache, state, record), on the Platform page, validated as the config is (validate_regions), a refusal naming the field. The platform declares a default grant that every new organization receives, so a self-serve org starts with a working region. The org admin sees its regions and their stores read-only on Admin > Regions, and within its granted regions decides where its tables and sources live, the residency grants on its roles, and the default region for new objects. A platform region carries a description and one or more purposes: residency (data must stay in a jurisdiction), workload (separates a workload), latency (placed near users or sources), resilience (a failover or recovery location), and dedicated (infrastructure reserved for one organization, for its own sovereignty over it); both are shown wherever the region is listed. (Amended 2026-11-05, PURPOSES EXPLAIN, THEY DO NOT ACT:) A region''s purposes are explanatory: they change no routing, policy or validation. They teach why regions exist and help an organization think about how to use the regions it is granted. Each purpose shows a one-line explanation wherever regions are listed (the Platform page and Admin > Regions), and the GDPR demo''s tour (REQ-2035) points at its EU region''s residency purpose before the residency queries. (Amended 2026-11-05, A REGION''S FEDERATION TAB IS ITS ENGINE STORE:) Each region''s tab on Admin > Federation shows and edits that region''s engine store as the platform assigned it to the organization: its engine kind and its URL exactly as entered, saved through the platform''s per-organization grant, by the platform admin. No per-kind engine form maps fields into a URL. (Amended 2026-12-27, maintainer: a materialized view is judged only as itself.) A materialized view is governed by its own domain, column visibility, masks and row rules; the rights on its sources do not apply to its readers, so a reader without a source''s domain reads the view when the view''s own rules allow it. When the view is created, each column starts with the masks and the role restrictions (hidden columns) of the source column it comes from, saved as the view''s own: the owner may change them, and later changes at a source do not follow. A column fed by several sources is masked for a role if any of them is, completely where their masks differ. Only role restrictions are copied: not the reach of a source''s domain, and not row rules. The domain filter (REQ-2253) judges the view, not its sources. The view is always read from its stored rows: an old build is served as it is, and one never built follows the existing option for views not yet built (an empty result when that option is set, otherwise refused, saying so). Plain views are unchanged, and views that already exist are not converted. This supersedes, for materialized views, the earlier rule here that a view the reader does not see whole, or whose build is not fresh, is expanded and governed by its inputs. (Amended 2026-12-28, maintainer: existing materialized views keep the old rules.) A materialized view that existed before it could have rules of its own stays judged by its sources until it is re-created; nothing is copied onto it and no migration converts it. A view declared in a config file is created when the config is loaded. (Amended 2026-12-29, maintainer: AN MV IS SEVERED FROM ITS CONTRIBUTORS'' RULES.) "an mv is severed from its contributors rules; we copy some over as a convenience". A materialized view has its own rules and only those. The copy made when it is created is a convenience to its owner, a starting point to edit, and no guarantee: nothing works out what the view''s query, its rows or its row count could give away, nothing is closed when the query changes, nothing is copied again onto a column whose sources did not change, and no later change at a source is followed. A mask the view states itself stands over the copied one. A materialized view is joined along its own relationships, not those of the tables its columns come from, as REQ-603 says of a registered view. (Amended 2026-12-29, maintainer in the bugs session, A COLUMN THAT GAINS A SOURCE: "if you modify it the contributing rules are unioned with the surviving original rules", limited to columns whose sources changed.) When a materialized view''s definition changes so that an existing column is also fed by another source column, that source''s masks and role restrictions are added once to the column''s own, combined as at creation. The owner may change them afterwards, later changes at the source do not follow, and a column whose sources did not change is left as its owner made it. (Amended 2026-12-30, maintainer: "yes") EMBEDDED CLICKHOUSE COUNTS THE ORGANIZATION''S OWN REGIONS: an organization on an embedded ClickHouse engine is refused when it selects a second region itself, and no longer because the platform declares one. The region a move of the materialized store goes to (REQ-2524) is not counted while the move runs. This holds for every organization at all times.'
+  description: 'Regions: separate clusters on one shared model. A deployment may run more than one Provisa cluster off a single model store (REQ-1919). The model -- every source, table, relationship, role, rule, view, freshness setting and limit -- is declared once and is the same for every cluster, so definitions cannot diverge between regions. Everything else belongs to a cluster. Each cluster is in one region and has its own nodes (REQ-1916), its own engine, its own storage for replicas and materialized views, its own cache, its own state store (REQ-1920), its own record, and its own address. A node is started for one cluster and region. Clients connect to a region by its address. What a reader may see is decided by the model''s rules on the reader''s attributes, the same in every region; where the work is done and where anything is kept is decided by the cluster the reader connected to. A reader in a country who connects to that country''s address is served by nodes, an engine, storage and a cache that are all in the country; a reader elsewhere is served by another cluster and receives what the rules allow. Reach is not what separates regions. Every source of every region, and every region''s stores, are declared in the one model, so any node can reach any of them; the rules say what it may do with them. The row and column rules decide what a reader gets, and a table''s region decides where whole-table copies of it are built (REQ-1921). So a table that names a region is served to readers in other regions from that region''s replica, read in place under the reader''s rules. What is per cluster is the work and what it leaves: each cluster builds and refreshes only its own replicas and views, writes only its own cache, state store and record, which stay in its region, and applies the limits on background work (REQ-1915) to itself. A change to the model reaches every cluster by the same stamp (REQ-1914); each cluster then converges on its own. [SUPERSEDED by REQ-1922 amendment, 2026-10-03 -- the platform declares the physical regions; each org''s model selects the regions it uses and declares its own stores in each. Kept here for history; do not implement against it.] The model declares the regions and, for each, its engine, storage, cache and address, and may declare for a source or table which region is its home (REQ-1921). [END SUPERSEDED BLOCK] A cluster that cannot reach the model store keeps serving the model it last loaded and reports that it is behind. A deployment with one cluster is the ordinary case and needs none of this declared. (Amended 2026-10-02, REGION FLAG) A node is launched in a region by a command line flag, beside its mode (REQ-1916). A node started with no region belongs to the deployment''s single cluster. The additions to the model are few: the list of regions with each one''s engine, storage, cache, state store, record and address, and an optional region on a source or table that says where whole-table copies of it are allowed (REQ-1921). (Amended 2026-10-02, HOW LITTLE CHANGES) A node does what it does today. It is launched in a region and reads from the one model which engine, replica and view storage, cache, state store and record belong to that region; from then on it addresses them exactly as a node in a deployment with a single cluster does, and no address gains a region. The changes are these and no others. To the model: the list of regions, each with its stores and its address, and an optional region on a source or table. To the run time: two rules. One, an identity processing within a node carries the node''s region as its region attribute, so a build such as a materialized view''s is governed for the region it is built in (REQ-1921). Two, a table that names a region is replicated only by that region''s nodes, and a node of another region reads that replica in the named region''s storage, which it finds from the model. (Amended 2026-10-03, A NODE MUST NAME ITS REGION, AND STATE IS PER REGION FROM THE FIRST VERSION:) A node started without `--region` while the model declares regions refuses to start and prints the regions available. The per-region split of the state store and the record is part of the first version: in a region the model store holds the connection to the shared model database and `tenant_db` is the region''s own database, and model reads that bypass the model store move into it. (Amended 2026-10-03, AN ORG IS A COLLECTION OF REGIONS:) The platform declares the physical regions its nodes run in (for example eu and us), and a node is started with `--region` naming one of them. [SUPERSEDED by REQ-1922, 2026-11-05 -- the platform admin grants regions to an org and assigns its stores; the org admin sees them read-only. Kept here for history; do not implement against it.] Each org''s model selects which platform regions the org uses and declares the org''s own stores in each: engine, replica and view storage, cache, state store, record and address. [END SUPERSEDED BLOCK] A node started in a region serves that region of every org that uses it. An org that does not use the region is not served by that node, and a request for it there is refused with an error naming the org and the region. Each org has one model store, shared by all its regions; its state store and its record are per org and region. The rule that a node started without `--region` refuses to start and prints the regions available applies when the platform declares regions, and the regions printed are the platform''s. The region of a table or a source must be one of its org''s selected regions; any other is refused when the object is saved and when a configuration is loaded, with an error naming the org''s regions. (Amended 2026-10-03, WITH NO REGIONS DECLARED THERE IS ONE IMPLICIT REGION, AND NO USER SEES IT:) When the platform declares no regions there is one implicit region, held as an internal default value, as a single-tenant install has one implicit org. Region is then not a concept anywhere a user sees: the admin UI shows no region field, column, badge or setting; a node needs no `--region` flag; a source or table carries no region, and a configuration that sets one is refused with an error saying the platform declares no regions; and the record''s visible columns carry no region. Every per-region store is simply the org''s store. The UI shows regions only when the platform declares them. This implicit region is a default this requirement mandates, not a fallback. (Amended 2026-10-04, THE ADMIN LISTS ARE FILTERED BY REGION:) Every admin list of objects that can name a region -- sources, tables, materialized views, replica status and hot tables -- has one region selector, the same on every page. It starts at the region the operator is connected to, which shows the objects homed in that region together with the objects that name no region, since both are built or served there; the other choices are all regions, no region, and each other region of the org by name. The list says how many objects the selection hides, so nothing appears to be missing, and a search by name finds an object in any region and labels it with its region. Each row shows the object''s region. The selection is remembered for the viewer. Like every region control, the selector is absent when the platform declares no regions. (Amended 2026-10-04, REGIONS MAY SHARE A DATABASE INSTANCE:) Every object a region keeps in a store carries the region in its name -- the schemas of its state, record, replicas and materialized views, and the key prefix of its cache -- so the stores of two or more regions may be one database instance, one Redis or one object-store bucket without colliding, as readily as separate ones. Which instance a region''s store is remains the org''s declaration; nothing about the names depends on it. The one implicit region keeps the names it has today. (Amended 2026-10-14, EVERY VIEW BUILD IS GOVERNED, REGIONS OR NOT:) The build of a materialized view -- SQL-defined or a join pattern -- is governed as the organisation''s administrator through the one query pipeline whether or not the platform declares regions; with none declared the administrator''s region attribute is the one implicit region. The view''s definition is read as a direct statement reads it, so every table it reads is read the same way -- a search table under its arguments among them -- and no build runs the view''s precompiled physical SQL straight on the engine. A materialized view keeps its reference through governance, its stored rows put in after, only while its build is fresh and the reader sees it whole; otherwise it is expanded into the statement as its own SQL and governed with it. (Amended 2026-11-05, REGIONS ARE EDITED IN THE UI:) Regions have two UI surfaces. The platform''s regions [SUPERSEDED by REQ-1922, 2026-11-05 -- a platform region no longer has an address. Kept here for history; do not implement against it.] (each an id and its node''s address) [END SUPERSEDED BLOCK] are edited by the platform admin on a Platform page and take effect on restart, since a node reads them before it opens any store. [SUPERSEDED by REQ-1922, 2026-11-05 -- the platform admin grants regions to an org and assigns its stores; the org admin sees them read-only. Kept here for history; do not implement against it.] An org''s stores and regions (each region''s engine, replicas, views, cache, state and record stores) are edited by the org admin on Admin > Regions, validated as the config is (validate_regions), a refusal naming the field. [END SUPERSEDED BLOCK] (Amended 2026-11-05, THE PLATFORM PAGE IS READ-ONLY IN A SANDBOX:) In a demo sandbox the visitor can open the Platform page''s regions read-only, with a note that it is shown to explain regions and cannot be changed there; nothing on it can be edited or saved from a sandbox. (Amended 2026-11-05, A PLATFORM REGION IS AN ID AND ITS DATA ADDRESSES:) A platform region is declared logically by its id, with the data addresses (REQ-1916) the UI sends that region''s data calls to when a load balancer, a pool or a single node is in front; with none declared the UI is offered the region''s registered nodes. A platform region has no other address: the address field is removed, and a refusal that lists the platform''s regions lists their ids. (Amended 2026-11-05, THE FEDERATION PAGE HAS A TAB PER REGION:) When the org uses regions, Admin > Federation shows one tab per region, each the same engine form editing that region''s engine store (the store Admin > Regions names as the region''s engine). With no regions the page has no tabs and edits the one engine as before. (Amended 2026-11-05, THE PLATFORM GRANTS REGIONS AND ASSIGNS STORES:) Which regions an org uses is the platform''s decision: the platform admin grants regions to an org and assigns the org''s stores in each granted region (engine, replicas, views, cache, state, record), on the Platform page, validated as the config is (validate_regions), a refusal naming the field. The platform declares a default grant that every new organization receives, so a self-serve org starts with a working region. The org admin sees its regions and their stores read-only on Admin > Regions, and within its granted regions decides where its tables and sources live, the residency grants on its roles, and the default region for new objects. A platform region carries a description and one or more purposes: residency (data must stay in a jurisdiction), workload (separates a workload), latency (placed near users or sources), resilience (a failover or recovery location), and dedicated (infrastructure reserved for one organization, for its own sovereignty over it); both are shown wherever the region is listed. (Amended 2026-11-05, PURPOSES EXPLAIN, THEY DO NOT ACT:) A region''s purposes are explanatory: they change no routing, policy or validation. They teach why regions exist and help an organization think about how to use the regions it is granted. Each purpose shows a one-line explanation wherever regions are listed (the Platform page and Admin > Regions), and the GDPR demo''s tour (REQ-2035) points at its EU region''s residency purpose before the residency queries. (Amended 2026-11-05, A REGION''S FEDERATION TAB IS ITS ENGINE STORE:) Each region''s tab on Admin > Federation shows and edits that region''s engine store as the platform assigned it to the organization: its engine kind and its URL exactly as entered, saved through the platform''s per-organization grant, by the platform admin. No per-kind engine form maps fields into a URL. (Amended 2026-12-27, maintainer: a materialized view is judged only as itself.) A materialized view is governed by its own domain, column visibility, masks and row rules; the rights on its sources do not apply to its readers, so a reader without a source''s domain reads the view when the view''s own rules allow it. When the view is created, each column starts with the masks and the role restrictions (hidden columns) of the source column it comes from, saved as the view''s own: the owner may change them, and later changes at a source do not follow. A column fed by several sources is masked for a role if any of them is, completely where their masks differ. Only role restrictions are copied: not the reach of a source''s domain, and not row rules. The domain filter (REQ-2253) judges the view, not its sources. The view is always read from its stored rows: an old build is served as it is, and one never built follows the existing option for views not yet built (an empty result when that option is set, otherwise refused, saying so). Plain views are unchanged, and views that already exist are not converted. This supersedes, for materialized views, the earlier rule here that a view the reader does not see whole, or whose build is not fresh, is expanded and governed by its inputs. (Amended 2026-12-28, maintainer: existing materialized views keep the old rules.) A materialized view that existed before it could have rules of its own stays judged by its sources until it is re-created; nothing is copied onto it and no migration converts it. A view declared in a config file is created when the config is loaded. (Amended 2026-12-29, maintainer: AN MV IS SEVERED FROM ITS CONTRIBUTORS'' RULES.) "an mv is severed from its contributors rules; we copy some over as a convenience". A materialized view has its own rules and only those. The copy made when it is created is a convenience to its owner, a starting point to edit, and no guarantee: nothing works out what the view''s query, its rows or its row count could give away, nothing is closed when the query changes, nothing is copied again onto a column whose sources did not change, and no later change at a source is followed. A mask the view states itself stands over the copied one. A materialized view is joined along its own relationships, not those of the tables its columns come from, as REQ-603 says of a registered view. (Amended 2026-12-29, maintainer in the bugs session, A COLUMN THAT GAINS A SOURCE: "if you modify it the contributing rules are unioned with the surviving original rules", limited to columns whose sources changed.) When a materialized view''s definition changes so that an existing column is also fed by another source column, that source''s masks and role restrictions are added once to the column''s own, combined as at creation. The owner may change them afterwards, later changes at the source do not follow, and a column whose sources did not change is left as its owner made it. (Amended 2026-12-30, maintainer: "yes") EMBEDDED CLICKHOUSE COUNTS THE ORGANIZATION''S OWN REGIONS: an organization on an embedded ClickHouse engine is refused when it selects a second region itself, and no longer because the platform declares one. The region a move of the materialized store goes to (REQ-2524) is not counted while the move runs. This holds for every organization at all times. (Amended 2026-12-31, lead:) A materialized view that a configuration file places in a region keeps the readers the file names for its columns: the role restrictions of its sources are not taken from them. The sources'' masks are still copied at its creation, and a source key that cannot be masked stays hidden from the roles that may not read it. A view saved in the admin starts with its sources'' role restrictions as before, since its region may only be the one its author is connected to. (Amended 2026-12-31, maintainer: A COPY MADE FOR SPEED KEEPS FOLLOWING ITS SOURCES'' RULES.) The copies kept only to make reads faster (REQ-199), and those made because a relationship is materialized, have no rules of their own: every read of one is judged by the rules its sources have at that time, a later change at a source included. Nobody chose to release that data, so none of what is said above of a materialized view being severed from its sources applies to them, and making one asks for no materialize_view right.'
   use_case: A regulated enterprise needs some data processed and kept inside a country, with the rest of the estate readable from anywhere, under one set of definitions. Two independent deployments would each need their own definitions, which could diverge. Two clusters on one shared model give each region its own engine, storage and cache while the governance is declared once.
   related_reqs:
   - REQ-1919
@@ -75308,11 +75347,11 @@
   - tests/unit/test_names_resolution.py
   since: 2026-11
   scenario: 'Given a registered table whose names table entry gives its SQL name, Cypher label and GraphQL root field, including an alias
-  
+
     When a query names it in SQL, Cypher or GraphQL
-  
+
     Then each resolves to the same table through the names table, in that language''s form under the active naming convention
-  
+
     '
   group: 3. Source Registration & Data Modeling
   category: Naming Convention
@@ -91253,7 +91292,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     Then pytest tests/unit and the UI unit tests run with no further setup'
 - id: REQ-2206
   value: A table whose data changes often is never answered from any copy, by declaring it once.
-  status: accepted
+  status: superseded
+  superseded_by: REQ-826
   target: 2026-Q4
   group: 6. Execution, Routing, Caching & Performance
   category: Freshness Module
@@ -91281,7 +91321,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     Then each answer shows the source''s current row, none is answered from the hot cache, the response
     cache or the view'
 - id: REQ-2207
-  value: Any user keeps their own reports and can have them emailed on a schedule or when their data changes.
+  value: Any user can have a favorite query, view or report emailed on a schedule or when its data changes.
   status: accepted
   target: 2026-Q4
   group: 5. Query Languages, Compilation & Operations
@@ -91289,57 +91329,82 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: observability-operational-views
   priority: SHOULD
   type: behavioral
-  description: 'Maintainer 2026-11-05: My Reports. Any user saves a query, with a name, from the SQL page
-    to My Reports (under Admin, beside Reports), and comes back to it there. A saved report belongs to its
-    owner alone; it is not a view in the model and is not in the catalog. Opening it runs it through the
-    one query pipeline as the person opening it, with their current grants. A steward can promote one to
-    a standard report (REQ-1386), which makes it a governed ops-domain view. A saved report can be emailed
-    to a list of email addresses the owner gives when setting it up. What sends it is either a cadence (daily,
-    weekly, or a cron expression) or a trigger: a change to a table the report reads, detected by the existing
-    change and subscription providers (CDC, watermark polling, a finished replica build). Either can carry
-    a condition: always (the default), only when the result has rows, or only when the result differs from
-    the last send (a hash of the last result is kept, not its rows). Sends are at least a minimum interval
-    apart, set on the schedule; changes inside it are coalesced into one send. The owner chooses the attachment
-    type: none, CSV or XLSX. With none, the email carries a link to the report and its row count, [SUPERSEDED
-    by REQ-2207, 2026-11-05 -- every recipient, link or attachment, must match the one pattern; unset means
-    no restriction. Kept here for history; do not implement against it.] any address may be on the list,
-    and a recipient [END SUPERSEDED BLOCK] opens it with their own credentials and grants. With CSV or XLSX,
-    the report runs once as its owner when it fires and the rows are attached, masks applied as for any
-    read; the owner answers for sending what they can see, and the form says so when an attachment type
-    is chosen. [SUPERSEDED by REQ-2207, 2026-11-05 -- every recipient, link or attachment, must match the
-    one pattern; unset means no restriction. Kept here for history; do not implement against it.] Every
-    recipient of an attachment must match the organization''s allowed attachment recipients pattern, a regular
-    expression in the org config (set by an org admin, with its UI on the org settings page), matched case-insensitively
+  description: '[SUPERSEDED by REQ-2207 amendment, 2026-12-31 -- only emailing a favorite remains; My Reports
+    and promotion are dropped. Kept here for history; do not implement against it.] Maintainer 2026-11-05:
+    My Reports. Any user saves a query, with a name, from the SQL page to My Reports (under Admin, beside
+    Reports), and comes back to it there. A saved report belongs to its owner alone; it is not a view in
+    the model and is not in the catalog. Opening it runs it through the one query pipeline as the person
+    opening it, with their current grants. A steward can promote one to a standard report (REQ-1386), which
+    makes it a governed ops-domain view. A saved report can be emailed to a list of email addresses the
+    owner gives when setting it up. What sends it is either a cadence (daily, weekly, or a cron expression)
+    or a trigger: a change to a table the report reads, detected by the existing change and subscription
+    providers (CDC, watermark polling, a finished replica build). Either can carry a condition: always (the
+    default), only when the result has rows, or only when the result differs from the last send (a hash
+    of the last result is kept, not its rows). Sends are at least a minimum interval apart, set on the schedule;
+    changes inside it are coalesced into one send. The owner chooses the attachment type: none, CSV or XLSX.
+    With none, the email carries a link to the report and its row count, any address may be on the list,
+    and a recipient opens it with their own credentials and grants. With CSV or XLSX, the report runs once
+    as its owner when it fires and the rows are attached, masks applied as for any read; the owner answers
+    for sending what they can see, and the form says so when an attachment type is chosen. Every recipient
+    of an attachment must match the organization''s allowed attachment recipients pattern, a regular expression
+    in the org config (set by an org admin, with its UI on the org settings page), matched case-insensitively
     against the whole address; an invalid pattern is refused when saved. With no pattern set, no attachment
-    is sent: only link sends work until an admin sets one. [END SUPERSEDED BLOCK] A non-matching address
-    is refused by name when the schedule is saved, and checked again at every send; a schedule that no longer
-    passes, or whose owner has lost a grant it reads or left the organization, is paused and its owner told
-    why. An attachment holds at most a set number of rows; past that the email says it was cut and links
-    to the full result. Every email carries a one-click unsubscribe that removes that address from the schedule
-    and tells the owner. Every send is recorded in the audit log: who, which report, what fired it, the
-    recipients, the attachment type and the row count. (Amended 2026-11-05, ONE RECIPIENT RULE:) Every recipient
-    address of a sent report, whatever the attachment type, must match the organization''s allowed recipients
-    pattern: a regular expression in the org config, set by an org admin with its UI on the org settings
-    page, matched case-insensitively against the whole address, an invalid pattern refused when saved. With
-    no pattern set, any address may be sent to. A non-matching address is refused by name when the schedule
-    is saved and checked again at every send. Mail goes through the configured mail provider (SMTP, Resend
-    or another, REQ-1576).'
-  scenario: 'Given an organization whose allowed attachment recipients pattern is .*@acme\.com
+    is sent: only link sends work until an admin sets one. A non-matching address is refused by name when
+    the schedule is saved, and checked again at every send; a schedule that no longer passes, or whose owner
+    has lost a grant it reads or left the organization, is paused and its owner told why. An attachment
+    holds at most a set number of rows; past that the email says it was cut and links to the full result.
+    Every email carries a one-click unsubscribe that removes that address from the schedule and tells the
+    owner. Every send is recorded in the audit log: who, which report, what fired it, the recipients, the
+    attachment type and the row count. (Amended 2026-11-05, ONE RECIPIENT RULE:) Every recipient address
+    of a sent report, whatever the attachment type, must match the organization''s allowed recipients pattern:
+    a regular expression in the org config, set by an org admin with its UI on the org settings page, matched
+    case-insensitively against the whole address, an invalid pattern refused when saved. With no pattern
+    set, any address may be sent to. A non-matching address is refused by name when the schedule is saved
+    and checked again at every send. Mail goes through the configured mail provider (SMTP, Resend or another,
+    REQ-1576). [END SUPERSEDED BLOCK] (Amended 2026-12-31 by the maintainer, EMAILED REPORTS ONLY.) A person
+    can have a favorite query, view or report (REQ-2425) emailed. Saving a query and coming back to it is
+    Favorites, so there is no separate My Reports page, and a favorite is not promoted to a standard report.
+    It is sent on a cron schedule or when a table it reads changes, through the existing scheduled triggers
+    (scheduled_triggers); and always, only when the result has rows, or only when the result differs from
+    the last send (a hash of the last result is kept, not its rows). The email carries a link with the row
+    count, a CSV or an XLSX. It runs once as its owner, with their current grants, through the one query
+    pipeline, masks and row rules applied as for any read; whoever opens a link reads with their own grants.
+    As before: sends are at least a minimum interval apart, and changes inside it become one send; every
+    recipient address, whatever the email carries, must match the organization''s allowed recipients pattern
+    (a regular expression in the org config, set by an org admin on the org settings page, matched ignoring
+    case against the whole address, an invalid one refused when saved, none set meaning any address), checked
+    when the schedule is saved and at every send, and an address that does not match is refused by name;
+    an attachment holds at most a set number of rows, past which the email says it was cut and links to
+    the full result; every email carries a one-click unsubscribe that removes that address and tells the
+    owner; a schedule whose owner loses a grant it reads or leaves the organization, or that no longer passes
+    the pattern, is paused and its owner told why; and every send is in the audit log: who, which favorite,
+    what fired it, the recipients, what was attached and the row count. Mail goes through the configured
+    mail provider (REQ-1576).'
+  scenario: 'Given an organization whose allowed recipients pattern is .*@acme\.com
 
 
-    And a user who saves a query to My Reports and has it sent with a CSV attachment to two acme.com
-    addresses whenever its table changes and only when the result has rows
+    And a user who has a favorite query sent with a CSV attachment to two acme.com addresses whenever its
+    table changes and only when the result has rows
 
 
     When a row the query returns is written to that table
 
 
-    Then each address receives one email with the rows the owner can read attached, and the send is
-    in the audit log
+    Then each address receives one email with the rows the owner can read attached, and the send is in the
+    audit log
 
 
-    And a schedule naming an address outside acme.com with a CSV attachment is refused, naming the
-    address'
+    And a schedule naming an address outside acme.com is refused, naming the address
+
+
+    When the owner loses their grant on the table
+
+
+    Then the schedule is paused, nothing is sent and the owner is told why'
+  related_reqs:
+  - REQ-2425
+  - REQ-1386
+  - REQ-1576
 - id: REQ-2208
   value: Every security choice can cite the policy clause it implements, and a changed clause becomes a review item.
   status: complete
@@ -91536,8 +91601,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     Then the rule''s reference is flagged for review, showing both texts, and the rule is listed in the
     steward''s review queue'
 - id: REQ-2209
-  value: Security items and policy documents can be reviewed on a schedule, and each review is recorded as an attestation
-    in the words the reviewer agreed to.
+  value: Roles, row rules, masks, residency grants and policy tags can be reviewed on a calendar, and each
+    review is recorded in the words the reviewer agreed to.
   status: accepted
   target: 2026-Q4
   group: 1. Access Governance & Security
@@ -91545,28 +91610,30 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: roles-and-capabilities-platform-admins
   priority: SHOULD
   type: behavioral
-  description: 'Maintainer 2026-11-05: periodic review with recorded attestation. A role, a row rule, a
-    mask, a residency grant, and a reference library document or section can each carry an optional review
-    schedule (an interval such as 90 days). Two kinds of review exist: a definition review (is this item
-    still right) and a membership review of a role (should each holder still hold it, attested holder by
-    holder). Each schedule carries its attestation statement, the words the reviewer confirms; each kind
-    of item has a default statement the organization can edit, and a schedule may state its own. Attesting
-    is a capability (review_attestation), carried by default by the roles that own each kind of item (the
-    data steward for row rules, masks, residency grants and policy sections; the org admin for role definitions);
-    each schedule names the role whose holders review it, and a reviewer must hold that role and the capability,
-    so an organization can make a reviewer role that attests without being able to change what it reviews.
-    A membership review names who reviews whom, chosen per schedule: the role''s owner reviews all its holders
-    (the default); a reviewer role reviews the holders who also hold a population role, often a derived
-    role such as team__sales; or a governed SQL statement returns reviewer and holder pairs (for example
-    from an HR source of managers and their staff), run when the review falls due. Provisa keeps no reporting
-    structure of its own: a manager attests their staff through one of these, and still needs the attestation
-    capability. No one attests their own membership, and the last person to change an item cannot be its
-    only attester. When a review falls due, the reviewers are reminded by email through the configured mail
-    provider and by an item in the review queue, the same queue REQ-2208''s flagged policy references join.
-    The reviewer sees the exact statement, the item, and the policy sections it cites, and records an outcome
-    (still valid, changed, retire) with an optional comment. Each attestation records the statement text
-    as shown (not a reference to the current wording), who attested and when, a hash of the item''s definition
-    at that moment, the outcome and the comment, in the administrative trail, exportable. Whether an overdue
+  description: '[SUPERSEDED by REQ-2209 amendment, 2026-12-31 -- only reviews of definitions remain; membership
+    reviews, workflows, review rules and lapsing are dropped. Kept here for history; do not implement against
+    it.] Maintainer 2026-11-05: periodic review with recorded attestation. A role, a row rule, a mask, a
+    residency grant, and a reference library document or section can each carry an optional review schedule
+    (an interval such as 90 days). Two kinds of review exist: a definition review (is this item still right)
+    and a membership review of a role (should each holder still hold it, attested holder by holder). Each
+    schedule carries its attestation statement, the words the reviewer confirms; each kind of item has a
+    default statement the organization can edit, and a schedule may state its own. Attesting is a capability
+    (review_attestation), carried by default by the roles that own each kind of item (the data steward for
+    row rules, masks, residency grants and policy sections; the org admin for role definitions); each schedule
+    names the role whose holders review it, and a reviewer must hold that role and the capability, so an
+    organization can make a reviewer role that attests without being able to change what it reviews. A membership
+    review names who reviews whom, chosen per schedule: the role''s owner reviews all its holders (the default);
+    a reviewer role reviews the holders who also hold a population role, often a derived role such as team__sales;
+    or a governed SQL statement returns reviewer and holder pairs (for example from an HR source of managers
+    and their staff), run when the review falls due. Provisa keeps no reporting structure of its own: a
+    manager attests their staff through one of these, and still needs the attestation capability. No one
+    attests their own membership, and the last person to change an item cannot be its only attester. When
+    a review falls due, the reviewers are reminded by email through the configured mail provider and by
+    an item in the review queue, the same queue REQ-2208''s flagged policy references join. The reviewer
+    sees the exact statement, the item, and the policy sections it cites, and records an outcome (still
+    valid, changed, retire) with an optional comment. Each attestation records the statement text as shown
+    (not a reference to the current wording), who attested and when, a hash of the item''s definition at
+    that moment, the outcome and the comment, in the administrative trail, exportable. Whether an overdue
     review lapses is set per schedule: unset, an overdue item is flagged and escalated by email; set, it
     lapses, and a lapse never widens access: a lapsed membership removes that holder''s grant, a lapsed
     role is no longer held, a lapsed residency grant is withdrawn, and a lapsed row rule or mask leaves
@@ -91616,15 +91683,46 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     builder offers workflow templates (a single attester, the default; owner then steward; owner, steward
     then compliance). Each step''s event is emitted through the existing triggers and webhooks, and a step
     may be completed through the governed API, so a team can run its steps in its own tools; the outcome
-    is recorded the same way. There is no branching, no custom action and no escalation chain.'
-  scenario: 'Given a role with a 90-day membership review whose overdue reviews lapse, and a holder no one attests
+    is recorded the same way. There is no branching, no custom action and no escalation chain. [END SUPERSEDED
+    BLOCK] (Amended 2026-12-31 by the maintainer, REVIEWS OF DEFINITIONS ONLY.) A role, a row rule, a mask,
+    a residency grant or a policy tag (REQ-2208, REQ-858) can be reviewed on a calendar. Reviewing who holds
+    a role is REQ-2266, so there are no membership reviews here, no reviewer pairs and no lapsing of a membership.
+    The reviewer sees the item and the policy sections it cites, and records still valid, changed or retire.
+    The record keeps the statement as it was worded, who, when, the outcome, a comment and a hash of the
+    item''s definition, in the administrative trail. Overdue reviews are listed to the reviewer and on Admin
+    > Reports (REQ-1386), with each item''s history. Nothing lapses or is switched off, and nothing in the
+    model changes by itself: changed or retire is carried out through the normal model promotion. Attesting
+    is its own capability (review_attestation), carried by default by the roles that own each kind of item:
+    the data steward for row rules, masks, residency grants and policy tags, the org admin for roles. Each
+    item''s review names the role whose holders review it, and the last person to change an item cannot
+    be its only reviewer. An item with no calendar is never reviewed. The calendar is as before: monthly,
+    quarterly, semi-annual, annual, every two years, or a fixed list of dates, each a day of a month or
+    the nth or last weekday of one, a day the month does not have every year refused when it is set; it
+    follows the organization''s fiscal calendar where one is declared. A review of a policy tag is of the
+    tag, once per cycle, not of each object that carries it. Dropped: attestation workflows of several steps,
+    review rules that schedule items by themselves, and lapsing.'
+  scenario: 'Given a row rule that cites a policy section and is reviewed every quarter by the holders of
+    a reviewer role
 
 
-    When the review is 1 day overdue
+    When the review falls due and a reviewer who did not make the rule''s last change opens it
 
 
-    Then that holder no longer holds the role, the removal is in the administrative trail, and the role''s attestation
-    history shows the review with that holder unattested'
+    Then they see the rule and the section it cites, and record that it is still valid with a comment
+
+
+    And the record keeps the statement as worded, who, when, the outcome, the comment and a hash of the
+    rule
+
+
+    When the next review is overdue
+
+
+    Then it is listed to its reviewers and on Admin > Reports, and the rule goes on applying unchanged'
+  related_reqs:
+  - REQ-2266
+  - REQ-2208
+  - REQ-1386
 - id: REQ-2210
   value: A user can request access to data, and the request is approved, time-limited and recorded through a workflow
     over the access primitives that already exist.
@@ -94362,21 +94460,21 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
 - id: REQ-2261
   status: complete
   scenario: 'Given an org whose original environment is production and a new environment added as development
-  
+
     When an admin changes the new environment''s stage to preprod
-  
+
     Then the change is recorded in the audit log with the old and new stage
-  
+
     And no capability check changes for anyone in either environment
-  
+
     And query audit rows, the OpenLineage and catalog exports carry each environment''s stage
-  
+
     And the audit reports can be filtered and grouped by stage, and the environment switcher shows the stage beside each name
-  
+
     When a stage outside production, preprod, test and development is given
-  
+
     Then it is refused
-  
+
     '
   tests:
   - tests/unit/test_environment_stage.py
@@ -94525,21 +94623,21 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
 - id: REQ-2266
   status: complete
   scenario: 'Given an org with a domain whose owner is its domain steward, members granted roles in it, and a member holding a role only through an identity provider claim
-  
+
     When a review is started on demand, or its schedule comes due
-  
+
     Then it lists each grant in force with its entitlements and last use, grouped by domain, and the identity provider role read-only with its source
-  
+
     When the domain''s owner revokes a row with a reason
-  
+
     Then the revocation is recorded at once with who, when and why, and holds for new requests no later than 5 seconds after
-  
+
     And the owner cannot decide on their own access
-  
+
     When a scheduled review completes with a webhook URL and secret configured
-  
+
     Then the review is posted signed the way the offer hook signs, and a failed post is recorded on the review
-  
+
     '
   tests:
   - tests/unit/test_access_review.py
@@ -96697,7 +96795,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     Then only pairs sharing a block are compared, and a block past the size limit is reported, not compared whole'
 
 - id: REQ-2375
-  status: proposed
+  status: accepted
   target: 2027-Q1
   group: 3. Source Registration & Data Modeling
   category: Entity Resolution
@@ -96763,7 +96861,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   description: 'Maintainer 2026-12-04. A named demo, gleif, shows all of GLEIF (the global Legal Entity Identifier system) as a Cypher graph, asked through Polly. Its source is the existing govdata (AskAmerica) source type on its ref database, read live: no download, no landed replica and no refresh job, unlike the govdata demos that land their tables at build (REQ-2031); the tables stay federated against AskAmerica. Its tables are ref.current_gleif_entities (one node per LEI), ref.current_gleif_relationships and current_gleif_parents (PARENT_OF edges between LEIs), gleif_ownership_ancestry, org_entity_ultimate_parent and gleif_cik_mapping, with relationships registered so Cypher walks (parent)-[:PARENT_OF*]->(subsidiary). Its tour asks Polly (answers stored at bundle build, REQ-2012): how many entities and corporate families there are, which ultimate parents have the most subsidiaries, to draw one large family''s ownership tree, and which entities share an ultimate parent; plus a Cypher step that renders one family of a few hundred nodes, since the whole graph (about three million LEIs) cannot be drawn. (Amended 2026-12-06, maintainer: GLEIF IS LANDED, NOT READ LIVE) The gleif demo downloads its AskAmerica tables when its bundle is built and saves them as replicas that are never refreshed (replicate: -1, as the banking demo does); a visitor''s query reads the saved copy, not AskAmerica. This supersedes the live read above: read live, the family-graph walk could not answer within the request limit, because each hop re-read the whole entities table at AskAmerica. The AskAmerica key is needed when the bundle is built, not when the demo runs. (Amended 2026-12-06, maintainer, CORRECTS THE AMENDMENT ABOVE: THE SETTING AND THE SCOPE) The landed-once copy is cache_ttl: -1 with replicate: 0, as the audit demo does: each table lands once when the bundle is built, its replica is never stale, and AskAmerica is never contacted at run time. replicate: -1, named above, means never replicated and would keep the reads live; it is not used. The gleif demo does not carry the organisation crosswalk (no tour step reads it), and it lands the roll-up of each organisation to its ultimate parent only for rows that carry an LEI, so the bundle holds about 6M rows rather than 27M.'
   scenario: 'Given the gleif demo started from its template; When the tour''s Cypher step walks PARENT_OF from one ultimate parent; Then it returns that family''s subsidiaries read live from AskAmerica, with no replica of the GLEIF tables in the demo; And the Polly steps show their stored answers.'
 - id: REQ-2380
-  status: proposed
+  status: superseded
+  superseded_by: REQ-2515
   target: "2026-Q4"
   group: 5. Query Languages, Compilation & Operations
   category: Cypher
@@ -99917,7 +100016,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2468
   - REQ-2473
 - id: REQ-2515
-  status: proposed
+  status: accepted
   target: 2027-Q1
   group: 5. Query Languages, Compilation & Operations
   category: Cypher Query Frontend (Phase AU)
@@ -99959,6 +100058,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-351
   - REQ-1586
   - REQ-2135
+  - REQ-2380
 - id: REQ-2516
   status: accepted
   target: 2027-Q1
