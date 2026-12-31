@@ -10,11 +10,14 @@
 
 """REQ-788: every statement the engine runs asks of the files it reads, where the engine runs it
 (``federation.file_reads``): each terminal of ``EngineRuntime``, on DuckDB and PostgreSQL, for a
-file, a folder and a Parquet file replaced since the source's server was started."""
+file, a folder and a Parquet file replaced since the source's server was started. What reads a
+source's server past the terminals asks the same, just before it reads."""
 
 from __future__ import annotations
 
+import ast
 import inspect
+from pathlib import Path
 from types import SimpleNamespace
 
 import pyarrow as pa
@@ -392,3 +395,308 @@ async def test_what_reads_a_source_for_itself_is_refused_too(source, engine, wha
     source(what)
     with pytest.raises((BrotliParquetRefused, file_reads.TableReadOutsideSource)):
         await read(rt, "drop", table)
+
+
+# -- what reads a source's server past the terminals ------------------------------------------------
+
+#: What reaches a source's own server, or an attach of it, by the name it is called by.
+_REACHES = {
+    "ConnectorReplica",
+    "PgwireServerDriver",
+    "_attach_raw",
+    "_attached_alias",
+    "_endpoint_replica",
+    "_pg_connect",
+    "_read_information_schema",
+    "_served_by",
+    "attach_source",
+    "ensure_endpoint",
+    "ensure_endpoint_for_discovery",
+    "land_via_select",
+    "land_via_select_keys",
+    "listening_endpoint",
+    "load_through_server",
+    "sample_attached",
+}
+#: The same, by a name that is also a value's elsewhere: where it is called.
+_REACHES_CALLED = {"engine_endpoint"}
+#: And by a name other modules have for other things.
+_REACHES_IN = {"provisa/federation/pgwire_replica.py": {"_connect", "endpoint"}}
+
+_REPLICA = "provisa/federation/pgwire_replica.py"
+_DUCKDB = "provisa/federation/duckdb_runtime.py"
+
+#: Reads a table's rows, and so asks of its file: each is tested for it below.
+_READS_ROWS = {
+    (_REPLICA, "ConnectorReplica.load"),
+    (_REPLICA, "ConnectorReplica.load_keys"),
+    (_DUCKDB, "DuckDBFederationRuntime.sample"),
+}
+#: Reads the rows its caller asks for, on a server the caller has reached and asked of.
+_READS_FOR_ITS_CALLER = {(_REPLICA, "land_via_select"), (_REPLICA, "land_via_select_keys")}
+#: Reads the names and types of tables and columns, or nothing it answers with: no row.
+_READS_THE_CATALOG = {
+    (_REPLICA, "_prepare_catalog._ask"),
+    (_REPLICA, "_read_information_schema"),
+    (_REPLICA, "adapter_columns"),
+    (_REPLICA, "adapter_tables"),
+    (_REPLICA, "jira_fields"),
+    (_REPLICA, "jira_form_list"),
+    (_REPLICA, "servicenow_columns"),
+    (_REPLICA, "servicenow_table_list"),
+    (_REPLICA, "servicenow_transform_maps"),
+    (_DUCKDB, "DuckDBFederationRuntime.introspect_columns"),
+    (_DUCKDB, "DuckDBFederationRuntime.introspect_schemas"),
+    (_DUCKDB, "DuckDBFederationRuntime.introspect_tables"),
+    ("provisa/discovery/fk_introspect.py", "_constraint_driver"),
+    ("provisa/federation/clickhouse_runtime.py", "ClickHouseFederationRuntime.introspect_columns"),
+}
+#: Starts the server, attaches it or gives it to what reads it, and reads nothing itself. What
+#: is attached for the engine is read through its terminals.
+_READS_NOTHING = {
+    (_REPLICA, "ConnectorReplica.__init__"),
+    (_REPLICA, "_endpoint_replica"),
+    (_REPLICA, "_engine_endpoint"),
+    (_REPLICA, "await_serving"),
+    (_REPLICA, "ensure_endpoint"),
+    (_REPLICA, "ensure_endpoint_for_discovery"),
+    (_REPLICA, "listening_endpoint"),
+    (_REPLICA, "load_through_server"),
+    (_REPLICA, "make_pgwire_keyed_loader._load"),
+    (_REPLICA, "make_pgwire_loader._load"),
+    (_REPLICA, "refuse_files"),
+    (_REPLICA, "serve_for_build"),
+    (_REPLICA, "start_endpoint"),
+    (_REPLICA, "use_catalog_of"),
+    (_DUCKDB, "DuckDBFederationRuntime._attached_alias"),
+    (_DUCKDB, "DuckDBFederationRuntime._require_discovery_ready"),
+    (_DUCKDB, "DuckDBFederationRuntime.attach_source"),
+    ("provisa/discovery/text_sample.py", "_read_rows"),
+    ("provisa/events/source_loader.py", "_floored_server_loader"),
+    ("provisa/federation/clickhouse_connectors.py", "_ClickHousePgwireConnector.details"),
+    ("provisa/federation/connector_duckdb.py", "_DuckDBPgwireConnector.details"),
+    ("provisa/federation/connector_duckdb.py", "_PgPgwireConnector.details"),
+    ("provisa/federation/native_backend.py", "NativeEngineBackend._walk._attach_tbl"),
+    ("provisa/federation/runtime.py", "EngineRuntime.sample_attached"),
+    ("provisa/federation/trino_connectors.py", "TrinoPgwireAdapterConnector.details"),
+}
+#: Reaches the server of a type that is written through it, which a files source is not.
+_NOT_OF_FILES = {("provisa/api/data/pgwire_write.py", "ensure_write_pool")}
+
+
+def _reaching(source: str, names: set[str]) -> set[str]:
+    """The functions of ``source`` that name any of ``names``, called or handed on."""
+    found: set[str] = set()
+
+    def _walk(node: ast.AST, within: tuple[str, ...]) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                _walk(child, (*within, child.name))
+                continue
+            named = child.id if isinstance(child, ast.Name) else getattr(child, "attr", None)
+            called = isinstance(child, ast.Call) and getattr(child.func, "id", None)
+            if within and (named in names or called in _REACHES_CALLED):
+                found.add(".".join(within))
+            _walk(child, within)
+
+    # An annotation names a type and reaches nothing.
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            node.returns = None
+        elif isinstance(node, ast.arg):
+            node.annotation = None
+        elif isinstance(node, ast.AnnAssign):
+            node.annotation = ast.Constant(value=None)
+    _walk(tree, ())
+    return found
+
+
+def test_everything_that_reaches_a_sources_server_is_known_by_what_it_reads():
+    """A function added later that reaches one is added to one of the sets above; one that reads
+    rows to ``_READS_ROWS``, and so to what each is tested for."""
+    root = Path(pr.__file__).parents[2]
+    reaching = set()
+    for path in sorted((root / "provisa").rglob("*.py")):
+        module = path.relative_to(root).as_posix()
+        names = _REACHES | _REACHES_IN.get(module, set())
+        reaching |= {(module, name) for name in _reaching(path.read_text(), names)}
+    known = _READS_ROWS | _READS_FOR_ITS_CALLER | _READS_THE_CATALOG | _READS_NOTHING
+    known |= _NOT_OF_FILES
+    assert (reaching - known, known - reaching) == (set(), set())
+    assert set(_ROW_READERS) == {name for _module, name in _READS_ROWS}
+
+
+def test_a_types_server_that_is_written_through_is_not_a_files_sources():
+    from provisa.executor.writable import has_pgwire_server_write
+
+    assert not has_pgwire_server_write("files")
+
+
+class _Served:
+    """A source's server, its state on disk and what was sent to it."""
+
+    def __init__(self, source: Source, tmp_path, monkeypatch) -> None:
+        self.sent: list[str] = []
+        #: Run as the server is found to answer, or attached: after what is asked before that.
+        self.as_it_answers = lambda: None
+        monkeypatch.setattr(pr, "server_state_dir", lambda *_a: tmp_path / "state")
+        (tmp_path / "bundle" / "bin").mkdir(parents=True)
+        self.source = source
+        self.replica = pr.ConnectorReplica(
+            source,
+            resolver=SimpleNamespace(resolve=lambda _spec: tmp_path / "bundle"),  # type: ignore[arg-type]
+            spawn=lambda *_a, **_k: SimpleNamespace(
+                poll=lambda: None, terminate=lambda: None, pid=0
+            ),
+            health_check=self._answers,
+            port_is_free=lambda _port: True,
+            prepare_catalog=lambda *_a: None,
+            connect=self._connect,
+        )
+        self.running = True
+        monkeypatch.setattr(
+            pr,
+            "_served_by",
+            lambda sid: self.replica if self.running and sid == source.id else None,
+        )
+
+    def _answers(self, *_a) -> bool:
+        self.as_it_answers()
+        return True
+
+    async def _connect(self, *_a):
+        async def _fetch(statement, *_values, **_k):
+            self.sent.append(statement)
+            return [{"id": 1}]
+
+        async def _close():
+            return None
+
+        return SimpleNamespace(fetch=_fetch, close=_close)
+
+    def stopped(self) -> None:
+        self.running = False
+        self.replica._server = None  # noqa: SLF001
+
+
+async def _load_rows(served: _Served) -> list:
+    return await served.replica.load("led")
+
+
+async def _load_keyed_rows(served: _Served) -> list:
+    return await served.replica.load_keys("led", ["id"], [(1,)])
+
+
+async def _sampled_rows(served: _Served) -> list:
+    from sqlglot import exp
+
+    from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+
+    runtime = DuckDBFederationRuntime()
+    of = SimpleNamespace(
+        id=served.source.id, type=served.source.type, schema_name="s", table_name="led"
+    )
+
+    def _attach(source) -> None:
+        runtime._con.execute(  # noqa: SLF001
+            f"CREATE TABLE {runtime._phys_name(source)} AS SELECT 1 AS id"  # noqa: SLF001
+        )
+        served.as_it_answers()
+
+    def _read(relation: exp.Table) -> exp.Select:
+        served.sent.append("sample")
+        return exp.select("id").from_(relation)
+
+    runtime.attach_source = _attach  # type: ignore[method-assign]
+    try:
+        return [{"id": row[0]} for row in runtime.sample(of, _read)]
+    finally:
+        runtime.close()
+
+
+_ROW_READERS = {
+    "ConnectorReplica.load": _load_rows,
+    "ConnectorReplica.load_keys": _load_keyed_rows,
+    "DuckDBFederationRuntime.sample": _sampled_rows,
+}
+
+
+@pytest.fixture
+def led(tmp_path, monkeypatch):
+    """A source whose path is a link to its folder, its server running, and what is done to its
+    table's file since."""
+    folder, other, beside = tmp_path / "v1", tmp_path / "v2", tmp_path / "beside"
+    for at in (folder, other, beside):
+        at.mkdir()
+        (at / "led.csv").write_text(_CSV)
+    path = tmp_path / "drop"
+    path.symlink_to(folder)
+    source = Source(id="drop", type=SourceType.files, path=str(path))
+    served = _Served(source, tmp_path, monkeypatch)
+    served.replica.start()
+
+    def _replaced(how: str) -> None:
+        if how == "brotli":
+            pq.write_table(pa.table({"id": [8]}), folder / "led.parquet", compression="brotli")
+            return
+        (folder / "led.csv").unlink()
+        (folder / "led.csv").symlink_to(beside / "led.csv")
+        if how == "a file inside of the same letters":
+            (folder / "l-ed.csv").write_text(_CSV)
+        elif how == "the path led on":
+            path.unlink()
+            path.symlink_to(other)
+
+    return served, _replaced
+
+
+@pytest.mark.parametrize("asked", ["replaced before the read", "replaced as the server answers"])
+@pytest.mark.parametrize(
+    "how", ["a link", "a file inside of the same letters", "the path led on", "brotli"]
+)
+@pytest.mark.parametrize("reader", _ROW_READERS)
+async def test_a_read_past_the_terminals_is_asked_of_its_file(led, reader, how, asked):
+    from provisa.file_source.files_glob import FileOutsideSourceGlob
+
+    served, replaced = led
+    read = _ROW_READERS[reader]
+    assert await read(served) == [{"id": 1}]
+    assert len(served.sent) == 1
+    if asked == "replaced before the read":
+        replaced(how)
+    else:
+        done: list[None] = []
+
+        def _once() -> None:
+            if not done:
+                done.append(None)
+                replaced(how)
+
+        served.as_it_answers = _once
+    with pytest.raises(BrotliParquetRefused if how == "brotli" else FileOutsideSourceGlob):
+        await read(served)
+    assert len(served.sent) == 1
+
+
+@pytest.mark.parametrize("reader", _ROW_READERS)
+async def test_a_read_whose_server_stopped_before_it_was_asked_of_is_not_sent(led, reader):
+    served, _replaced = led
+    served.as_it_answers = served.stopped
+    with pytest.raises(pr.ServerNotServing, match="stopped before the read"):
+        await _ROW_READERS[reader](served)
+    assert served.sent == []
+
+
+@pytest.mark.parametrize("reader", _ROW_READERS)
+async def test_a_source_of_another_type_is_asked_of_no_file(tmp_path, monkeypatch, reader):
+    source = Source(id="siem", type=SourceType.splunk, host="splunk.test", port=8089)
+    served = _Served(source, tmp_path, monkeypatch)
+    ports = pr.PortPair(1, "127.0.0.1", 2)
+    monkeypatch.setattr(served.replica, "endpoint", lambda **_k: ports)
+
+    def _asked(*_a):
+        raise AssertionError("a files source's rule was asked of another type")
+
+    monkeypatch.setattr(pr.ConnectorReplica, "refuse_files", _asked)
+    assert await _ROW_READERS[reader](served) == [{"id": 1}]

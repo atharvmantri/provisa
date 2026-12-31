@@ -48,6 +48,8 @@ _ORG = "file_pattern_inside"
 _DOLLAR = "in${n-n:side}"
 #: How often the file adapter of the source ``renewed`` reads its files again.
 _REFRESH_SECONDS = 2
+#: How long the copy of the sources ``landed`` and ``moved`` is good for.
+_COPY_SECONDS = 5
 
 
 def _config(folder: Path) -> dict:
@@ -81,6 +83,18 @@ def _config(folder: Path) -> dict:
                 "path": str(folder.parent / "renewed"),
                 "mapping": {"refresh_interval": f"{_REFRESH_SECONDS} seconds"},
             },
+            # Read through a copy, which is landed from the source's own server.
+            *(
+                {
+                    "id": name,
+                    "type": "files",
+                    "path": str(folder.parent / name),
+                    "replicate": 0,
+                    "cache_ttl": _COPY_SECONDS,
+                    "mapping": {"refresh_interval": f"{_REFRESH_SECONDS} seconds"},
+                }
+                for name in ("landed", "moved")
+            ),
         ],
         "tables": [],
         "relationships": [],
@@ -126,6 +140,15 @@ def served(request):
         (renewed / "ld" / "ledger.csv").write_text("id,amount\n6,60\n")
         (work / "packed").mkdir()
         _packed(work / "packed" / "bp.parquet", 3, "zstd")
+        for name, number in {
+            "landed/t_one": 1,
+            "landed/tfive": 5,
+            "v1/tsix": 6,
+            "v2/tsix": 6,
+        }.items():
+            (work / name).parent.mkdir(exist_ok=True)
+            (work / f"{name}.csv").write_text(f"id,amount\n{number},{number}0\n")
+        (work / "moved").symlink_to(work / "v1")
         shared, dollar = work / "shared", work / _DOLLAR
         shared.mkdir()
         dollar.mkdir()
@@ -432,6 +455,55 @@ def test_a_source_read_again_while_it_runs_reads_only_files_inside_it(served):
             assert "is a link that leads out of it" in text, (name, text)
         assert _ids(srv, "a_1")[0] == [11]
         time.sleep(1)
+
+
+def test_a_copy_is_landed_only_from_files_inside_its_source(served):
+    """The copy of a source read through one is landed from the source's own server, which reads its
+    files again as it runs."""
+    srv, beside = served
+    folder, v1, moved = (beside.parent / name for name in ("landed", "v1", "moved"))
+    assert _offered(srv, "landed") >= {"t_one", "tfive"}
+    assert _offered(srv, "moved") >= {"tsix"}
+    saved = _save(srv, {"t_one": (None, {}), "tfive": (None, {})}, "landed")
+    saved |= _save(srv, {"tsix": (None, {})}, "moved")
+    assert all(o["success"] for o in saved.values()), saved
+    inside = {"tfive": [5], "tsix": [6]}
+    for name, ids in {"t_one": [1], **inside}.items():
+        _wait_ids(srv, name, ids)
+
+    def _only_inside() -> None:
+        for name, ids in inside.items():
+            got, text = _ids(srv, name)
+            assert got in (None, ids), (name, text)
+
+    files = {"tfive": folder / "tfive.csv", "tsix": v1 / "tsix.csv"}
+    for path in files.values():
+        path.unlink()
+        path.symlink_to(beside / "ledger.csv")
+    (folder / "t-five.csv").write_text("id,amount\n9,90\n")  # inside, and of the same letters
+    moved.unlink()
+    moved.symlink_to(beside.parent / "v2")
+    # A copy landed since: the source's other table answers what was written just now.
+    (folder / "t_one.csv").write_text("id,amount\n2,20\n")
+    deadline = time.monotonic() + 120
+    while _ids(srv, "t_one")[0] != [2]:
+        assert time.monotonic() < deadline, _said(srv)
+        _only_inside()
+        time.sleep(1)
+    deadline = time.monotonic() + 5 * _COPY_SECONDS
+    while time.monotonic() < deadline:
+        _only_inside()
+        time.sleep(1)
+
+    for name, path in files.items():
+        path.unlink()
+        path.write_text(f"id,amount\n{inside[name][0]},{inside[name][0]}0\n")
+    deadline = time.monotonic() + 3 * _COPY_SECONDS
+    while time.monotonic() < deadline:
+        _only_inside()
+        time.sleep(0.5)
+    for name, ids in inside.items():
+        _wait_ids(srv, name, ids)
 
 
 def test_an_imported_file_pattern_reads_only_its_stored_sources_files(served):

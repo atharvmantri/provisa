@@ -1658,6 +1658,16 @@ class ConnectorReplica:  # REQ-954/955/956
         )
         return True
 
+    async def _refuse_read_of(self, table_name: str) -> None:
+        """:meth:`refuse_files` just before a SELECT sent to the source's server past the engine's
+        terminals, which ask it for theirs. The rule is a files source's alone."""
+        import asyncio
+
+        if self.source_type != "files":
+            return
+        if not await asyncio.to_thread(self.refuse_files, {table_name}):
+            raise _not_asked(self._source.id)
+
     def start(self) -> None:
         """Start the server if it is not running; does not wait for it to listen."""
         self._ensure_server()
@@ -1703,6 +1713,7 @@ class ConnectorReplica:  # REQ-954/955/956
         table_name = getattr(table, "table_name", table)
         _require_served_inside(self._source, table_name)
         ports = self.endpoint()
+        await self._refuse_read_of(table_name)
         # REQ-2062: a registered table's landing filter, read by the server as PostgreSQL; a bare
         # name is no registered table and has none.
         where = None if isinstance(table, str) else landing_predicate(table)
@@ -1728,6 +1739,7 @@ class ConnectorReplica:  # REQ-954/955/956
         table_name = getattr(table, "table_name", table)
         _require_served_inside(self._source, table_name)
         ports = self.endpoint()
+        await self._refuse_read_of(table_name)
         return await land_via_select_keys(
             ports,
             self._schema_of(table),
@@ -2139,6 +2151,19 @@ def refuse_files(source_id: str, tables: Collection[str]) -> bool:
     server of it runs in this process."""
     replica = _served_by(source_id)
     return replica is not None and replica.refuse_files(tables)
+
+
+def refuse_read_of(source: Any) -> None:
+    """:func:`refuse_files` of the table ``source`` names, just before a read of it through an
+    engine's attach made past the engine's terminals. Asks nothing of a source that is not a
+    files source."""
+    if _source_type(source) == "files" and not refuse_files(source.id, {source.table_name}):
+        raise _not_asked(source.id)
+
+
+def _not_asked(source_id: str) -> ServerLifecycleError:
+    """The server stopped between its start and the read: with none, no file was asked of."""
+    return ServerLifecycleError(f"the connector server for {source_id!r} stopped before the read")
 
 
 def await_serving(source_id: str, source_type: str, timeout: float) -> None:

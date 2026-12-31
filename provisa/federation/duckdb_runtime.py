@@ -2162,10 +2162,13 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
 
     def sample(self, source: Any, read: Callable[[exp.Table], exp.Select]) -> list[tuple]:
         """REQ-2282: the rows ``read`` takes of the source's table, attached for the read."""
+        from provisa.federation.pgwire_replica import refuse_read_of
+
         self.attach_source(source)
         with self._catalog_gate.read():
             cur = self._open_cursor(live_http=False)
             try:
+                refuse_read_of(source)  # REQ-788: this read passes no terminal, which would ask
                 return cur.execute(_duck_sql(read(self._phys_table(source)))).fetchall()
             finally:
                 self._close_cursor(cur)
