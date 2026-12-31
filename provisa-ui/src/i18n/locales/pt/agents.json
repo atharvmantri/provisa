@@ -301,7 +301,7 @@
     "settingsHelp": "Valores que mudam como o agente trabalha sem editá-lo, como o nível de detalhe. Cada um mantém o valor padrão até ser alterado.",
     "setterHelp": "Se cada pessoa o define, a escolha vale só para ela, e um programa pode passá-lo ao chamar o agente. Caso contrário, o valor padrão informado aqui vale para todos.",
     "viewsHelp": "Resultados mostra o que o agente mantém atualizado, e Chat mostra a conversa inteira. Automático oferece ambos se o agente tem resultados ou se a página mostra dados, e só Chat caso contrário.",
-    "stepHelp": "Algo que o agente faz para responder. Um agente novo tem uma única etapa em que o modelo de IA faz todo o trabalho com as instruções, ferramentas e configurações do agente. Aqui você pode escolher o fornecedor e o modelo dessa etapa; neste formulário não é possível adicionar, mover ou remover etapas.",
+    "stepHelp": "Uma coisa que o agente faz para responder. As etapas são executadas em ordem, e cada uma pode usar as linhas das anteriores. Um novo agente tem uma única etapa, em que o modelo de IA faz todo o trabalho. Para definir as etapas, remova essa e adicione consultas, comandos e textos. Por enquanto, uma etapa feita pelo modelo deve ser a única.",
     "stepProviderHelp": "O serviço de IA que executa esta etapa. Escolha um quando este agente precisar de um modelo diferente do restante da organização.",
     "stepModelHelp": "O nome do modelo, como o fornecedor o escreve. Se o fornecedor não lista os modelos, digite o nome.",
     "imageFromHelp": "O Provisa pode desenhar um gráfico de barras a partir de um resultado do agente que contenha linhas, ou um comando que o agente pode chamar pode retornar a imagem.",
@@ -316,6 +316,21 @@
     "parameter_basisHelp": "Mostra em que cada estimativa se baseia, quando o agente informa.",
     "parameter_targetHelp": "O que o botão usa: a pergunta que envia, o nome do comando que executa ou o endereço no Provisa da página que abre.",
     "liveWaiting": "Dê ao agente um nome, um domínio e pelo menos uma função para ver a página dele aqui.",
-    "mcpAddress": "Endereço MCP"
+    "mcpAddress": "Endereço MCP",
+    "addStep": "Adicionar uma etapa",
+    "stepNameHint": "As etapas seguintes obtêm valores dela por este nome.",
+    "stepSqlHint": "Ela apenas lê. Escreva $1, $2… onde entra um valor.",
+    "stepCommandHint": "Um dos comandos que o agente pode chamar.",
+    "stepTextHelp": "Escreva {{asked}} para um valor pedido com a pergunta. Escreva {{figure}} para a coluna total na primeira linha do resultado sales.",
+    "stepGivesHelp": "O resultado do agente que esta etapa preenche. Deixe vazio em uma consulta ou comando cujas linhas só uma etapa seguinte usa.",
+    "givenTyped": "Digitado aqui",
+    "givenFromAsk": "Pedido com a pergunta",
+    "givenFromStep": "Uma etapa anterior",
+    "givenMissing": "Não está mais disponível",
+    "givenNone": "Nada",
+    "givenValue": "Valor",
+    "givenRow": "Linha",
+    "givenHelp": "Digite um valor, ou obtenha-o do que é pedido, de uma configuração ou das linhas retornadas por uma etapa anterior.",
+    "argumentUnknown": "O comando não aceita este argumento."
   }
 }
