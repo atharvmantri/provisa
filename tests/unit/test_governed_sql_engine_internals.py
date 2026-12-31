@@ -114,12 +114,16 @@ class _Routed(Exception):
 
 
 async def _govern(monkeypatch, sql: str, domain_access: list[str]) -> None:
+    await _govern_state(monkeypatch, sql, _state(domain_access))
+
+
+async def _govern_state(monkeypatch, sql: str, state: SimpleNamespace) -> None:
     """Run the statement through the pipeline top. Raises ``_Routed`` when it cleared
     governance (routing is where the engine would take it), else what governance raised."""
     import provisa.api.app as app_mod
     from provisa.pgwire import _pipeline
 
-    monkeypatch.setattr(app_mod, "state", _state(domain_access), raising=False)
+    monkeypatch.setattr(app_mod, "state", state, raising=False)
 
     async def _routing(*_args, **_kwargs):
         raise _Routed

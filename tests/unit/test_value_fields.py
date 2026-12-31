@@ -28,11 +28,24 @@ _MODEL = Model(
 )
 
 
-def _not_had(sql: str, model: Model = _MODEL) -> list[str]:
+def _not_had(sql: str, model: Model = _MODEL) -> list[tuple[str, str]]:
     return fields_not_had(sqlglot.parse_one(sql, read=READ), lambda: model)
 
 
 _NO_FIELD = [
+    "SELECT q.h FROM (SELECT id FROM orders) q",
+    "SELECT q.h FROM (SELECT * FROM orders) q",
+    "SELECT q.h FROM (SELECT id FROM orders UNION ALL SELECT 1) q",
+    "WITH q AS (SELECT id FROM orders) SELECT q.h FROM q",
+    "WITH q(a) AS (SELECT id FROM orders) SELECT x.h FROM q AS x",
+    "SELECT q.h FROM (VALUES (1)) q(a)",
+    "SELECT g.h FROM generate_series(1, 2) g",
+    "SELECT g.h FROM unnest(ARRAY[1]) g(n)",
+    "SELECT w.h FROM lower('X') w",
+    "SELECT k.h FROM pg_get_keywords() k",
+    "SELECT 1 FROM (SELECT id FROM orders) q WHERE q.h = 1",
+    "SELECT 1 FROM (SELECT id FROM orders) q ORDER BY q.h",
+    "SELECT o.id FROM orders o, LATERAL (SELECT o.id AS a) q WHERE q.h = 1",
     "SELECT (SELECT q.x FROM (SELECT meta AS c FROM orders) z, (SELECT (c).h AS x) q) AS x FROM orders c",
     "INSERT INTO orders (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET region = (excluded).h",
     "SELECT (SELECT q.x FROM orders z, LATERAL (SELECT (z.id).h AS x) q) AS x",
@@ -55,6 +68,22 @@ _NO_FIELD = [
     "SELECT (NULL).h",
 ]
 _FIELD = [
+    "SELECT q.id FROM (SELECT id FROM orders) q",
+    "SELECT q.region FROM (SELECT * FROM orders) q",
+    'SELECT q."Total" FROM (SELECT id AS "Total" FROM orders) q',
+    "SELECT q.column1 FROM (VALUES (1)) q",
+    "SELECT q.a, q.* FROM (VALUES (1)) q(a)",
+    "SELECT g.g FROM generate_series(1, 2) g",
+    "SELECT g.generate_series FROM generate_series(1, 2) g",
+    "SELECT g.n, g.ordinality FROM unnest(ARRAY[1]) WITH ORDINALITY g(n)",
+    "SELECT w.w FROM lower('X') w",
+    "SELECT k.word FROM pg_get_keywords() k",
+    "SELECT r.a FROM json_to_record('{}') AS r(a int)",
+    "SELECT e.key FROM json_each('{}') e",
+    "SELECT u.region FROM (SELECT ARRAY[o] AS l FROM orders o) q, unnest(q.l) u",
+    "SELECT q.max FROM (SELECT max(id) FROM orders) q",
+    "SELECT q.lower FROM (SELECT lower(region) FROM orders) q",
+    "SELECT o.nosuch FROM orders o",
     "SELECT (SELECT q.x FROM (SELECT 'own' AS c) z, (SELECT (c).region AS x) q) AS x FROM orders c",
     "INSERT INTO orders (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET region = (excluded).region",
     "SELECT (SELECT q.x FROM (SELECT 'own' AS c) z, (SELECT ((c).meta).k AS x) q) AS x FROM orders c",

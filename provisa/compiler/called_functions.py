@@ -301,9 +301,16 @@ def _on_its_own(call: exp.Expr) -> bool:
     return False
 
 
-def _unknown(name: str) -> ValidationViolation:
+def _unknown(name: str, relation: str = "") -> ValidationViolation:
     """The refusal of a function not known: one no steward registered and a command the role may
-    not use read the same, so neither is told to exist."""
+    not use read the same, so neither is told to exist. ``relation``: the one whose column the
+    statement may have meant (``q.name``)."""
+    if relation:
+        return ValidationViolation(
+            "V009",
+            f"Column {relation}.{name} is not served: {relation!r} has no column {name!r}, and "
+            "no function of that name is one this role may use",
+        )
     return ValidationViolation(
         "V009",
         f"Function {name!r} is not served: it is no function of PostgreSQL or of the engine, and "
@@ -401,10 +408,12 @@ def refused_operators(tree: exp.Expr) -> list[ValidationViolation]:
 
 
 def refused_fields(tree: exp.Expr, model: Callable[[], Model]) -> list[ValidationViolation]:
-    """V009 for each ``(value).name`` in the statement ``tree`` that names no field of its value:
-    PostgreSQL reads it as the call ``name(value)``. ``model`` gives what the model says of the
+    """V009 for each ``(value).name`` in the statement ``tree`` that names no field of its value,
+    and each ``q.name`` no column of ``q``: PostgreSQL reads it as the call ``name(value)``. ``model`` gives what the model says of the
     tables it reads."""
-    return [_unknown(name) for name in dict.fromkeys(fields_not_had(tree, model))]
+    return [
+        _unknown(name, relation) for relation, name in dict.fromkeys(fields_not_had(tree, model))
+    ]
 
 
 def refused_names(tree: exp.Expr) -> list[ValidationViolation]:

@@ -49,25 +49,65 @@ def commands_judged(state: Any, role_id: str, governance: Callable[[], Any] | No
     return commands_of(every, usable, transforms, is_column)
 
 
-def fields_modelled(gov_ctx: Any) -> Any:
-    """What the model says of the columns whose fields a statement reads
-    (``value_fields.Model``): a column may hold some where it is JSON, or of no known type."""
+#: The dialects that read ``(value).name`` as the call ``name(value)`` where it is no field.
+_READS_AS_A_CALL = frozenset({"postgres", "redshift"})
+
+
+def _is_composite(column: dict) -> bool:
+    """Whether a registered column's native type is one its PostgreSQL source defines."""
+    from provisa.core.ir_types import is_ir_type
+    from provisa.core.source_type_descriptor import dialects
+
+    native, platform = column.get("native_type"), column.get("native_platform")
+    if not native or dialects().get(platform or "") not in _READS_AS_A_CALL:
+        return False
+    return not is_ir_type(native.split("[", 1)[0], platform)
+
+
+def fields_modelled(gov_ctx: Any, state: Any, commands: Any) -> Any:
+    """What the model says of what a statement reads fields of (``value_fields.Model``). A column
+    may hold some where it is JSON, or of no known type; PostgreSQL's JSON has none, so where it
+    may run the statement -- the engine, the table's source, whatever a view reads -- only a
+    composite does."""
+    from provisa.compiler.called_functions import written
     from provisa.compiler.naming import table_id_of
     from provisa.compiler.relation_columns import model_columns
-    from provisa.compiler.stage2 import read_name
+    from provisa.compiler.stage2 import bind_fields, read_name
     from provisa.compiler.value_fields import Model
     from provisa.core.catalog_types import is_json_type
+    from provisa.core.models import DERIVED_SOURCE_ID
 
     def structured(table: exp.Table, name: str) -> bool:
         table_id = table_id_of(table, gov_ctx.table_map)
         assert table_id is not None  # model_columns answered for it
         stored = {name, read_name(gov_ctx, table_id, name).lower()}
-        return any(
+        if not any(
             column.lower() in stored and (not dtype or is_json_type(dtype))
             for column, dtype in gov_ctx.all_columns[table_id]
+        ):
+            return False
+        registered = next(t for t in state.tables if t["id"] == table_id)
+        if (
+            state.federation_engine.dialect not in _READS_AS_A_CALL
+            and registered["source_id"] != DERIVED_SOURCE_ID
+            and gov_ctx.dialects.get(table_id) not in _READS_AS_A_CALL
+        ):
+            return True
+        return any(
+            c["column_name"].lower() in stored and _is_composite(c) for c in registered["columns"]
         )
 
-    return Model(model_columns(gov_ctx), structured)
+    def outputs(call: exp.Expr) -> frozenset[str] | None:
+        named = commands.named(written(call)) if isinstance(call, exp.Anonymous) else []
+        names = {c["name"].lower() for n in named for c in n.get("output_columns") or ()}
+        return frozenset(names) if names else None
+
+    def bound(tree: exp.Expr) -> exp.Expr:
+        tree = tree.copy()
+        bind_fields(tree, gov_ctx, structured=True)
+        return tree
+
+    return Model(model_columns(gov_ctx), structured, outputs, bound)
 
 
 async def refuse_calls(
@@ -82,7 +122,7 @@ async def refuse_calls(
     not: V009 for each, recorded as a denial. ``tree`` is as its caller wrote it. ``governance``
     gives the role's governance, and ``ctx`` is its surface's; None for a statement of the system
     catalog, which reads the fields of no registered table."""
-    if tree.find(exp.Func, exp.Dot, exp.Operator) is None:
+    if tree.find(exp.Func, exp.Dot, exp.Operator, exp.Column) is None:
         return
     from provisa.compiler.called_functions import refused_calls, refused_fields
     from provisa.compiler.row_types import row_types_named
@@ -92,7 +132,7 @@ async def refuse_calls(
     casts = [] if ctx is None else row_types_named(tree, ctx)
     refused = refused_calls(tree, commands, lambda: state.federation_engine.dialect, casts)
     model = functools.cache(
-        lambda: NO_MODEL if governance is None else fields_modelled(governance())
+        lambda: NO_MODEL if governance is None else fields_modelled(governance(), state, commands)
     )
     refused += refused_fields(tree, model)
     await _refuse(refused, text, role_id, state)

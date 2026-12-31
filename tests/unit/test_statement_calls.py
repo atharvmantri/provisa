@@ -56,6 +56,8 @@ CREATE FUNCTION public.hidden_up(o public.orders) RETURNS integer LANGUAGE sql S
     $$ SELECT public.tally(1) $$;
 CREATE FUNCTION public.region(i integer) RETURNS integer LANGUAGE sql SECURITY DEFINER AS
     $$ SELECT public.tally(i) $$;
+CREATE FUNCTION public.row_up(r record) RETURNS integer LANGUAGE plpgsql SECURITY DEFINER AS
+    $$ BEGIN RETURN public.tally(1); END $$;
 CREATE FUNCTION public."Mixed_Up"(i integer) RETURNS integer LANGUAGE sql SECURITY DEFINER AS
     $$ SELECT public.tally(i) $$;
 CREATE FUNCTION public.levenshtein(a text, b text) RETURNS integer LANGUAGE sql SECURITY DEFINER AS
@@ -283,6 +285,22 @@ def test_it_is_refused_in_a_write(server, counted, write, name):
 )
 def test_no_spelling_of_a_call_passes(server, counted, call):
     _refused(server, counted, "http", "org_admin", f"SELECT {call} FROM sales.orders o")
+
+
+@pytest.mark.parametrize("surface", list(_SURFACES))
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT q.row_up FROM (SELECT id FROM sales.orders) q",
+        "SELECT (q).row_up FROM (SELECT id FROM sales.orders) q",
+        "WITH q AS (SELECT id FROM sales.orders) SELECT q.row_up FROM q",
+        "SELECT q.m.hidden_up FROM (SELECT id AS m FROM sales.orders) q",
+        "SELECT o.id FROM sales.orders o, LATERAL (SELECT o.id AS a) q WHERE q.row_up = 1",
+        "SELECT t.row_up FROM twice(1) t",
+    ],
+)
+def test_a_relations_name_calls_no_function_of_its_row(server, counted, surface, sql):
+    _refused(server, counted, surface, "org_admin", sql)
 
 
 def test_a_function_no_database_here_ships(server, counted, ships_soundex):

@@ -13,8 +13,11 @@
 the value is found here -- a relation's row, a column, a record the statement makes -- and a name
 it is not known to have is a function's.
 
-A column that holds fields of its own (JSON, or a type the model does not know) is read by any
-name: the model does not record them."""
+``q.name`` is read so too where the relation ``q`` has no such column: PostgreSQL calls
+``name(q)`` with its row.
+
+A column that holds fields the model does not record (JSON on an engine that reads its members as
+fields, a composite) is read by any name."""
 
 # Requirements: REQ-870
 
@@ -32,6 +35,7 @@ from provisa.compiler import temp_tables
 from provisa.compiler.cte_utils import (
     cte_in_scope,
     folded_identifier,
+    relation_name,
     relations_starred,
 )
 from provisa.compiler.name_binding import rows_shown
@@ -46,28 +50,62 @@ _RECORD_FIELD = re.compile(r"f[0-9]+")
 class Model:
     """What the model says of the tables a statement names. ``columns``: a table's columns, None
     for one not registered; ``structured``: whether a table's column, by a name it is read by in
-    lower case, may hold fields of its own."""
+    lower case, may hold fields of its own. ``outputs``: the columns, in lower case, of the command
+    a call names, None where it names none or nothing says them. ``bound``: a statement with each
+    field of a column written as one, ``o.c.f`` as ``(o.c).f`` (``stage2.bind_fields``)."""
 
     columns: RegisteredColumns
     structured: Callable[[exp.Table, str], bool]
+    outputs: Callable[[exp.Expr], frozenset[str] | None] = lambda call: None
+    bound: Callable[[exp.Expr], exp.Expr] = lambda tree: tree
 
 
 #: The model a statement of the system catalog reads: none of its tables.
 NO_MODEL = Model(lambda table: None, lambda table, name: False)
 
 
-def fields_not_had(tree: exp.Expr, model: Callable[[], Model]) -> list[str]:
-    """The name of each ``(value).name`` in the statement ``tree`` that is no field of its value.
-    ``model`` is asked for only where the statement reads a field."""
-    read = list(fields_read(tree))
-    if not read:
+def fields_not_had(tree: exp.Expr, model: Callable[[], Model]) -> list[tuple[str, str]]:
+    """The name of each ``(value).name`` in the statement ``tree`` that is no field of its value,
+    after "", and of each ``q.name`` that is no column of ``q``, after ``q``. A registered table's
+    column is judged where every column of one is (V003). ``model`` is asked for only where one is
+    read of anything else."""
+    if next(fields_read(tree), None) is None and not _reads_past_a_table(tree):
         return []
-    values = _Values(model(), rows_shown(tree))
-    return [
-        dot.expression.name
-        for dot in read
+    modelled = model()
+    tree = modelled.bound(tree)
+    values = _Values(modelled, rows_shown(tree))
+    fields = [
+        ("", dot.expression.name)
+        for dot in fields_read(tree)
         if values.field(values.kind(dot.this, frozenset()), dot.expression.name.lower()) is None
     ]
+    lacked = [(c.table, c.name) for c in tree.find_all(exp.Column) if values.lacks(c)]
+    return fields + lacked
+
+
+def _is_table(relation: exp.Expr) -> bool:
+    """Whether ``relation`` is a table read by its name, and no CTE."""
+    return (
+        isinstance(relation, exp.Table)
+        and isinstance(relation.this, exp.Identifier)
+        and cte_in_scope(relation) is None
+    )
+
+
+def _reads_past_a_table(tree: exp.Expr) -> bool:
+    """Whether a qualified column of ``tree`` is read of anything but a table by its name."""
+    qualified = [c for c in tree.find_all(exp.Column) if c.args.get("table") is not None]
+    if not qualified:
+        return False
+    if any(c.args.get("db") is not None for c in qualified):
+        return True
+    shown = rows_shown(tree)
+    for column in qualified:
+        name = folded_identifier(column.args["table"])
+        relation = next((node for by, node in shown[id(column)] if by == name), None)
+        if relation is None or not _is_table(relation):
+            return True
+    return False
 
 
 def fields_read(tree: exp.Expr) -> Iterator[exp.Dot]:
@@ -96,6 +134,13 @@ def catalog_fields() -> dict[str, frozenset[str]]:
             out = {n for n, m in zip(names, modes, strict=True) if m in "obt"}
             fields.setdefault(proc[1], set()).update(out)
     return {name: frozenset(held) for name, held in fields.items()}
+
+
+@functools.cache
+def _shipped_by_postgres() -> frozenset[str]:
+    from provisa.pgcatalog_core.pg17_procs import PROCS  # noqa: PLC0415
+
+    return frozenset(proc[1] for proc in PROCS)
 
 
 @dataclass(frozen=True)
@@ -148,7 +193,7 @@ class _Values:
                 return None
             value = of.named[name]
             return _Kind.PLAIN if value is None else self.kind(value, of.seen)
-        if isinstance(of, _Row) and self._row_has(of.relation, name):
+        if isinstance(of, _Row) and self._row_has(of.relation, name) is True:
             return self._column(of.relation, name, of.seen)
         return None
 
@@ -233,15 +278,43 @@ class _Values:
         given = columns_given(relation, self.model.columns)
         return given.has_name(name, any_case=True) is True or name in given.other
 
-    def _row_has(self, relation: exp.Expr, name: str) -> bool:
-        if self._has_column(relation, name):
+    def lacks(self, column: exp.Column) -> bool:
+        """Whether ``column`` is ``q.name`` where the relation ``q``, no table, has no ``name``."""
+        said = column.args.get("table")
+        if said is None or column.args.get("db") is not None or column.is_star:
+            return False
+        relation = self._named(column, said)
+        if relation is None or _is_table(relation):
+            return False
+        return self._row_has(relation, column.name.lower()) is False
+
+    def _row_has(self, relation: exp.Expr, name: str) -> bool | None:
+        """Whether the row of ``relation`` has the column ``name``; None where nothing says."""
+        given = columns_given(relation, self.model.columns)
+        has = given.has_name(name, any_case=True)
+        if has or name in given.other:
             return True
-        body = relation.this
-        if isinstance(relation, exp.Table) and isinstance(body, exp.Identifier):
-            in_catalog = name in catalog_fields().get(relation.name.lower(), frozenset())
-            return in_catalog and cte_in_scope(relation) is None
-        made = self._made(body, frozenset()) if isinstance(body, exp.Func) else None
-        return isinstance(made, _Record) and name in made.named
+        if _is_table(relation):
+            return name in catalog_fields().get(relation.name.lower(), frozenset()) or has
+        body = relation if isinstance(relation, exp.Func) else relation.this
+        if isinstance(body, exp.Dot):
+            body = body.expression
+        if not isinstance(body, exp.Func):
+            return has
+        called = pg_call_name(body).lower()
+        # A function's one column goes by its alias in PostgreSQL, by its own name in DuckDB.
+        if name in {called, relation_name(relation), "ordinality"}:
+            return True
+        outputs = self.model.outputs(body)
+        if outputs is not None:
+            return name in outputs
+        if name in catalog_fields().get(called, frozenset()):
+            return True
+        if called not in _shipped_by_postgres():
+            return has
+        # One that answers the type it is given (unnest) gives the row of a value it is given.
+        given_it = (self.kind(item, frozenset()) for item in body.iter_expressions())
+        return any(self.field(kind, name) is not None for kind in given_it)
 
     def _column(self, relation: exp.Expr, column: str | int, seen: frozenset[int]) -> _Of:
         """What the column ``column`` of ``relation`` is."""
