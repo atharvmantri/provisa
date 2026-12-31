@@ -95478,8 +95478,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1304
 
 - id: REQ-2293
-  status: in-progress
-  target: 2027-Q1
+  status: complete
   group: 1. Access Governance & Security
   category: Authorization
   feature: organizations-administration
@@ -95492,7 +95491,10 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     time exists afterwards and survives the scrub of personal data.'
   related_reqs:
   - REQ-1312
-
+  since: 2026-12
+  tests:
+  - tests/unit/test_org_delete_platform_audit.py
+  - tests/integration/test_org_lifecycle.py
 - id: REQ-2294
   status: complete
   since: 2026-12
@@ -96543,8 +96545,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2228
 
 - id: REQ-2352
-  status: in-progress
-  target: 2027-Q1
+  status: complete
   group: 1. Access Governance & Security
   category: Protocol Conformance
   feature: federation-and-routing-governed-pipeline
@@ -96557,7 +96558,19 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     each source. (Amended 2026-11-28, audit, recommended option accepted) The baseline pair is not printed on each grid row, as REQ-2236 amended 2026-11-27 already says; the grid prints each row provenance and the engine and source hint rows. (Amended 2026-11-30, maintainer accepts recommended option) A hint''s provenance is the docker-compose.test.yml service image it was made and verified on and its reproducing test, which runs in every integration lane run; no run id or sha is printed for a hint.'
   related_reqs:
   - REQ-2236
+  since: 2026-12
+  tests:
+  - tests/unit/polyfill/test_polyfill_grid.py
+  - tests/unit/polyfill/test_polyfill_hints.py
+  - tests/integration/test_opengauss_bytea_like.py
+  scenario: 'Given a dialect with grid rows and a hint for one engine and source
 
+    When its page is generated
+
+    Then each row prints what it was made and verified on and its last verifying run
+
+    And the hint is listed under its engine and source with its reproducing test and the service image it
+    was verified on'
 - id: REQ-2353
   status: in-progress
   target: 2027-Q1
@@ -100657,3 +100670,36 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1941
   - REQ-1926
   since: 2026-12
+- id: REQ-2525
+  status: accepted
+  target: 2027-Q1
+  group: 10. UI & Admin Surfaces
+  category: UI Explorer Pages
+  feature: explorers-query-pages
+  priority: SHOULD
+  type: behavioral
+  value: A person writing SQL is offered only what Provisa will run, under the names their statement uses.
+  description: 'Maintainer 2026-12-31 (issue 465): "the actual sql variant should be semantic sql"; "for
+    example we support pivot. but there are other sql statements we do no support"; "isnt the ast ir the
+    real evidence?". SQL EDITORS OFFER SEMANTIC SQL. Every editor a person writes SQL in (the SQL page,
+    an agent''s query step, the SQL modeling dialog and any other) suggests and highlights Provisa''s
+    semantic SQL, not PostgreSQL''s words. The keywords, functions and statements it offers are generated
+    from the parser and the rule that decides which statements are served, never from a list kept by hand,
+    so a statement Provisa refuses is not offered and one it serves (PIVOT, for example) is. Domains,
+    tables and columns are offered under the model''s own schema names, the ones a statement uses, never
+    a source''s physical schema, and only those the acting role may see.'
+  scenario: 'Given a role that may read the pet_store domain
+
+    When a person types select * from in any SQL editor
+
+    Then pet_store is offered, then its tables and their columns, and no table the role may not see
+
+    And PIVOT is offered
+
+    And CREATE, VACUUM and COPY are not offered where Provisa refuses them
+
+    When the parser or the served-statement rule changes
+
+    Then the words the editors offer follow it with no list edited by hand'
+  related_reqs:
+  - REQ-2473

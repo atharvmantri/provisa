@@ -27600,13 +27600,13 @@ Split 2026-11-27 from [REQ-1304](#REQ-1304) (Org config downloaded before deleti
 
 ### REQ-2293 · Authorization {#REQ-2293}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
 Split 2026-11-27 from [REQ-1312](#REQ-1312) (Deletion scrubs personal data, keeps the record) after verification. These are the rules of [REQ-1312](#REQ-1312) not yet delivered, and [REQ-1312](#REQ-1312)'s text governs their detail. Deleting an org writes and retains a platform audit entry recording the deletion. (Amended 2026-12-09, lead, recommended option accepted) The entry is written when a person deletes an org. The demo sandbox reaper's expiry of idle visitor orgs is system housekeeping and writes no entry.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_org_delete_platform_audit.py`, `tests/integration/test_org_lifecycle.py`
 
 ## 11. Platform, Infrastructure & Delivery
 
@@ -28284,13 +28284,13 @@ Split 2026-11-27 from [REQ-2228](#REQ-2228) (dbt source type) after verification
 
 ### REQ-2352 · Protocol Conformance {#REQ-2352}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** structural
+**Status:** ✅ complete · **Priority:** MUST · **Type:** structural
 
 Split 2026-11-27 from [REQ-2236](#REQ-2236) (Polyfill grid (PostgreSQL behaviour on other engines)) after verification. These are the rules of [REQ-2236](#REQ-2236) not yet delivered, and [REQ-2236](#REQ-2236)'s text governs their detail. Each grid row's provenance (made and verified on, baseline pair, last verifying run) is printed on the generated pages. Engine-and-source hints are rows of the grid, each with its reproducing test, listed under each source. (Amended 2026-11-28, audit, recommended option accepted) The baseline pair is not printed on each grid row, as [REQ-2236](#REQ-2236) amended 2026-11-27 already says; the grid prints each row provenance and the engine and source hint rows. (Amended 2026-11-30, maintainer accepts recommended option) A hint's provenance is the docker-compose.test.yml service image it was made and verified on and its reproducing test, which runs in every integration lane run; no run id or sha is printed for a hint.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/polyfill/test_polyfill_grid.py`, `tests/unit/polyfill/test_polyfill_hints.py`, `tests/integration/test_opengauss_bytea_like.py`
 
 ## 3. Source Registration & Data Modeling
 
@@ -30169,6 +30169,18 @@ A TAG REACHES WHAT IS BENEATH IT. Maintainer 2026-12-30: "back to tag propagatio
 Maintainer 2026-12-30: "I think this becomes a new feature. move materialized store.", "you would have to connect a second engine in a new region", "and ask it to duplicate the engine". MOVE THE MATERIALIZED STORE. An organization changes its engine, or the store its engine keeps, without losing what the sources cannot give again: kept history (scd2 and snapshot), rows pushed into ingest tables, load-once tables and sealed snapshots. (1) The new engine is connected as the engine of a second region, an ordinary region ([REQ-1922](#REQ-1922)); no new kind of region is added. (2) It is asked to duplicate the first engine: everything the first region's store holds is carried to the second region's store, whatever the kinds of the two engines. (3) The first engine keeps serving, and no table is taken out of service, until the duplicate is complete and checked. What arrives in the first store in the meantime reaches the second before the switch. (4) Then the switch, maintainer: "and the region is a URI", "so at the end just change the URI", "no one knows the diff". The first region keeps its id and is pointed at the new engine and stores, so no table's home changes and names, grants, rules, addresses and queries are unchanged. The duplicate is therefore readable under the first region's names. A duplicate that fails or does not match is not switched to, and the report names what differed. (5) Residency is the existing rule of [REQ-1921](#REQ-1921), maintainer 2026-12-30: "Yes, the existing rule". Carrying a table whose home is the first region takes the data residency right for both regions, as moving one table does; without it the duplicate is refused before anything is copied, naming the tables. Copying a table from one source to another is not this feature ([REQ-1941](#REQ-1941)), and CREATE TABLE AS stays refused ([REQ-1926](#REQ-1926)). (Amended 2026-12-30, maintainer: "yes", to relaxing the two region rules as described; the other points are the design's recommendations, docs/arch/move-materialized-store.md) THE MOVE IN DETAIL. (a) The rule that every other region must be able to read the store of a region holding homed tables is not applied between the two regions of a move, while it runs; it holds against any third region. Until the switch a read of such a table through the second region is refused by name. (b) The switch changes the engine, the replicas and the views; run records and the audit log stay where they are. (c) The copy runs and reports, and the switch happens when the administrator asks for it. (d) In the last round writers wait, and none is refused. (e) The platform administrator opens and switches a move, and starting one also takes the residency right for every homed table. (f) The region a deployment has without declaring one is declared as default, and nothing is renamed.
 
 **Use case:** A team that started on DuckDB moves to PostgreSQL or ClickHouse and keeps three years of table history that no source holds any more.
+
+**Code:** —
+
+**Tests:** —
+
+## 10. UI & Admin Surfaces
+
+### REQ-2525 · UI Explorer Pages {#REQ-2525}
+
+**Status:** ✓ accepted · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-31 (issue 465): "the actual sql variant should be semantic sql"; "for example we support pivot. but there are other sql statements we do no support"; "isnt the ast ir the real evidence?". SQL EDITORS OFFER SEMANTIC SQL. Every editor a person writes SQL in (the SQL page, an agent's query step, the SQL modeling dialog and any other) suggests and highlights Provisa's semantic SQL, not PostgreSQL's words. The keywords, functions and statements it offers are generated from the parser and the rule that decides which statements are served, never from a list kept by hand, so a statement Provisa refuses is not offered and one it serves (PIVOT, for example) is. Domains, tables and columns are offered under the model's own schema names, the ones a statement uses, never a source's physical schema, and only those the acting role may see.
 
 **Code:** —
 
