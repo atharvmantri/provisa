@@ -3314,7 +3314,7 @@ def _before_hidden(col: exp.Column, gov_ctx: GovernanceContext) -> exp.Expr | No
     for relation in (_relation(i) for s in scopes[at + 1 :] for i in (*s.seen, *s.beside)):
         out = None if relation is None else relation.exposed(col.name, False, gov_ctx)
         if relation is not None and out is not None and relation.physical[out] in relation.hidden:
-            row = _row_named(col, scopes)
+            row = _row_named(col, scopes, gov_ctx)
             if row is not None and any(_has_column(i, col.name) for i in held):
                 return None  # DuckDB stops at the item's column, PostgreSQL reads the row
             of = row or _only(held, scopes[at], col)
@@ -3322,11 +3322,13 @@ def _before_hidden(col: exp.Column, gov_ctx: GovernanceContext) -> exp.Expr | No
     return None
 
 
-def _row_named(col: exp.Column, scopes: list[_Scope]) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+def _row_named(
+    col: exp.Column, scopes: list[_Scope], gov_ctx: GovernanceContext
+) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
     """The FROM item whose whole row the unqualified ``col`` is, as PostgreSQL reads it: the nearest
     of its name, where no item has a column of it in that letter case."""
     seen = [i for s in scopes for i in s.seen]
-    if any(_may_have(i, col.name) and _has_as_spelled(i, col) is not False for i in seen):
+    if any(_may_have(i, col.name) and _called_so(i, col, gov_ctx) for i in seen):
         return None
     return next((i for i in seen if _alias_of(i) == _folded(col.this)), None)
 
