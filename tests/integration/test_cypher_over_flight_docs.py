@@ -194,3 +194,42 @@ def test_a_path_is_read_with_json_loads(instance):
     )
     assert ran["labels"] == ["PetStore:Inquiries", "PetStore:Pets"]
     assert len(ran["path"]["edges"]) == 1
+
+
+def test_a_cell_and_a_call_save_the_result_to_a_parquet_file(instance, monkeypatch, tmp_path):
+    """REQ-2070: the file reads back as the DataFrame, nodes and relationships too."""
+    import pandas as pd
+    from IPython.core.interactiveshell import InteractiveShell
+
+    import provisa_client
+    from provisa_client import reader
+
+    monkeypatch.setattr(reader, "_session", None)
+    monkeypatch.setenv("PROVISA_URL", instance.url)
+    monkeypatch.setenv("PROVISA_FLIGHT_PORT", str(instance.flight))
+    monkeypatch.chdir(tmp_path)
+    section = "Save the result to a Parquet file"
+    shell = InteractiveShell()
+    shell.run_line_magic("load_ext", "provisa_client.magics")
+    cell = _block(section, "text")
+    ran = shell.run_cell(cell)
+    assert ran.success, ran.error_in_exec
+    size = (tmp_path / "pets.parquet").stat().st_size
+    assert repr(ran.result) == f"pets.parquet: 7 rows, {size:,} bytes"
+    order = {"by": "name", "ignore_index": True}
+    frame = provisa_client.query(cell.split("\n", 1)[1], role="org_admin").sort_values(**order)
+    back = pd.read_parquet("pets.parquet").sort_values(**order)
+    pd.testing.assert_frame_equal(back, frame)
+    assert json.loads(back["pet"][0])["label"] == "PetStore:Pets"
+    assert isinstance(shell.run_cell(cell).error_in_exec, FileExistsError)
+    saved = _run(instance, section, {})["saved"]
+    assert (saved.path, saved.rows) == ("pets.parquet", 7)
+
+    path = "MATCH path = (i:Inquiries)-[r:HAS_PETS]->(p:Pets) RETURN r, path ORDER BY i.id, p.id"
+    provisa_client.query_to_parquet(path, "paths.parquet", role="org_admin")
+    pd.testing.assert_frame_equal(
+        pd.read_parquet("paths.parquet"), provisa_client.query(path, role="org_admin")
+    )
+    many = "MATCH (p:PetStore:Pets) UNWIND range(1, 5000) AS i RETURN p.name AS name, i"
+    cut = provisa_client.query_to_parquet(many, "cut.parquet", role="pet_analyst")
+    assert cut.rows == 100 and len(cut.warnings) == 1
