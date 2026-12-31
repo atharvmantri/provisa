@@ -40,6 +40,7 @@ import sqlglot.expressions as exp
 from provisa._encoders import http_graphql as compiled
 from provisa.api import http_graphql, kept_reads
 from provisa.core import model_epochs
+from provisa.core.catalog_types import is_json_type
 
 if TYPE_CHECKING:
     from provisa.api.rest.cypher_plan import CypherTranslation
@@ -263,6 +264,8 @@ async def _kept(
     holds = await answer.columns_of(plan, translation, rows, oids, decimals=True)
     if holds is None:
         raise kept_reads.Pythons("one of its columns is one only Python writes")
+    if _may_hold_a_document(plan, translation, holds, oids, state):
+        raise kept_reads.Pythons("its JSON may hold a document, whose form its value decides")
     if plan.route == Route.ENGINE:
         source_id, pool = "", state.federation_engine.lent_pool().pool_name
     else:
@@ -297,6 +300,44 @@ async def _kept(
         # not kept (answer._reads_batches): the request's own deadline bounds every one that is.
         "role_limit_ms": None,
     }
+
+
+#: PostgreSQL's types json and jsonb, by oid.
+_JSON_OIDS = frozenset({114, 3802})
+
+
+def _may_hold_a_document(
+    plan: Any,
+    translation: CypherTranslation,
+    holds: list[tuple[str, str]],
+    oids: list[int],
+    state: Any,
+) -> bool:
+    """Whether an answer's JSON may hold what a user stored as JSON, or a map saying of itself that
+    it is virtual. Python takes such a map for a node, a relationship or a path by what is in it:
+    its form is known only as its row is read, when the rows before it may have been given."""
+    from provisa.bolt import answer
+    from provisa.pgwire.served_plan import tables_read
+
+    if not any(
+        answer.is_json(kind) or oid in _JSON_OIDS
+        for (_, kind), oid in zip(holds, oids, strict=True)
+    ):
+        return False
+    if "virtual" in translation.text:
+        return True
+    types = state.schema_build_cache["column_types"]
+    return any(
+        table not in types or any(_is_document(column.data_type) for column in types[table])
+        for table in tables_read(plan)
+    )
+
+
+def _is_document(registered: str) -> bool:
+    typed = exp.DataType.build(registered, dialect="postgres", udt=True)
+    while typed.is_type(exp.DataType.Type.ARRAY) and typed.expressions:
+        typed = typed.expressions[0]  # an array of values holds no map
+    return is_json_type(typed.sql())
 
 
 def _check_plan(plan: Any, rows: Any, translation: CypherTranslation, state: Any) -> None:

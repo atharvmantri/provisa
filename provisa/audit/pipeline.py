@@ -569,16 +569,11 @@ def write_refusals_recorded(
 def failed_status(exc: BaseException) -> int:
     """The status a statement that ended with ``exc`` while it ran is recorded with: a ceiling of
     its tier is the tier's refusal (402, REQ-1044), a ``PermissionError`` a refusal (403,
-    REQ-1386), a floating-point element JSON has no form for one too (422, REQ-1965), and anything
-    else the server's failure (500)."""
-    from provisa.core.json_refusal import non_finite_refusal
-
+    REQ-1386), and anything else the server's failure (500)."""
     if getattr(exc, "status_code", None) == 402:  # noqa: PLR2004 - HTTP Payment Required
         return 402
     if isinstance(exc, PermissionError):
         return 403
-    if non_finite_refusal(exc) is not None:
-        return 422
     return 500
 
 

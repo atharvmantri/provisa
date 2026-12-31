@@ -341,7 +341,7 @@ impl Answering {
         if self.given == 0 && !self.begun && matches!(why, Stopped::Python(_)) {
             self.owed = None;
         }
-        self.record(status_of(&why));
+        self.record(500);
         why
     }
 
@@ -353,18 +353,6 @@ impl Answering {
             let (duration, at) = (begun.elapsed(), SystemTime::now());
             room.record(Pending { duration, at, status, rows: Some(self.given), ..record });
         }
-    }
-}
-
-/// What the statement writes in place of a floating-point element JSON has no form for (REQ-1965,
-/// `provisa.core.json_refusal.NON_FINITE`): the source refuses it by that name.
-const NON_FINITE: &str = "json.non_finite_number";
-
-/// The status Python records a statement that ended so with (`provisa.audit.pipeline.failed_status`).
-fn status_of(why: &Stopped) -> u16 {
-    match why {
-        Stopped::Source(Failure::Server(said)) if said.message.contains(NON_FINITE) => 422,
-        _ => 500,
     }
 }
 

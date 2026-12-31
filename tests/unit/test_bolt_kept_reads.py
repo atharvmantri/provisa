@@ -57,9 +57,11 @@ _SPANS = (
     "CREATE TABLE public.spans (id integer PRIMARY KEY, ends double precision[]);"
     "INSERT INTO public.spans VALUES (1, '{0.5,1}'), (2, '{2}')"
 )
-_KINDS = [q for q in _PACKED if ":Rides)" not in q]
+#: Of a table with a JSON column, in JSON.
+_DOCUMENTS = [q for q in _PACKED if "(p:Parcels) RETURN" in q and "p.seal" not in q]
+_KINDS = [q for q in _PACKED if ":Rides)" not in q and q not in _DOCUMENTS]
 #: A map made in the statement is DuckDB's to read where that is the engine, and is not kept.
-_ENGINES = [q for q in _KINDS if "RETURN {" in q]
+_MAP = "MATCH (t:Trips) RETURN {id: t.id, zone: t.zone} AS m ORDER BY t.id"
 _VERSIONS = pytest.mark.parametrize("version", [(5, 4), (4, 4)], ids=["bolt5", "bolt4"])
 
 
@@ -204,7 +206,7 @@ def test_a_repeat_of_each_statement_is_answered_from_its_kept_plan(server, role,
 def test_a_kept_read_of_each_kind_of_value_is_the_one_python_gives(server, on, role, version):
     wrong = []
     with Client(server, role, version) as client:
-        for query in _KINDS if on == "engine" else [q for q in _KINDS if q not in _ENGINES]:
+        for query in [*_KINDS, _MAP] if on == "engine" else _KINDS:
             _keep(server, False)
             python = _whole(client, query, {})
             _made_kept(server, client, query)
@@ -511,10 +513,9 @@ def test_a_number_json_has_no_form_for_is_given_as_python_gives_it(
     assert recorded[0] == recorded[1]
 
 
-def test_a_read_whose_rows_come_to_hold_what_only_python_writes_is_its_again(server, postgres, on):
-    """A row past the first ones cannot be taken back, and its client is told of a failure; the read
-    is kept no more."""
-    query = "MATCH (p:Parcels) RETURN p ORDER BY p.id"
+@pytest.mark.parametrize("tags", ['{"virtual": true}', '{"nodes": [], "edges": []}'])
+def test_json_that_may_hold_a_stored_document_is_python_to_write(server, postgres, on, tags):
+    """What such a document is taken for is decided by its value, in whatever row it comes."""
     with (
         psycopg.connect(postgres.dsn(_database(on)), autocommit=True) as conn,
         Client(server, "org_admin", (5, 4)) as client,
@@ -525,21 +526,70 @@ def test_a_read_whose_rows_come_to_hold_what_only_python_writes_is_its_again(ser
                 f"INSERT INTO {table} (id) SELECT n FROM generate_series(1000, 1099) n".encode()
             )
         try:
-            _made_kept(server, client, query)
-            for table in tables:
-                conn.execute(
-                    f"""UPDATE {table} SET tags = '{{"virtual": true}}' WHERE id = 1099""".encode()
-                )
-            _keep(server, False)
-            python = _whole(client, query, {})
-            _keep(server, True)
-            ran, _, end = _whole(client, query, {})
-            assert (ran[1], end[1]) == (msg.SUCCESS, msg.FAILURE)
-            assert _whole(client, query, {}) == python
-            assert _keep(server, False) == 1
+            for query in _DOCUMENTS:
+                _keep(server, True)
+                for _ in range(3):
+                    _whole(client, query, {})
+                for table in tables:
+                    conn.execute(f"UPDATE {table} SET tags = %s WHERE id = 1099".encode(), [tags])
+                after = _whole(client, query, {})
+                assert _keep(server, False) == 0
+                assert after == _whole(client, query, {})
+                for table in tables:
+                    conn.execute(f"UPDATE {table} SET tags = NULL WHERE id = 1099".encode())
         finally:
             for table in tables:
                 conn.execute(f"DELETE FROM {table} WHERE id >= 1000".encode())
+
+
+def test_a_kept_answer_pulled_after_its_deadline_ends_as_python_ends_it(server):
+    recorded, answers = [], []
+    with Client(server, "org_admin", (5, 4)) as client:
+        _made_kept(server, client, _MANY)
+        _set(server, limits__request_timeout=2)
+        try:
+            _made_kept(server, client, _MANY)
+            for keep in (False, True):
+                _keep(server, keep)
+                records = Records(server)
+                said = _said(client, msg.RUN, _MANY, {}, {}) + _said(client, msg.PULL, {"n": 5})
+                time.sleep(2.5)
+                said += _said(client, msg.PULL, {"n": -1})
+                answers.append(said)
+                assert client.said(msg.RESET)[-1][1] == msg.SUCCESS
+                recorded += records.take(1)
+            assert _keep(server, False) == 1
+        finally:
+            _set(server, limits__request_timeout=None)
+        assert len(_whole(client, _MANY, {})[1]) == 2500
+    assert b"TransactionTimedOut" in answers[0][-1]
+    assert answers[0] == answers[1]
+    assert recorded[0] == recorded[1]
+
+
+def test_a_run_python_answers_leaves_the_kept_result_before_it_open(server):
+    answers = []
+    with Client(server, "org_admin", (5, 4)) as client:
+        _made_kept(server, client, _MANY)
+        for keep in (False, True):
+            _keep(server, keep)
+            said = _said(client, msg.BEGIN, {})
+            said += _said(client, msg.RUN, _MANY, {}, {})
+            said += _said(client, msg.PULL, {"n": 5})
+            said += _said(
+                client,
+                msg.RUN,
+                "MATCH (m:Many) WHERE m.id IN $ids RETURN m.id AS id ORDER BY id",
+                {"ids": [3, 4 + keep]},
+                {},
+            )
+            said += _said(client, msg.PULL, {"n": 1, "qid": 1})
+            said += _said(client, msg.PULL, {"n": -1, "qid": 0})
+            said += _said(client, msg.DISCARD, {"n": -1, "qid": 1})
+            said += _said(client, msg.COMMIT)
+            answers.append(said)
+        assert _keep(server, False) == 1
+    assert answers[0] == answers[1]
 
 
 def test_a_failure_of_a_result_set_aside_is_told_when_it_is_pulled(server):
@@ -652,7 +702,7 @@ def test_a_revocation_holds_within_five_seconds_on_an_open_connection(secured, g
                 break
             assert began - saved < 5
             client.said(msg.PULL, {"n": -1})
-    _keep(secured, False)
+    assert _keep(secured, False) > 0  # until then, from the kept read
 
 
 def test_what_a_graph_session_holds_is_python_to_read(secured):

@@ -549,13 +549,3 @@ fn many_threads_read_a_file_through_one_loop() {
     }
     std::fs::remove_file(path).unwrap();
 }
-
-#[test]
-fn a_number_json_has_no_form_for_is_the_statements_own_fault() {
-    let refused = |message: &str| {
-        let said = ops_pgexec::ServerError { message: message.into(), ..Default::default() };
-        status_of(&Stopped::Source(Failure::Server(said)))
-    };
-    assert_eq!(refused("invalid input syntax for type double precision: \"json.non_finite_number: NaN\""), 422);
-    assert_eq!(refused("division by zero"), 500);
-}

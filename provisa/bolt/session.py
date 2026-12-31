@@ -1898,7 +1898,6 @@ class BoltSession:
             self._fail_timed_out(deadline)
             return
         from provisa.api.http_graphql import failure_of
-        from provisa.core.json_refusal import non_finite_refusal
         from provisa.core.request_context import serving
 
         if failure[1] == "unwritten":
@@ -1909,7 +1908,7 @@ class BoltSession:
             if not isinstance(exc, Exception):
                 raise exc
         with serving(*self._serving()):  # what a failure is told as is the org's
-            self._fail(what, non_finite_refusal(exc) or exc)
+            self._fail(what, exc)
 
     def _pull_rows(self, n: int) -> None:
         log.debug(

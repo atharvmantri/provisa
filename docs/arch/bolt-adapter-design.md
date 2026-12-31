@@ -177,6 +177,7 @@ It says "Python's" before the client has been sent anything. Python unpacks the 
 | `tx_metadata` with a `provisa_redirect` entry | Delivered elsewhere |
 | `// @provisa cache=true` | The response cache's answer. A later job, as the HTTP front serves it |
 | A read of a role whose own time limit is tighter than the request's | It is answered by the terminal that holds rows whole |
+| An answer with JSON in it, of a table with a JSON column `[code]` | Python takes a stored map for a node or a path by what is in it, which is known only as its row is read. The rows before it may have been given |
 | What the Cypher front leaves to Python for its plan, except what only its JSON writer has no form for (a duration, a zoned date-time, a point, a map or mixed list), and what `kept_reads.check_deployment` and `check_org` refuse | The same reasons |
 
 Whether a text is one of the first row's is decided once, when it is kept.
@@ -212,7 +213,7 @@ The input is the engine's batches as cells (section 3), and for each column what
 
 Python reads the batches in one of two ways `[code]`:
 
-- **From the cursor**, for a read of a PostgreSQL source or of the PostgreSQL engine. For the source, the encoder reads libpq's own result and no Python row is built. The same holds for the engine's, on a connection its read pool lends, whatever the number of rows. A date-time with a zone is told by its offset there, as the engine's rows hold it. A read of a Databricks view the engine reads in place comes from the driver as Python rows, a batch at a time, and those are packed. A number JSON has no form for, inside a node, is refused by its name as before (REQ-1965).
+- **From the cursor**, for a read of a PostgreSQL source or of the PostgreSQL engine. For the source, the encoder reads libpq's own result and no Python row is built. The same holds for the engine's, on a connection its read pool lends, whatever the number of rows. A date-time with a zone is told by its offset there, as the engine's rows hold it. A read of a Databricks view the engine reads in place comes from the driver as Python rows, a batch at a time, and those are packed.
 - **From the result `_execute_plan` holds**, for every other read: another source or engine, the response cache, a list held to the row limit, a role whose own time limit is the tighter one, a replica or an engine to wait for. An Arrow result goes to the encoder as its batches.
 
 The batches are kept until the answer is packed. If the encoder leaves one to Python, the rows are built from the same batches and the statement is not run again. The answer Python reads is still held whole until it is pulled. A kept read's is not: its batches are read and packed as the client pulls them (section 5).
