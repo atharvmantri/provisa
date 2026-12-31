@@ -141,7 +141,8 @@ for (const width of [1280, 1900]) {
       ["classification", cls],
       ["entities", ent],
     ] as const) {
-      expect(width - l.add.right, `${name}: add button off the right edge`).toBeGreaterThan(8);
+      // It ends at the page's own side margin (REQ-2277).
+      expect(width - l.add.right, `${name}: add button off the right edge`).toBe(8);
       expect(
         Math.abs(l.add.middle - l.filter.middle),
         `${name}: add on the filter's line`,

@@ -57,6 +57,7 @@ for (const width of [768, 1280, 1900]) {
       expect(Math.round(main.x), `${route}: the page beside the list`).toBe(listWidth);
       if (route === "/tables") {
         // The bar's last action ends where the page under it does (REQ-2277).
+        await expect(page.locator(".page").first()).toBeVisible({ timeout: 90_000 });
         const ends = await page.evaluate(() =>
           [".navbar", ".page"].map(
             (selector) => getComputedStyle(document.querySelector(selector)!).paddingInlineEnd,
