@@ -28,9 +28,43 @@ The cell's result is a pandas DataFrame, and the name after the magic, `pets`, a
 | Lion 1 | 1500.0 |
 | Lion 2 | 1500.0 |
 
-The whole DataFrame is held in the notebook's memory. Streaming spares the server and does nothing for the notebook, so a result larger than the kernel's memory still fails there. For one that size, [read it batch by batch](#read-it-batch-by-batch).
+The whole DataFrame is held in the notebook's memory. Streaming spares the server and does nothing for the notebook, so a result larger than the kernel's memory still fails there. For one that size, [save it to a Parquet file](#save-the-result-to-a-parquet-file).
 
 This is Jupyter on your own machine or server. In the Notebook tab of Provisa's own UI, the same cell works, but Python runs in your browser and the answer comes back as JSON over HTTP.
+
+### Save the result to a Parquet file
+
+Add `--parquet` and a file name. The rows go to the file as they arrive, so the result can be larger than the notebook's memory:
+
+```text
+%%cypher --parquet pets.parquet --role org_admin
+MATCH (p:PetStore:Pets)
+RETURN p.name AS name, p.price AS price, p AS pet
+```
+
+The cell answers with the file's path, its row count and its size, and makes no DataFrame. If your role's [row limit](#get-every-row) cut the result, a second line says so. Put quotes around a file name that has spaces in it.
+
+From Python, `query_to_parquet()` does the same:
+
+```python
+import provisa_client
+
+saved = provisa_client.query_to_parquet(
+    "MATCH (p:PetStore:Pets) RETURN p.name AS name, p.price AS price, p AS pet",
+    "pets.parquet",
+    role="org_admin",
+    replace=True,
+)
+print(saved.path, saved.rows, saved.bytes)
+```
+
+On a `ProvisaClient` of your own, call `flight_parquet(cypher, "pets.parquet")`.
+
+A file that already exists is refused before the query runs. Pass `--replace` in a cell, or `replace=True` in Python, to replace it. The client writes under a temporary name in the same folder and renames the file once the last row is in. If the read fails, no new file appears, and a file you asked to replace is still the old one.
+
+Columns read back from the file as they are in the DataFrame, so a node or a relationship is [JSON text](#what-each-value-looks-like-in-arrow) in both.
+
+Provisa's own Notebook tab refuses `--parquet`, because Python there runs in your browser and its files are in the page's memory. A connection whose `transport` is `http` refuses it too, since only Arrow Flight streams the rows.
 
 ## From Python: `flight()` and `flight_df()`
 

@@ -34,7 +34,8 @@ _ROWS = 8192
 
 
 class _Server(fl.FlightServerBase):
-    """Answers every ticket with ``batches()`` over ``schema``, and keeps the tickets."""
+    """Answers every ticket with ``batches()`` (batches over ``schema``, or a whole table), and
+    keeps the tickets."""
 
     def __init__(self, schema: pa.Schema, batches) -> None:
         super().__init__("grpc://127.0.0.1:0")
@@ -43,11 +44,14 @@ class _Server(fl.FlightServerBase):
 
     def do_get(self, context, ticket):  # noqa: ARG002 - Flight override signature
         self.tickets.append(json.loads(ticket.ticket))
-        return fl.GeneratorStream(self.schema, self.batches())
+        answer = self.batches()
+        if isinstance(answer, pa.Table):
+            return fl.RecordBatchStream(answer)
+        return fl.GeneratorStream(self.schema, answer)
 
 
 def _table_server(table: pa.Table) -> _Server:
-    return _Server(table.schema, lambda: iter(table.to_batches()))
+    return _Server(table.schema, lambda: table)
 
 
 def _client(server: _Server, **kwargs) -> ProvisaClient:
