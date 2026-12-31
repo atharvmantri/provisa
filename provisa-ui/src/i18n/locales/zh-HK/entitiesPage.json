@@ -56,7 +56,7 @@
     "edit": "編輯",
     "definitionLabel": "定義",
     "referencesTitle": "引用",
-    "refersTo": "透過 {{relationship}} 參照 {{table_name}}.{{column_name}}",
+    "refersTo": "透過 {{relationship}} 參照 <column>{{table_name}}.{{column_name}}</column>",
     "noReferences": "暫無引用。",
     "aliasesTitle": "別名",
     "noAliases": "沒有別名。",
@@ -81,8 +81,8 @@
     "aliasListCutoffLabel": "門檻",
     "aliasListCutoffNone": "無",
     "aliasListMapsTo": "配對為",
-    "aliasListScored": "按 {{score}} 評分",
-    "aliasListScoredCutoff": "按 {{score}} 評分，至少 {{cutoff}}",
+    "aliasListScored": "按 <column>{{score}}</column> 評分",
+    "aliasListScoredCutoff": "按 <column>{{score}}</column> 評分，至少 {{cutoff}}",
     "addAliasList": "新增別名清單",
     "removeAliasList": "移除別名清單",
     "exclusionsTitle": "排除項目",
@@ -201,7 +201,8 @@
         "fuzzy": "{{column}}（近似配對）",
         "column": "{{column}}（兩個名稱的別名）",
         "mention": "掃描的文字"
-      }
+      },
+      "hidden": "對您的角色隱藏：{{count}}"
     },
     "foundNames": {
       "title": "文字中發現的名稱",

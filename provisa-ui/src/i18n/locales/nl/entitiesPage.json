@@ -56,7 +56,7 @@
     "edit": "Bewerken",
     "definitionLabel": "Definitie",
     "referencesTitle": "Verwijzingen",
-    "refersTo": "verwijst naar {{table_name}}.{{column_name}}, via {{relationship}}",
+    "refersTo": "verwijst naar <column>{{table_name}}.{{column_name}}</column>, via {{relationship}}",
     "noReferences": "Nog geen verwijzingen.",
     "aliasesTitle": "Aliassen",
     "noAliases": "Geen aliassen.",
@@ -81,8 +81,8 @@
     "aliasListCutoffLabel": "Drempel",
     "aliasListCutoffNone": "Geen",
     "aliasListMapsTo": "komt overeen als",
-    "aliasListScored": "gescoord door {{score}}",
-    "aliasListScoredCutoff": "gescoord door {{score}}, minstens {{cutoff}}",
+    "aliasListScored": "gescoord door <column>{{score}}</column>",
+    "aliasListScoredCutoff": "gescoord door <column>{{score}}</column>, minstens {{cutoff}}",
     "addAliasList": "Aliaslijst toevoegen",
     "removeAliasList": "Aliaslijst verwijderen",
     "exclusionsTitle": "Uitsluitingen",
@@ -201,7 +201,8 @@
         "fuzzy": "{{column}} (bijna-overeenkomst)",
         "column": "{{column}} (alias van twee namen)",
         "mention": "Gescande tekst"
-      }
+      },
+      "hidden": "Verborgen voor uw rol: {{count}}"
     },
     "foundNames": {
       "title": "Namen gevonden in tekst",

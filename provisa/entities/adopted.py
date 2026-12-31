@@ -14,9 +14,12 @@ golden records as, each written again from the entity.
 The SQL of an adopted view is the entity's golden record's, whole: no one edits it. The columns it
 registers are the adopter's choice of them, so what they left out stays out and what they named,
 masked or granted stays so. A column is new to the view when the entity did not offer it at the last
-sync, which the view's ``golden_record`` records (``GoldenRecord.columns``)."""
+sync, which the view's ``golden_record`` records (``GoldenRecord.columns``).
 
-# Requirements: REQ-2281
+A view follows what feeds its columns too: a source its entity gained since gives its rules, once,
+to the columns it feeds (REQ-1922, :func:`provisa.mv.source_rules.copy_source_rules`)."""
+
+# Requirements: REQ-1922, REQ-2281
 
 from __future__ import annotations
 
@@ -30,13 +33,14 @@ from sqlglot import exp
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
+    from provisa.core.models import Table
     from provisa.core.repositories.integrity import Dependent
     from provisa.entities.views import Declared
 
 log = logging.getLogger(__name__)
 
 
-def _with_kept(sql: str, kept: Iterable[str]) -> str:
+def with_kept(sql: str, kept: Iterable[str]) -> str:
     """``sql`` with each column of ``kept``, which the entity gives no value of, as NULL."""
     names = list(kept)
     if not names:
@@ -76,11 +80,41 @@ async def kept_columns(conn: "Connection", table_id: int) -> list[str]:
     return [c["column_name"] for c in stored["columns"] if c["column_name"] not in offered]
 
 
+async def with_own_record(conn: "Connection", table: "Table") -> "Table":
+    """``table``, as a configuration declares it, recording what this org's entity offered it: what
+    the view registered here records, and nothing for one that is not registered. The file's own
+    record is of the org it was written from."""
+    from sqlalchemy import and_
+
+    from provisa.core.schema_org import registered_tables as rt
+
+    if table.golden_record is None:
+        return table
+    held = (
+        await conn.execute_core(
+            select(rt.c.golden_record).where(
+                and_(
+                    rt.c.source_id == table.source_id,
+                    rt.c.schema_name == table.schema_name,
+                    rt.c.table_name == table.table_name,
+                    rt.c.retired.is_(False),
+                )
+            )
+        )
+    ).scalar_one_or_none()
+    known = None
+    if held is not None and held["entity"] == table.golden_record.entity:
+        known = held.get("columns")
+    record = table.golden_record.model_copy(update={"columns": known})
+    return table.model_copy(update={"golden_record": record})
+
+
 async def follow(conn: "Connection", golden: Mapping[str, "Declared"]) -> bool:
     """Bring each adopted view to its entity's golden record: ``golden``, by entity. A view whose
     entity declares none (out of service, or two of its values taking one name, which is reported
     where it is declared) is left as it is. True when a view changed."""
     from provisa.core.schema_org import registered_tables as rt
+    from provisa.mv.source_rules import copy_source_rules, stored_rules
 
     rows = (
         await conn.execute_core(
@@ -89,12 +123,22 @@ async def follow(conn: "Connection", golden: Mapping[str, "Declared"]) -> bool:
             .order_by(rt.c.id)
         )
     ).fetchall()
+    following = {
+        row.id: declared
+        for row in rows
+        if (declared := golden.get(row.golden_record["entity"])) is not None
+    }
+    if not following:
+        return False
+    before = await stored_rules(conn)
     changed = False
-    for row in rows:
-        declared = golden.get(row.golden_record["entity"])
-        if declared is not None:
-            changed = await _follow(conn, row.id, declared) or changed
-    return changed
+    for table_id, declared in following.items():
+        changed = await _follow(conn, table_id, declared) or changed
+    # Asked of each, written again or not: a source its entity gains for a value it had leaves the
+    # view's SQL as it was.
+    await copy_source_rules(conn, before, only=set(following))
+    after = await stored_rules(conn)
+    return changed or any(after.columns.get(i) != before.columns.get(i) for i in following)
 
 
 async def _follow(conn: "Connection", table_id: int, declared: "Declared") -> bool:
@@ -106,6 +150,16 @@ async def _follow(conn: "Connection", table_id: int, declared: "Declared") -> bo
     marker = GoldenRecord.model_validate(stored["golden_record"])
     held = {c["column_name"]: c for c in stored["columns"]}
     offered = [name for name, _type in declared.view.columns]
+    if marker.columns is None and (absent := [name for name in held if name not in offered]):
+        # Declared with a column its entity does not offer: what feeds it may not be registered
+        # yet, as at the first load of an org. Nothing its file states of the column is dropped.
+        log.info(
+            "adopted view %r waits to be written from entity %r, which has no %s",
+            stored["table_name"],
+            marker.entity,
+            ", ".join(absent),
+        )
+        return False
     # A marker that records none is a view adopted before they were: which of the columns it lacks
     # its adopter left out is not known, so it is given none of them.
     known = set(offered if marker.columns is None else marker.columns)
@@ -146,7 +200,7 @@ async def _follow(conn: "Connection", table_id: int, declared: "Declared") -> bo
                 )
             )
 
-    sql = _with_kept(declared.sql, kept)
+    sql = with_kept(declared.sql, kept)
     # One refused its name is not recorded: it is still new when the name is free.
     recorded = [n for n in offered if n in held or n in known or n in gained]
     columns = [n for n in held if n in offered or n in kept] + gained
