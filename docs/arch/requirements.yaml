@@ -6834,7 +6834,7 @@
   docs:
   - arch/vectors.md
 - id: REQ-427
-  status: complete
+  status: in-progress
   group: 4. Source Connectors
   category: Vector Search
   feature: vector-search-columns
@@ -8329,7 +8329,7 @@
   docs:
   - configuration.md
 - id: REQ-205
-  status: complete
+  status: in-progress
   group: 5. Query Languages, Compilation & Operations
   category: Tracked Functions & Custom Mutations
   feature: commands-and-functions-tracked-functions
@@ -14698,7 +14698,7 @@
   docs:
   - pgwire.md
 - id: REQ-532
-  status: complete
+  status: in-progress
   group: 8. Client Access & Protocols
   category: pgwire Server
   feature: postgres-wire-protocol-catalog
@@ -16547,7 +16547,7 @@
     status: neutral
     rationale: ''
 - id: REQ-062
-  status: complete
+  status: in-progress
   group: 10. UI & Admin Surfaces
   category: UI & Frontend
   feature: admin-console-surface
@@ -18073,7 +18073,7 @@
   docs:
   - sources.md
 - id: REQ-227
-  status: complete
+  status: in-progress
   group: 11. Platform, Infrastructure & Delivery
   category: Installer & Packaging
   feature: installation-desktop
@@ -22153,7 +22153,7 @@
     status: neutral
     rationale: ''
 - id: REQ-742
-  status: complete
+  status: in-progress
   group: 1. Access Governance & Security
   category: Security
   feature: row-security-and-masking-masking
@@ -26762,7 +26762,7 @@
   tests:
   - tests/unit/test_freshness.py
 - id: REQ-858
-  status: complete
+  status: in-progress
   since: 2026-07
   group: 4. Source Connectors
   category: Freshness Module
@@ -34420,7 +34420,7 @@
     '
   since: 2026-08
 - id: REQ-1072
-  status: complete
+  status: in-progress
   group: 11. Platform, Infrastructure & Delivery
   category: Data Catalog Integration
   feature: catalog-and-discovery-metadata-export
@@ -37560,7 +37560,7 @@
 
     '
 - id: REQ-1174
-  status: complete
+  status: in-progress
   group: 1. Access Governance & Security
   category: Query Complexity Limits
   feature: approvals-and-limits-query-limits
@@ -37650,7 +37650,7 @@
   docs:
   - security.md
 - id: REQ-1175
-  status: complete
+  status: in-progress
   group: 11. Platform, Infrastructure & Delivery
   category: Release Integrity
   feature: installation-packaging
@@ -39913,7 +39913,7 @@
   - pgwire.md
   - security.md
 - id: REQ-1235
-  status: complete
+  status: in-progress
   since: 2026-10
   group: 13. Multi-Tenancy & Organizations
   category: Org Identity & Subdomain Addressing
@@ -41203,7 +41203,7 @@
   - python-client.md
   - security.md
 - id: REQ-1264
-  status: complete
+  status: in-progress
   since: 2026-06
   tests:
   - tests/integration/test_auth_integration.py
@@ -43249,7 +43249,7 @@
     and revocable.
   notes: 'Roadmap audit 2026-10-13: built, but not complete until it has a test: no unit test'
 - id: REQ-1304
-  status: complete
+  status: in-progress
   group: 1. Access Governance & Security
   category: Authorization
   feature: organizations-administration
@@ -46802,7 +46802,7 @@
   docs:
   - admin.md
 - id: REQ-1387
-  status: complete
+  status: in-progress
   since: 2026-08
   group: 3. Source Registration & Data Modeling
   category: Business Glossary & Ontology
@@ -50188,7 +50188,7 @@
   - REQ-1306
   - REQ-1477
 - id: REQ-1483
-  status: complete
+  status: in-progress
   since: 2026-08
   group: 12. Migration & Compatibility (Hasura)
   category: Hasura Migration
@@ -53068,7 +53068,7 @@
   - REQ-1525
   since: 2026-08
 - id: REQ-1528
-  status: complete
+  status: in-progress
   since: 2026-10
   target: 2026-Q4
   group: 13. Multi-Tenancy & Organizations
@@ -59244,7 +59244,7 @@
 
     '
 - id: REQ-1652
-  status: complete
+  status: in-progress
   since: 2026-09
   group: 4. Source Connectors
   category: Materialization Store
@@ -65791,7 +65791,7 @@
       creation) is unique to Provisa. Competitors like Trino and Denodo lack an MCP interface; Hasura
       has no MCP and no similar propose-vs-execute separation for agent workflows.
 - id: REQ-1793
-  status: in-progress
+  status: complete
   group: 11. Platform, Infrastructure & Delivery
   category: Licensing
   feature: licensing-and-editions-registration
@@ -65815,7 +65815,6 @@
   - site/README.md
   - scripts/generate_license_keypair.py
   - provisa/licensing/keys.py
-  target: 2026-Q4
   scenario: 'Given a user visiting provisa.dev/register
 
     When they fill and submit the registration form with valid email and machine_id
@@ -65837,6 +65836,9 @@
   - REQ-1138
   - REQ-1139
   notes: 'Roadmap audit 2026-10-13: partly built. Missing: behaviour present, no test'
+  since: 2026-12
+  tests:
+  - provisa-ui/src/__tests__/siteRegistration.test.ts
 - id: REQ-1794
   status: complete
   since: 2026-09
@@ -77027,7 +77029,7 @@
 
     '
 - id: REQ-091
-  status: complete
+  status: in-progress
   group: 1. Access Governance & Security
   category: Column-Level Masking
   feature: row-security-and-masking-masking
@@ -77035,7 +77037,12 @@
   type: behavioral
   description: 'Type validation: regex masking only allowed on string types (varchar, char, text); numeric
     types reject regex rules at config load time. Attempting to configure regex on a numeric/boolean/date
-    column raises a validation error at config load time. `NULL` replacement only allowed on nullable columns. If the column is NOT NULL, config validation rejects `value: NULL`.'
+    column raises a validation error at config load time. [SUPERSEDED by REQ-742 amendment, 2026-11-20 --
+    a NULL constant mask is allowed on a NOT NULL column. Kept here for history; do not implement against
+    it.] `NULL` replacement only allowed on nullable columns. If the column is NOT NULL, config validation
+    rejects `value: NULL`. [END SUPERSEDED BLOCK] (Amended 2026-12-31 by the maintainer, A NULL MASK ON
+    A NOT NULL COLUMN.) A NULL constant mask is accepted on a NOT NULL column, as REQ-742 says, since a
+    masked column is reported nullable to the readers it masks (REQ-2131).'
   code:
   - provisa/security/masking.py
   tests:
@@ -77047,13 +77054,22 @@
     taken from the plan''s own sentences. Audited 2026-10-03 against the code: masking.py:86-115 validation
     raises on non-string regex and NOT NULL NULL; e2e test_regex_on_integer_rejected:387.'
   since: 2026-01
-  scenario: 'Given a regex mask on a numeric column, or NULL constant on a NOT NULL column
+  scenario: 'Given a regex mask on a numeric column
+
 
     When config is validated
 
+
     Then a validation error is raised
 
-    '
+
+    Given a NULL constant mask on a NOT NULL column
+
+
+    When config is validated
+
+
+    Then it is accepted, and the column is reported nullable to the readers it masks'
 - id: REQ-116
   status: complete
   since: 2026-04
@@ -79202,8 +79218,8 @@
 
     And with authentication on, an Arrow Flight catalog listing requires a credential and lists only the tables, columns and commands that caller''s roles may see'
 - id: REQ-1953
-  status: in-progress
-  since: 2026-10
+  status: complete
+  since: 2026-12
   group: 10. UI & Admin Surfaces
   category: Data Products
   feature: catalog-and-discovery-data-products
@@ -79233,23 +79249,23 @@
   - REQ-1443
   - REQ-1945
   notes: 'Maintainer 2026-10-08: we should automatically add profile results to a data product''s data quality panel; (later) we would only put published data profile results, which have security by definition. Lead''s first reading proposed a value-free summary shown automatically and value-level detail only when registered; the maintainer''s rule is simpler and replaces it: registered results only, governed as any table.'
-  scenario: 'Given a data product containing a table that is a member of a data profiler whose result tables are registered
+  scenario: 'Given a data product whose table a data profiler has profiled
 
-    When a viewer opens the product''s Data Quality panel
+    When a reader opens the product''s Profile tab
 
-    Then the panel lists the published profile results beside its checks, under a heading of their own
+    Then each dataset shows its latest profile as the reader''s acting role sees the data
 
-    And each result is read as the viewer reads any governed table, so visibility, masks and row rules decide what the viewer sees
+    And a masked or PII-tagged column shows its type, null rate and distinct count and no value
 
-    Given a profiler whose result tables are not registered
+    And a dataset with no profile says so
 
-    When a viewer opens the product''s Data Quality panel
+    When the product is published to a catalog that takes table and column profiles
 
-    Then no profile of that profiler appears
-
-    When the product is published
-
-    Then its published profile results are sent to a catalog that takes table and column profiles'
+    Then its members'' latest profiles are sent, naming only the columns the catalog is given'
+  tests:
+  - tests/unit/test_metadata_export_profiles.py
+  - tests/unit/test_offer_hooks.py
+  - provisa-ui/src/pages/data-products/tabs/__tests__/ProfileTab.test.tsx
 - id: REQ-1954
   status: complete
   since: 2026-10
@@ -84626,7 +84642,7 @@ And a cell that reads shop.orders into a DataFrame, fits a model and plots it sh
   - security.md
   - configuration.md
 - id: REQ-2074
-  status: complete
+  status: in-progress
   since: 2026-10
   group: 1. Access Governance & Security
   category: Write Admission
@@ -87345,7 +87361,7 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
   - provisa-ui/src/__tests__/GraphDropUnlabelled.test.ts
 - id: REQ-2136
   value: 'Filter the ontology graph with SPARQL directly from the Ontology page controls, or open it as a query.'
-  status: complete
+  status: in-progress
   since: 2026-10
   tests:
   - provisa-ui/src/components/graph3d/__tests__/openAsQuery.test.tsx
@@ -87519,7 +87535,7 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
   target: "2027-Q1"
 - id: REQ-2141
   value: Glossary terms derive their OWL type automatically from what they are grounded in—no manual classification.
-  status: complete
+  status: in-progress
   docs:
   - admin-graphql.md
   - api-reference.md
@@ -87535,71 +87551,300 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
   feature: glossary-tags-ontology-terms
   priority: SHOULD
   type: behavioral
-  description: '>- A term stays the curated word, a SKOS concept, and its OWL role is derived from what it grounds. A term grounded in a table or view is a Class, whose instances are that table''s rows. A term grounded in a column is a Property: a datatype property for a column of values, an object property for a reference column. A term grounded in nothing (an abstract term) is a Concept and may be a superclass. TABLE-LEVEL GROUNDING is new: [SUPERSEDED by REQ-2141, 2026-10-22 -- the requirement does not fix how a table grounding is stored (STORAGE-NEUTRAL below). Kept here for history; do not implement against it.] a term reference with no column grounds the term in the table itself, so glossary_term_refs no longer requires column_name. [END SUPERSEDED BLOCK] A class term may ground many tables or views, and a table is grounded by at most one class term. A table without a primary key cannot be grounded as a class, and the grounding is refused, naming the table. [SUPERSEDED by REQ-2141, 2026-10-23 -- a term''s roles are exclusive (EXCLUSIVE ROLES below): a term owning column refs is not grounded in a table, nor the reverse. Kept here for history; do not implement against it.] Grounding is additive [END SUPERSEDED BLOCK] and never a prerequisite. EVERY TABLE IS A CLASS BY DEFAULT, as in the W3C Direct Mapping: each row is an instance with the IRI {public URL}/id/{domain}/{table}/{primary key}, typed by its table, and a class term additionally types the instances of every table it grounds. Column-grounded property terms work exactly as today, across many tables, with no class term required. IDENTITY ACROSS VARIANTS: instances from different tables are distinct by default. [SUPERSEDED by REQ-2141, 2026-12-03 -- same entity is derived, never a steward-set flag (SAME ENTITY IS DERIVED below). Kept here for history; do not implement against it.] A relationship between two class-grounded tables can be marked "same entity" on its keys; [END SUPERSEDED BLOCK] SPARQL and the export then emit owl:sameAs between the instances it joins, the graph may draw them as one node with several sources, and counts at the class''s level resolve once per real entity. A class grounded in several tables with no declared identity between them is a curation gap, flagged on the Ontology page (REQ-2130). THE MAPPING: column lineage (logical columns through views) and native references are the mapping from data to the ontology, provenance in the manner of R2RML, and are not class assertions. Docs, the export and SPARQL use the words class, property, instance and mapping; [SUPERSEDED by REQ-2141, 2026-10-23 -- the abstract flag is retired; the role is the only classification (ROLE ONLY below). Kept here for history; do not implement against it.] the curation UI keeps term, concrete, abstract and grounds, with the role badge. [END SUPERSEDED BLOCK] (Amended 2026-10-22, STORAGE-NEUTRAL:) A term may be grounded in one or more tables or views, and a table has at most one class term. How a table grounding is stored is the build''s to decide. (Amended 2026-10-23, SAME ENTITY:) [SUPERSEDED by REQ-2141, 2026-12-03 -- same entity is derived, never a steward-set flag (SAME ENTITY IS DERIVED below). Kept here for history; do not implement against it.] A relationship marked same entity joins two tables one class term grounds, one-to-one on a key of each, the primary key or a declared unique constraint, and never through a junction or a function; any other is refused, naming the rule it breaks. [END SUPERSEDED BLOCK] While such a relationship stands on a table, the table''s class term cannot be withdrawn or replaced; the change is refused, naming the relationship. A class grounded in several tables is a curation gap until its same-entity relationships join all of them, every table reached from any one. [SUPERSEDED by REQ-2141, 2026-10-23 -- a Class holds the key refs of its tables and of the foreign keys referring to them (TABLE PROPOSALS, KEYS ON THE CLASS below); only non-key refs are exclusive. Kept here for history; do not implement against it.] (Amended 2026-10-23, EXCLUSIVE ROLES:) A term is a Class (grounded in tables) or a Property (owning column refs), never both. [END SUPERSEDED BLOCK] Grounding a table on a term that owns column refs is refused by the API, the Polly tool and config load (glossary.term_is_property, naming the term and its columns); moving a column ref into, or a table save claiming a column for, a term grounded in tables is refused (glossary.term_is_class, naming the term and its tables). Each refusal says why, in every UI locale. This supersedes any reading in which a term grounded in both is a Class. Data from before the rule is reported, not changed: GET /admin/glossary/role-conflicts lists each term holding both, with its tables and columns. (Amended 2026-10-23, ROLE ONLY:) The role -- Class (grounded in tables), Property (owning column refs) or Concept (grounding neither) -- is the only classification of a term. The separate abstract flag is retired: whether a term is abstract is derived, true exactly when it is a Concept, wherever it is read (the meta views, the API, the export, the live and grounded rules), and never stored or written. Declared domains apply to a Concept only. The API, the Polly and MCP tools and config load refuse an abstract setting (glossary.abstract_is_derived), saying it is derived from grounding. (Amended 2026-10-23, TABLE PROPOSALS, KEYS ON THE CLASS:) The model follows the W3C Direct Mapping, dbt entities and Palantir link types: a table is a class, its primary key is the class''s identity, and a foreign key is a reference to the parent class. On table sync each keyed table proposes a draft Class term named for its concept (its business name''s concept) and is grounded in it; tables of one concept share one term. A curated class grounding (config class_term, the UI, Polly) is never re-pointed by sync, and grounding a table on a curated term replaces its proposal. A primary key has no term of its own: every column of it, a composite key''s parts and a natural key included, puts its ref on its table''s Class. Every column of a declared foreign key (the many side of a many-to-one or one-to-many relationship, or a junction''s key, composite ones included) puts its ref on the target table''s Class whatever it is called, role names included (manager_id to employees lands on employee); the role lives on the relationship''s name. A primary key that is also a foreign key puts its ref on the parent''s Class, and its table still proposes its own Class. A column with no declared relationship is a Property even when its name matches a class; when the phrase it derives is a Class''s name, it takes its table''s concept as a qualifier. Key refs are placed by derivation alone, on sync and when a relationship or a table''s Class changes: grounding a table on a term moves its key refs, and the foreign keys referring to it, onto the term at once, and ungrounding sends them back to the table''s proposed class. A ref move into a Class is refused (glossary.term_is_class), and so is a move of a key column, whatever the target (glossary.key_column_derived, naming the column, its table and its class). A Class holds only key refs: grounding a table on a term holding non-key column refs is refused (glossary.term_is_property). A keyed table whose concept is already a Property with non-key refs gets no proposal. GET /admin/glossary/role-conflicts reports both cases: each Class holding non-key refs, and each such table. A proposal is a grounding sync made (stored as such) on a term no one has curated (no definition, edge, expert or retirement); a grounding a configuration declared or a person made is curated, whatever its name. A proposal is derived: the config export does not state it, and it goes with its table on deletion, while a curated class is kept as a Concept. (Amended 2026-10-23, DRAFT, NOT PROPOSED:) The words follow tables'' Draft: what this requirement calls a table''s proposal or proposed class is a draft Class term, derived on sync, and a term is draft, not proposed, until it is admitted (REQ-2144). A stored grounding marks whether sync derived it (derived), not whether it was proposed. (Amended 2026-10-23, ROLE IN THE CATALOGS:) Metadata export publishes each term''s role (class, property or concept) as a property of the term on every glossary target: DataHub customProperties.provisaRole, the OpenMetadata custom property provisaRole on the glossaryTerm type, provisaRole in the Atlas, Purview and Atlan term''s additionalAttributes, and the Collibra attribute type Provisa Role. Provisa owns only that key; a steward''s other entries stand. In DataHub the org''s Provisa node has a child node per role (Classes, Properties, Concepts) holding that role''s terms. OpenMetadata''s glossary has no node but a term, so each role is a group term of the Provisa glossary holding the role''s top-level terms; a term with a KIND_OF parent stays beneath that parent. (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2334.) (Amended 2026-12-02, maintainer) Where a table declares no primary key, a unique column named id or <table concept>_id is its key and grounds on its Class as a surrogate. Where a column named <concept>_id declares no foreign key, it is a key on that concept''s Class when an approved relationship joins it to that Class''s key, or else when its concept equals that Class''s after the same folding as names. A steward removes a wrong grounding by hand. (Amended 2026-12-02, maintainer) An inferred key is the first unique column matching, in order, id or <concept>_id; uuid or guid; key; code; number, no or num; ref or reference; and last name as a natural key, each also as <concept>_<word>, ignoring case and separators. The first two ranks ground as surrogates, the next four as identifiers when their values look like codes and otherwise as surrogates, and a name stays a name. The list is defined once and can be extended. (Amended 2026-12-03, maintainer, SAME ENTITY IS DERIVED:) Same entity is no longer a steward-set flag. A relationship joins the same entity exactly when it is one-to-one, direct (no junction and no function), its REQ-2371 kind is identity, both tables are grounded in the same term, and the joined columns are the primary key or a declared unique key of each table: the four conditions the flag''s refusals enforced, now its derivation. SPARQL and the export emit owl:sameAs, the graph draws one node with several sources, and class-level counts resolve once per real entity for exactly those relationships. The Relationships detail shows same entity as a derived, read-only fact with the condition that fails when it does not hold. The stored flag is retired. (Amended 2026-12-05, maintainer, NAMED GROUNDING EDGES, DERIVED NOT CONFIRMED; extends REQ-2281 roles:) A table grounding makes the term that table''s class; a column grounding is a mention of the term. Every grounding edge is named and derived, never stored or confirmed: class (a table grounding), own (a column of a table the term classes), ref (a column of any other table). Relationship kinds settle the exceptions: a column on a non-identity relationship back to the same table (employees.manager_id) is a ref; a column of a one-to-one extension table on an identity relationship (customer_details.customer_id) is own. The primary key is not the only identity: any id, name or code column on a class table is own. Every grounding also carries a role (identifier, name, alias, attribute, key) derived by the existing grounding suggestion logic and in force without confirmation; a steward only corrects it, the correction overriding the derived value and recorded. Identifier versus local surrogate is the one real ambiguity: table sync applies an identifier or surrogate tag automatically (origin model); a person removes a wrong one, the removal sticking across syncs as removed groundings do (REQ-1387); a surrogate tag means an identifier in a local key space (REQ-2281), not the retired surrogate role. There is no review queue: Context Health flags suspect derivations (an identifier whose values are not unique or do not join where a relationship says they should; a unique, code-like name column; a ref whose values resolve to no instance of the term). Before relying on derived roles, entity matching is checked: a derived identifier merges exactly, names stay scored. (Amended 2026-12-05, maintainer, KEYS AND IDENTIFIERS; supersedes the identifier/surrogate tags of the NAMED GROUNDING EDGES amendment 26b813c4e2:) A column has three separate properties. Enforcement: primary key, alternate key or neither, read from the declared is_primary_key / is_alternate_key flags and single-column unique constraints; not tagged. Origin: surrogate or natural; it affects no matching decision (a local natural key and a surrogate both resolve within their own system, or through a relationship or crosswalk), is neither tagged nor a role, and the word surrogate does not appear in the UI. Scope: local or global; only a natural key can be global; global is the identifier kind (LEI, tax id, NPI, email ...) from classification value patterns, stored as REQ-2281''s identifier key space; classification shows the kind and a person can remove it; no kind means local. Soft identifiers (names, or codes meant to identify a row but not declared unique) are derived as today from the name role and the ranked key words and folded onto the class term by table sync; [SUPERSEDED by REQ-2141, 2026-12-07 -- only a table''s first registration tags them (FIRST REGISTRATION TAGS). Kept here for history; do not implement against it.] table sync tags each with an identifier tag of origin model; [END SUPERSEDED BLOCK] a person removes a wrong one, the removal recorded on the column with who removed it and never re-applied by table sync, adding the tag back reversing it; an untagged column is no longer an identifier (a removed name becomes an attribute and produces no match candidates). Edge kind (class/own/ref), primary key, alternate key and unique are mechanical and never tagged. Vocabulary: authoritative source appears only on keyed entities, on the Entities page; global identifier and local key are explanatory words, not UI terms; data developers keep primary key and alternate key. Context Health reports how distinct each soft identifier''s values are and flags one that looks like an undeclared alternate key and a tagged identifier whose values do not identify; it only flags, and no column is marked an alternate key from a sample. (Amended 2026-12-05, maintainer, A TERM WITH ROW-REFERENCE COLUMNS CAN BE GROUNDED IN A TABLE:) A term grounded in columns may also be grounded in a table when every column it grounds refers to that table''s rows: the table''s own key, or a column that references that key (a foreign key or a many-to-one relationship to the table). Those columns are the Class''s keys, not properties. Only a term holding a column that does not refer to the table''s rows (a non-key value column) is refused as a Class, and the refusal names those columns. The ontology editor offers Grounded in tables on that same rule, never by column count alone. (Amended 2026-12-07, maintainer) In the term editor a table can be picked as the term''s Class even while the term holds columns that are not the table''s key or a reference to it. Picking it makes the term the table''s Class in the draft and releases those columns from the term in the same draft; the form lists each released column, and the curator may still move any of them to another term. Nothing changes until Save, and Cancel undoes it. The table''s key comes with the table and is never claimed by a term. (Amended 2026-12-07, maintainer: "name is an identifier ... perhaps we''ve already spec''d a tag to handle soft identifiers") A class holds its tables'' identifiers, not only their primary keys: the keys (primary key, alternate key, single-column unique constraint) and every column carrying the identifier tag, the soft identifiers of KEYS AND IDENTIFIERS above (a name or a code meant to identify a row though not declared unique). Each follows from its table''s class as a key does: it is shown on the class term with its kind (key or identifier), held by no property term, and never blocks the term from being that table''s Class; grounding a table brings them with it. Judgment about which columns identify stays with the tag: table sync proposes it, a person removes a wrong one or adds it to another column, and the class follows. A soft identifier is not a key: it changes no primary key, uniqueness or row IRI. (Amended 2026-12-07, maintainer: "what if there were identifiers in ref''d tables, for example, pet_name") An identifier-tagged column may be held by a class whatever table it is in. In one of the class''s own tables it is an own identifier; in any other table it is a ref, a soft reference to the class''s instances by identifier, as a foreign key is by key (visits.pet_name on pet). A move into a class is allowed for an identifier-tagged column and still refused for any other non-key column (glossary.term_is_class); the class term''s editor offers identifier-tagged columns of any table to claim, and Move to term offers class terms as targets for them. Table sync keeps folding such a column onto the class its name derives (pet_name to pet). Removing the tag makes it an ordinary column, released from the class. (Amended 2026-12-07, maintainer: "all grounded tables represent in whole or in part all places where attributes of that class live") A class''s grounded tables are every place its instances'' attributes live, each holding all of them or a part (a base table, a one-to-one extension, a regional or historical variant). An attribute of the class is a column of one of those tables; the class is its rdfs:domain. A column of any other table that names or keys the class''s instances (a foreign key, an identifier-tagged column such as visits.pet_name) is a ref to the class, never one of its attributes, and does not make its table a place the class lives. (Amended 2026-12-07, maintainer: "grounded tables, for a term, define the places where definitions of that class live ... grounded columns for a class represent every place that an identifier for that class lives") For a class term the two groundings mean two things. Its grounded tables are the places where definitions of the class live: there may be several, each a definition in whole or in part, and unioned they represent the class. Its grounded columns are every place an identifier of the class lives, in any table: its tables'' keys and identifier-tagged columns, and every foreign key or identifier-tagged column elsewhere that refers to its instances. A class grounds no other column; a column holding an attribute value grounds a property term. (Amended 2026-12-07, maintainer, FIRST REGISTRATION TAGS: "when registering a table for 1st time the technical and identifier tags should be created on the columns (not when synced - only 1st time)") When a table is registered for the first time, Provisa applies the identifier tag to each column it derives as a soft identifier and the technical tag (REQ-1375) to each column it suggests is technical, both of origin model, as one step of the registration. A later table sync never applies, re-applies or removes either tag: from then on they are a person''s to add or remove, and a removal stays removed. A column added to an already registered table by a later sync is not tagged. (Amended 2026-12-08, maintainer, accepting the recommended options) VIEW CONCEPT AND EMPTIED TERMS: a view''s class concept is named from its business name the way a table''s is, so the view_ prefix a view''s registered name carries is not part of the concept (view_slowest_pages proposes slowest page). First registration tags no column that a relationship in the config being registered makes a foreign key, since a foreign key is mechanical and never tagged. When a column''s ref moves onto its table''s Class, a draft term that table sync derived and that is left grounding nothing is removed; a curated or approved term is never removed this way. (Amended 2026-12-08, maintainer, ONTOLOGY EXCLUDES INTERNAL DOMAINS: "meta, ontology, ops and entities should be excluded from ontology by definition") The internal domains meta, ontology, ops [SUPERSEDED in part 2026-12-08, maintainer -- entities is not excluded (ENTITY HUBS below). Kept here for history; do not implement against it.] and entities [END SUPERSEDED BLOCK] are never part of the ontology: table sync derives no term from their tables or columns and no term is grounded in them, so the glossary, the Ontology page, the Ontology View and the ontology export never show one [SPARQL corrected 2026-12-08, maintainer: "why exclude from SPARQL? this is about the ontology" -- the rule removes terms and classes, not data: SPARQL and every other query surface still read these tables as before; only the ontology part of what SPARQL serves (terms, classes) leaves them out]. The domain picker on the Context pages offers no internal domain. A term derived from an internal domain before this rule is removed by the next table sync like any draft term left grounding nothing. (Amended 2026-12-08, maintainer, ENTITY HUBS, recommended option accepted) [SUPERSEDED 2026-12-08, maintainer: "same with entities - they are just excluded from the ontology" -- the entities domain is excluded from the ontology like meta, ontology and ops (ENTITIES EXCLUDED below). Kept here for history; do not implement against it.] The entities domain is not excluded and its tables are not tagged technical: an entity hub table grounds only its own entity''s term, table sync derives no new term from a hub table or its columns, and the Ontology page and Ontology View may show a hub linked to its entity. [END SUPERSEDED BLOCK] (Amended 2026-12-08, maintainer, ENTITIES EXCLUDED:) [SUPERSEDED 2026-12-08, maintainer: "yes, go with the lineage rule" -- entity hubs are not excluded by domain; DERIVED BY LINEAGE below decides. Kept here for history; do not implement against it.] The entities domain''s tables (the entity hubs) are excluded from the ontology like those of meta, ontology and ops: table sync derives no term from them and no term is grounded in them. This is about the ontology only: every query surface still reads the system domains, entities included, as before. Entities themselves remain terms of the ontology (REQ-2281); only their hub tables are left out. [END SUPERSEDED BLOCK] (Amended 2026-12-08, maintainer, DERIVED BY LINEAGE, recommended option accepted) A table whose columns trace by lineage (logical columns through views, native references, a hub''s build from its entity''s groundings, a replica or copy) to columns already grounded elsewhere proposes no new term: each such column adds its ref to the term its source column grounds. Only a table with no traceable source proposes new terms. This holds for views, star schemas, data vaults, entity hubs and copies alike, by lineage and not by tag or domain. An entity hub''s refs never count as evidence for its own entity. The excluded domains are meta, ontology and ops, and tables tagged technical (REQ-1375). (Amended 2026-12-09, lead, recommended options accepted) A table that traces by lineage proposes nothing new: its computed columns (a measure or expression with no source column) hold no ref and propose no term. A view or copy registered before its source was grounded is resynced after the source syncs, so its refs move onto the source''s terms. (Amended 2026-12-10, maintainer, A KEYED VIEW PROPOSES ITS CLASS:) A view whose key is carried through from its source is a grain of its own and proposes its Class (view_slowest_pages proposes ''slowest page''), even when its columns trace by lineage. DERIVED BY LINEAGE still applies to its computed measures and its carried columns: they propose no term and ground none. This supersedes the 2026-12-09 reading that a view tracing by lineage proposes nothing new, its Class included. (Amended 2026-12-10, A GRAIN OF ITS OWN:) A keyed view is a grain of its own only when its carried key is not the key of its one source table; a view keyed by its source''s key (dim_pet) joins that source''s Class and proposes none of its own. (Amended 2026-12-18, lead: identical results on every load, not asked.) The classes and properties a load derives never depend on the order tables appear in the file or the export: the load derives every registered table''s column Properties first, then proposes Classes for keyed tables and views against that complete picture, so a seed, a rebuild and an export applied to an empty store give the same model. (Amended 2026-12-29, A SQL ALIAS IS NO CLASS: maintainer 2026-12-29: "Class is NOT a sql concept"; asked whether editing a SQL alias should never change a table''s Class: "yes but still - a class and a table name can have the same name.") A table''s Class is proposed when the table is registered. Editing its alias later neither gives it a Class, changes the one it has nor takes it away; a person grounds it in the glossary. A table and a Class may have the same name, and that alone never refuses a save. (Amended 2026-12-29, maintainer in the bugs session, ADOPTED ENTITIES:) An entity''s term becomes a Class when its golden records are adopted and the entity has attributes, grounded in the adopted view; an entity not adopted is no Class by itself, and one without attributes is none when adopted (REQ-2281, ADOPTION ADMITS THE ENTITY TO THE MODEL and AN ENTITY MADE FROM A PROPERTY).'
+  description: '>- A term stays the curated word, a SKOS concept, and its OWL role is derived from what
+    it grounds. A term grounded in a table or view is a Class, whose instances are that table''s rows. A
+    term grounded in a column is a Property: a datatype property for a column of values, an object property
+    for a reference column. A term grounded in nothing (an abstract term) is a Concept and may be a superclass.
+    TABLE-LEVEL GROUNDING is new: [SUPERSEDED by REQ-2141, 2026-10-22 -- the requirement does not fix how
+    a table grounding is stored (STORAGE-NEUTRAL below). Kept here for history; do not implement against
+    it.] a term reference with no column grounds the term in the table itself, so glossary_term_refs no
+    longer requires column_name. [END SUPERSEDED BLOCK] A class term may ground many tables or views, and
+    a table is grounded by at most one class term. A table without a primary key cannot be grounded as a
+    class, and the grounding is refused, naming the table. [SUPERSEDED by REQ-2141, 2026-10-23 -- a term''s
+    roles are exclusive (EXCLUSIVE ROLES below): a term owning column refs is not grounded in a table, nor
+    the reverse. Kept here for history; do not implement against it.] Grounding is additive [END SUPERSEDED
+    BLOCK] and never a prerequisite. EVERY TABLE IS A CLASS BY DEFAULT, as in the W3C Direct Mapping: each
+    row is an instance with the IRI {public URL}/id/{domain}/{table}/{primary key}, typed by its table,
+    and a class term additionally types the instances of every table it grounds. Column-grounded property
+    terms work exactly as today, across many tables, with no class term required. IDENTITY ACROSS VARIANTS:
+    instances from different tables are distinct by default. [SUPERSEDED by REQ-2141, 2026-12-03 -- same
+    entity is derived, never a steward-set flag (SAME ENTITY IS DERIVED below). Kept here for history; do
+    not implement against it.] A relationship between two class-grounded tables can be marked "same entity"
+    on its keys; [END SUPERSEDED BLOCK] SPARQL and the export then emit owl:sameAs between the instances
+    it joins, the graph may draw them as one node with several sources, and counts at the class''s level
+    resolve once per real entity. A class grounded in several tables with no declared identity between them
+    is a curation gap, flagged on the Ontology page (REQ-2130). THE MAPPING: column lineage (logical columns
+    through views) and native references are the mapping from data to the ontology, provenance in the manner
+    of R2RML, and are not class assertions. Docs, the export and SPARQL use the words class, property, instance
+    and mapping; [SUPERSEDED by REQ-2141, 2026-10-23 -- the abstract flag is retired; the role is the only
+    classification (ROLE ONLY below). Kept here for history; do not implement against it.] the curation
+    UI keeps term, concrete, abstract and grounds, with the role badge. [END SUPERSEDED BLOCK] (Amended
+    2026-10-22, STORAGE-NEUTRAL:) A term may be grounded in one or more tables or views, and a table has
+    at most one class term. How a table grounding is stored is the build''s to decide. (Amended 2026-10-23,
+    SAME ENTITY:) [SUPERSEDED by REQ-2141, 2026-12-03 -- same entity is derived, never a steward-set flag
+    (SAME ENTITY IS DERIVED below). Kept here for history; do not implement against it.] A relationship
+    marked same entity joins two tables one class term grounds, one-to-one on a key of each, the primary
+    key or a declared unique constraint, and never through a junction or a function; any other is refused,
+    naming the rule it breaks. [END SUPERSEDED BLOCK] While such a relationship stands on a table, the table''s
+    class term cannot be withdrawn or replaced; the change is refused, naming the relationship. A class
+    grounded in several tables is a curation gap until its same-entity relationships join all of them, every
+    table reached from any one. [SUPERSEDED by REQ-2141, 2026-10-23 -- a Class holds the key refs of its
+    tables and of the foreign keys referring to them (TABLE PROPOSALS, KEYS ON THE CLASS below); only non-key
+    refs are exclusive. Kept here for history; do not implement against it.] (Amended 2026-10-23, EXCLUSIVE
+    ROLES:) A term is a Class (grounded in tables) or a Property (owning column refs), never both. [END
+    SUPERSEDED BLOCK] Grounding a table on a term that owns column refs is refused by the API, the Polly
+    tool and config load (glossary.term_is_property, naming the term and its columns); moving a column ref
+    into, or a table save claiming a column for, a term grounded in tables is refused (glossary.term_is_class,
+    naming the term and its tables). Each refusal says why, in every UI locale. This supersedes any reading
+    in which a term grounded in both is a Class. Data from before the rule is reported, not changed: GET
+    /admin/glossary/role-conflicts lists each term holding both, with its tables and columns. (Amended 2026-10-23,
+    ROLE ONLY:) The role -- Class (grounded in tables), Property (owning column refs) or Concept (grounding
+    neither) -- is the only classification of a term. The separate abstract flag is retired: whether a term
+    is abstract is derived, true exactly when it is a Concept, wherever it is read (the meta views, the
+    API, the export, the live and grounded rules), and never stored or written. Declared domains apply to
+    a Concept only. The API, the Polly and MCP tools and config load refuse an abstract setting (glossary.abstract_is_derived),
+    saying it is derived from grounding. (Amended 2026-10-23, TABLE PROPOSALS, KEYS ON THE CLASS:) The model
+    follows the W3C Direct Mapping, dbt entities and Palantir link types: a table is a class, its primary
+    key is the class''s identity, and a foreign key is a reference to the parent class. On table sync each
+    keyed table proposes a draft Class term named for its concept (its business name''s concept) and is
+    grounded in it; tables of one concept share one term. A curated class grounding (config class_term,
+    the UI, Polly) is never re-pointed by sync, and grounding a table on a curated term replaces its proposal.
+    A primary key has no term of its own: every column of it, a composite key''s parts and a natural key
+    included, puts its ref on its table''s Class. Every column of a declared foreign key (the many side
+    of a many-to-one or one-to-many relationship, or a junction''s key, composite ones included) puts its
+    ref on the target table''s Class whatever it is called, role names included (manager_id to employees
+    lands on employee); the role lives on the relationship''s name. A primary key that is also a foreign
+    key puts its ref on the parent''s Class, and its table still proposes its own Class. A column with no
+    declared relationship is a Property even when its name matches a class; when the phrase it derives is
+    a Class''s name, it takes its table''s concept as a qualifier. Key refs are placed by derivation alone,
+    on sync and when a relationship or a table''s Class changes: grounding a table on a term moves its key
+    refs, and the foreign keys referring to it, onto the term at once, and ungrounding sends them back to
+    the table''s proposed class. A ref move into a Class is refused (glossary.term_is_class), and so is
+    a move of a key column, whatever the target (glossary.key_column_derived, naming the column, its table
+    and its class). A Class holds only key refs: grounding a table on a term holding non-key column refs
+    is refused (glossary.term_is_property). A keyed table whose concept is already a Property with non-key
+    refs gets no proposal. GET /admin/glossary/role-conflicts reports both cases: each Class holding non-key
+    refs, and each such table. A proposal is a grounding sync made (stored as such) on a term no one has
+    curated (no definition, edge, expert or retirement); a grounding a configuration declared or a person
+    made is curated, whatever its name. A proposal is derived: the config export does not state it, and
+    it goes with its table on deletion, while a curated class is kept as a Concept. (Amended 2026-10-23,
+    DRAFT, NOT PROPOSED:) The words follow tables'' Draft: what this requirement calls a table''s proposal
+    or proposed class is a draft Class term, derived on sync, and a term is draft, not proposed, until it
+    is admitted (REQ-2144). A stored grounding marks whether sync derived it (derived), not whether it was
+    proposed. (Amended 2026-10-23, ROLE IN THE CATALOGS:) Metadata export publishes each term''s role (class,
+    property or concept) as a property of the term on every glossary target: DataHub customProperties.provisaRole,
+    the OpenMetadata custom property provisaRole on the glossaryTerm type, provisaRole in the Atlas, Purview
+    and Atlan term''s additionalAttributes, and the Collibra attribute type Provisa Role. Provisa owns only
+    that key; a steward''s other entries stand. In DataHub the org''s Provisa node has a child node per
+    role (Classes, Properties, Concepts) holding that role''s terms. OpenMetadata''s glossary has no node
+    but a term, so each role is a group term of the Provisa glossary holding the role''s top-level terms;
+    a term with a KIND_OF parent stays beneath that parent. (Split 2026-11-27 after verification: the rules
+    not yet delivered moved to REQ-2334.) (Amended 2026-12-02, maintainer) Where a table declares no primary
+    key, a unique column named id or <table concept>_id is its key and grounds on its Class as a surrogate.
+    Where a column named <concept>_id declares no foreign key, it is a key on that concept''s Class when
+    an approved relationship joins it to that Class''s key, or else when its concept equals that Class''s
+    after the same folding as names. A steward removes a wrong grounding by hand. (Amended 2026-12-02, maintainer)
+    An inferred key is the first unique column matching, in order, id or <concept>_id; uuid or guid; key;
+    code; number, no or num; ref or reference; and last name as a natural key, each also as <concept>_<word>,
+    ignoring case and separators. The first two ranks ground as surrogates, the next four as identifiers
+    when their values look like codes and otherwise as surrogates, and a name stays a name. The list is
+    defined once and can be extended. (Amended 2026-12-03, maintainer, SAME ENTITY IS DERIVED:) Same entity
+    is no longer a steward-set flag. A relationship joins the same entity exactly when it is one-to-one,
+    direct (no junction and no function), its REQ-2371 kind is identity, both tables are grounded in the
+    same term, and the joined columns are the primary key or a declared unique key of each table: the four
+    conditions the flag''s refusals enforced, now its derivation. SPARQL and the export emit owl:sameAs,
+    the graph draws one node with several sources, and class-level counts resolve once per real entity for
+    exactly those relationships. The Relationships detail shows same entity as a derived, read-only fact
+    with the condition that fails when it does not hold. The stored flag is retired. (Amended 2026-12-05,
+    maintainer, NAMED GROUNDING EDGES, DERIVED NOT CONFIRMED; extends REQ-2281 roles:) A table grounding
+    makes the term that table''s class; a column grounding is a mention of the term. Every grounding edge
+    is named and derived, never stored or confirmed: class (a table grounding), own (a column of a table
+    the term classes), ref (a column of any other table). Relationship kinds settle the exceptions: a column
+    on a non-identity relationship back to the same table (employees.manager_id) is a ref; a column of a
+    one-to-one extension table on an identity relationship (customer_details.customer_id) is own. The primary
+    key is not the only identity: any id, name or code column on a class table is own. Every grounding also
+    carries a role (identifier, name, alias, attribute, key) derived by the existing grounding suggestion
+    logic [SUPERSEDED by REQ-2141 amendment, 2026-12-31 -- a derived role is a suggestion until a steward
+    confirms it. Kept here for history; do not implement against it.] and in force without confirmation;
+    a steward only corrects it, the correction overriding the derived value and recorded. [END SUPERSEDED
+    BLOCK] Identifier versus local surrogate is the one real ambiguity: table sync applies an identifier
+    or surrogate tag automatically (origin model); a person removes a wrong one, the removal sticking across
+    syncs as removed groundings do (REQ-1387); a surrogate tag means an identifier in a local key space
+    (REQ-2281), not the retired surrogate role. There is no review queue: Context Health flags suspect derivations
+    (an identifier whose values are not unique or do not join where a relationship says they should; a unique,
+    code-like name column; a ref whose values resolve to no instance of the term). Before relying on derived
+    roles, entity matching is checked: a derived identifier merges exactly, names stay scored. (Amended
+    2026-12-05, maintainer, KEYS AND IDENTIFIERS; supersedes the identifier/surrogate tags of the NAMED
+    GROUNDING EDGES amendment 26b813c4e2:) A column has three separate properties. Enforcement: primary
+    key, alternate key or neither, read from the declared is_primary_key / is_alternate_key flags and single-column
+    unique constraints; not tagged. Origin: surrogate or natural; it affects no matching decision (a local
+    natural key and a surrogate both resolve within their own system, or through a relationship or crosswalk),
+    is neither tagged nor a role, and the word surrogate does not appear in the UI. Scope: local or global;
+    only a natural key can be global; global is the identifier kind (LEI, tax id, NPI, email ...) from classification
+    value patterns, stored as REQ-2281''s identifier key space; classification shows the kind and a person
+    can remove it; no kind means local. Soft identifiers (names, or codes meant to identify a row but not
+    declared unique) are derived as today from the name role and the ranked key words and folded onto the
+    class term by table sync; [SUPERSEDED by REQ-2141, 2026-12-07 -- only a table''s first registration
+    tags them (FIRST REGISTRATION TAGS). Kept here for history; do not implement against it.] table sync
+    tags each with an identifier tag of origin model; [END SUPERSEDED BLOCK] a person removes a wrong one,
+    the removal recorded on the column with who removed it and never re-applied by table sync, adding the
+    tag back reversing it; an untagged column is no longer an identifier (a removed name becomes an attribute
+    and produces no match candidates). Edge kind (class/own/ref), primary key, alternate key and unique
+    are mechanical and never tagged. Vocabulary: authoritative source appears only on keyed entities, on
+    the Entities page; global identifier and local key are explanatory words, not UI terms; data developers
+    keep primary key and alternate key. Context Health reports how distinct each soft identifier''s values
+    are and flags one that looks like an undeclared alternate key and a tagged identifier whose values do
+    not identify; it only flags, and no column is marked an alternate key from a sample. (Amended 2026-12-05,
+    maintainer, A TERM WITH ROW-REFERENCE COLUMNS CAN BE GROUNDED IN A TABLE:) A term grounded in columns
+    may also be grounded in a table when every column it grounds refers to that table''s rows: the table''s
+    own key, or a column that references that key (a foreign key or a many-to-one relationship to the table).
+    Those columns are the Class''s keys, not properties. Only a term holding a column that does not refer
+    to the table''s rows (a non-key value column) is refused as a Class, and the refusal names those columns.
+    The ontology editor offers Grounded in tables on that same rule, never by column count alone. (Amended
+    2026-12-07, maintainer) In the term editor a table can be picked as the term''s Class even while the
+    term holds columns that are not the table''s key or a reference to it. Picking it makes the term the
+    table''s Class in the draft and releases those columns from the term in the same draft; the form lists
+    each released column, and the curator may still move any of them to another term. Nothing changes until
+    Save, and Cancel undoes it. The table''s key comes with the table and is never claimed by a term. (Amended
+    2026-12-07, maintainer: "name is an identifier ... perhaps we''ve already spec''d a tag to handle soft
+    identifiers") A class holds its tables'' identifiers, not only their primary keys: the keys (primary
+    key, alternate key, single-column unique constraint) and every column carrying the identifier tag, the
+    soft identifiers of KEYS AND IDENTIFIERS above (a name or a code meant to identify a row though not
+    declared unique). Each follows from its table''s class as a key does: it is shown on the class term
+    with its kind (key or identifier), held by no property term, and never blocks the term from being that
+    table''s Class; grounding a table brings them with it. Judgment about which columns identify stays with
+    the tag: table sync proposes it, a person removes a wrong one or adds it to another column, and the
+    class follows. A soft identifier is not a key: it changes no primary key, uniqueness or row IRI. (Amended
+    2026-12-07, maintainer: "what if there were identifiers in ref''d tables, for example, pet_name") An
+    identifier-tagged column may be held by a class whatever table it is in. In one of the class''s own
+    tables it is an own identifier; in any other table it is a ref, a soft reference to the class''s instances
+    by identifier, as a foreign key is by key (visits.pet_name on pet). A move into a class is allowed for
+    an identifier-tagged column and still refused for any other non-key column (glossary.term_is_class);
+    the class term''s editor offers identifier-tagged columns of any table to claim, and Move to term offers
+    class terms as targets for them. Table sync keeps folding such a column onto the class its name derives
+    (pet_name to pet). Removing the tag makes it an ordinary column, released from the class. (Amended 2026-12-07,
+    maintainer: "all grounded tables represent in whole or in part all places where attributes of that class
+    live") A class''s grounded tables are every place its instances'' attributes live, each holding all
+    of them or a part (a base table, a one-to-one extension, a regional or historical variant). An attribute
+    of the class is a column of one of those tables; the class is its rdfs:domain. A column of any other
+    table that names or keys the class''s instances (a foreign key, an identifier-tagged column such as
+    visits.pet_name) is a ref to the class, never one of its attributes, and does not make its table a place
+    the class lives. (Amended 2026-12-07, maintainer: "grounded tables, for a term, define the places where
+    definitions of that class live ... grounded columns for a class represent every place that an identifier
+    for that class lives") For a class term the two groundings mean two things. Its grounded tables are
+    the places where definitions of the class live: there may be several, each a definition in whole or
+    in part, and unioned they represent the class. Its grounded columns are every place an identifier of
+    the class lives, in any table: its tables'' keys and identifier-tagged columns, and every foreign key
+    or identifier-tagged column elsewhere that refers to its instances. A class grounds no other column;
+    a column holding an attribute value grounds a property term. (Amended 2026-12-07, maintainer, FIRST
+    REGISTRATION TAGS: "when registering a table for 1st time the technical and identifier tags should be
+    created on the columns (not when synced - only 1st time)") When a table is registered for the first
+    time, Provisa applies the identifier tag to each column it derives as a soft identifier and the technical
+    tag (REQ-1375) to each column it suggests is technical, both of origin model, as one step of the registration.
+    A later table sync never applies, re-applies or removes either tag: from then on they are a person''s
+    to add or remove, and a removal stays removed. A column added to an already registered table by a later
+    sync is not tagged. (Amended 2026-12-07, maintainer accepted recommendation, TAG REMOVALS SURVIVE:)
+    Removing a tag that first registration applied is recorded (table, column, tag, who, when), the config
+    export carries the record, and first registration never applies a tag whose removal is recorded, so
+    a rebuild from the export does not bring a removed tag back. (Amended 2026-12-07, maintainer, THE REFERENCED
+    SIDE IS A KEY:) In a relationship the foreign key is the referencing column (the many side; either side
+    of a one-to-one as declared), never the column it points at. The referenced column is a key of its table:
+    its primary key when the table has none, otherwise an alternate key; a person who judges its uniqueness
+    unreliable replaces the alternate key with the identifier tag (a soft identifier). A one-to-many relationship
+    marks its target column the foreign key and its source column the key. A composite primary key is the
+    primary key assigned to several columns; a primary key and an alternate key are two keys, not a composite.
+    A relationship never adds a column to a table''s existing primary key. These keys are what registration
+    derives; the operator may change any of them, and a key or tag the operator or the config sets is kept
+    over the derived one. A pet''s name is not unique: it identifies a pet without being a unique identifier,
+    so the demo declares pets.name with the identifier tag, not an alternate key, and pets.id stays the
+    primary key. The same holds for keys a relationship derives: an operator''s removal of a derived primary
+    or alternate key is recorded, exported, and never derived again on rebuild. (Amended 2026-12-07, maintainer,
+    PROJECTIONS AND DEMO GROUNDING:) A view that projects a table''s key column unchanged (dim_pet.id from
+    pets.id) has that column as its own key, derived from the view''s lineage, so the view is another definition
+    table of the same Class. Grounding a Class in a table never refuses a column that is a key, an identifier-tagged
+    column or a foreign key of another table the Class is or becomes grounded in; such a column stays on
+    the Class. Shipped demo configs ground each Class term in its definition tables, so a demo Class (pet:
+    pets and dim_pet) arrives grounded and needs no picking. (Amended 2026-12-07, maintainer, CLASSES AND
+    PROPERTIES SHOWN:) Keys and identifiers are never Properties: every key, identifier-tagged column and
+    foreign identifier grounded to a Class is shorthand for that Class''s instances. A term''s role is shown
+    as a word (Class, Property, Concept) beside its name and as a marker on its node in the ontology graph.
+    Hovering the role in the term list or the term node in the graph opens a card that stays open and is
+    keyboard reachable, with links: a Property''s card lists the Classes it is a Property of (no Class where
+    none); a Class''s card lists its Properties (the attribute columns of its definition tables, as an entity''s
+    attributes are derived, REQ-2281) and its related Classes, derived from foreign identifiers in both
+    directions and labelled refers to and referred to by. A long list ends after about twelve with +N more,
+    linking to that section of the term''s page, which shows the full lists. Shipped demo configs ground
+    every Class term of a keyed demo table in that table (vets to vet, breeds to breed), not only pet. (Amended
+    2026-12-07, maintainer:) A Class''s card does not list its identifiers: they are its own grounded columns,
+    already listed on its page, and a link to the Class itself leads nowhere. (Amended 2026-12-08, maintainer,
+    accepting the recommended options) VIEW CONCEPT AND EMPTIED TERMS: a view''s class concept is named
+    from its business name the way a table''s is, so the view_ prefix a view''s registered name carries
+    is not part of the concept (view_slowest_pages proposes slowest page). First registration tags no column
+    that a relationship in the config being registered makes a foreign key, since a foreign key is mechanical
+    and never tagged. When a column''s ref moves onto its table''s Class, a draft term that table sync derived
+    and that is left grounding nothing is removed; a curated or approved term is never removed this way.
+    (Amended 2026-12-08, maintainer, ONTOLOGY EXCLUDES INTERNAL DOMAINS: "meta, ontology, ops and entities
+    should be excluded from ontology by definition") The internal domains meta, ontology, ops [SUPERSEDED
+    in part 2026-12-08, maintainer -- entities is not excluded (ENTITY HUBS below). Kept here for history;
+    do not implement against it.] and entities [END SUPERSEDED BLOCK] are never part of the ontology: table
+    sync derives no term from their tables or columns and no term is grounded in them, so the glossary,
+    the Ontology page, the Ontology View and the ontology export never show one [SPARQL corrected 2026-12-08,
+    maintainer: "why exclude from SPARQL? this is about the ontology" -- the rule removes terms and classes,
+    not data: SPARQL and every other query surface still read these tables as before; only the ontology
+    part of what SPARQL serves (terms, classes) leaves them out]. The domain picker on the Context pages
+    offers no internal domain. A term derived from an internal domain before this rule is removed by the
+    next table sync like any draft term left grounding nothing. (Amended 2026-12-08, maintainer, ENTITY
+    HUBS, recommended option accepted) [SUPERSEDED 2026-12-08, maintainer: "same with entities - they are
+    just excluded from the ontology" -- the entities domain is excluded from the ontology like meta, ontology
+    and ops (ENTITIES EXCLUDED below). Kept here for history; do not implement against it.] The entities
+    domain is not excluded and its tables are not tagged technical: an entity hub table grounds only its
+    own entity''s term, table sync derives no new term from a hub table or its columns, and the Ontology
+    page and Ontology View may show a hub linked to its entity. [END SUPERSEDED BLOCK] (Amended 2026-12-08,
+    maintainer, ENTITIES EXCLUDED:) [SUPERSEDED 2026-12-08, maintainer: "yes, go with the lineage rule"
+    -- entity hubs are not excluded by domain; DERIVED BY LINEAGE below decides. Kept here for history;
+    do not implement against it.] The entities domain''s tables (the entity hubs) are excluded from the
+    ontology like those of meta, ontology and ops: table sync derives no term from them and no term is grounded
+    in them. This is about the ontology only: every query surface still reads the system domains, entities
+    included, as before. Entities themselves remain terms of the ontology (REQ-2281); only their hub tables
+    are left out. [END SUPERSEDED BLOCK] (Amended 2026-12-08, maintainer, DERIVED BY LINEAGE, recommended
+    option accepted) A table whose columns trace by lineage (logical columns through views, native references,
+    a hub''s build from its entity''s groundings, a replica or copy) to columns already grounded elsewhere
+    proposes no new term: each such column adds its ref to the term its source column grounds. Only a table
+    with no traceable source proposes new terms. This holds for views, star schemas, data vaults, entity
+    hubs and copies alike, by lineage and not by tag or domain. An entity hub''s refs never count as evidence
+    for its own entity. The excluded domains are meta, ontology and ops, and tables tagged technical (REQ-1375).
+    (Amended 2026-12-09, lead, recommended options accepted) A table that traces by lineage proposes nothing
+    new: its computed columns (a measure or expression with no source column) hold no ref and propose no
+    term. A view or copy registered before its source was grounded is resynced after the source syncs, so
+    its refs move onto the source''s terms. (Amended 2026-12-10, maintainer, A KEYED VIEW PROPOSES ITS CLASS:)
+    A view whose key is carried through from its source is a grain of its own and proposes its Class (view_slowest_pages
+    proposes ''slowest page''), even when its columns trace by lineage. DERIVED BY LINEAGE still applies
+    to its computed measures and its carried columns: they propose no term and ground none. This supersedes
+    the 2026-12-09 reading that a view tracing by lineage proposes nothing new, its Class included. (Amended
+    2026-12-10, A GRAIN OF ITS OWN:) A keyed view is a grain of its own only when its carried key is not
+    the key of its one source table; a view keyed by its source''s key (dim_pet) joins that source''s Class
+    and proposes none of its own. (Amended 2026-12-18, lead: identical results on every load, not asked.)
+    The classes and properties a load derives never depend on the order tables appear in the file or the
+    export: the load derives every registered table''s column Properties first, then proposes Classes for
+    keyed tables and views against that complete picture, so a seed, a rebuild and an export applied to
+    an empty store give the same model. (Amended 2026-12-29, A SQL ALIAS IS NO CLASS: maintainer 2026-12-29:
+    "Class is NOT a sql concept"; asked whether editing a SQL alias should never change a table''s Class:
+    "yes but still - a class and a table name can have the same name.") A table''s Class is proposed when
+    the table is registered. Editing its alias later neither gives it a Class, changes the one it has nor
+    takes it away; a person grounds it in the glossary. A table and a Class may have the same name, and
+    that alone never refuses a save. (Amended 2026-12-29, maintainer in the bugs session, ADOPTED ENTITIES:)
+    An entity''s term becomes a Class when its golden records are adopted and the entity has attributes,
+    grounded in the adopted view; an entity not adopted is no Class by itself, and one without attributes
+    is none when adopted (REQ-2281, ADOPTION ADMITS THE ENTITY TO THE MODEL and AN ENTITY MADE FROM A PROPERTY).
+    (Amended 2026-12-31, maintainer, A DERIVED ROLE IS A SUGGESTION:) A column''s derived role (identifier,
+    name, alias, key) is a suggestion and takes no part in entity matching until a steward confirms it,
+    as REQ-2281 says. This supersedes the part of NAMED GROUNDING EDGES, DERIVED NOT CONFIRMED (2026-12-05)
+    that put roles in force without confirmation. The class, own and ref names of the grounding edges stay
+    derived and are never confirmed.'
   use_case: A curator grounds the word Customer in the tables that hold customers, and RDF tools, SPARQL and the graph see one class with its instances, its properties and the identity between its sources, without the curator having to model anything they do not want to.
   scenario: 'Given a term Customer with a reference to the table crm.customers and none to a column, an
 
-    abstract term Party linked to it by KIND_OF, and a term Email grounded in two tables (Amended 2026-12-07, maintainer accepted recommendation, TAG REMOVALS SURVIVE:) Removing a
-
-    tag that first registration applied is recorded (table, column, tag, who, when), the config export carries
-
-    the record, and first registration never applies a tag whose removal is recorded, so a rebuild from the
-
-    export does not bring a removed tag back. (Amended 2026-12-07, maintainer, THE REFERENCED SIDE IS A KEY:) In a relationship the foreign key is
-
-    the referencing column (the many side; either side of a one-to-one as declared), never the column it
-
-    points at. The referenced column is a key of its table: its primary key when the table has none, otherwise an
-
-    alternate key; a person who judges its uniqueness unreliable replaces the alternate key with the
-
-    identifier tag (a soft identifier). A one-to-many relationship marks its target column the foreign key and its source
-
-    column the key. A composite primary key is the primary key assigned to several columns; a primary key and an
-
-    alternate key are two keys, not a composite. A relationship never adds a column to a table''''s existing
-
-    primary key. These keys are what registration derives; the operator may change any of them, and a key
-
-    or tag the operator or the config sets is kept over the derived one. A pet''''s name is not unique: it
-
-    identifies a pet without being a unique identifier, so the demo declares pets.name with the identifier
-
-    tag, not an alternate key, and pets.id stays the primary key. The same holds for keys a relationship derives: an operator''''s removal of a derived primary or
-
-    alternate key is recorded, exported, and never derived again on rebuild. (Amended 2026-12-07, maintainer, PROJECTIONS AND DEMO GROUNDING:) A view that projects a table''''s
-
-    key column unchanged (dim_pet.id from pets.id) has that column as its own key, derived from the view''''s
-
-    lineage, so the view is another definition table of the same Class. Grounding a Class in a table never
-
-    refuses a column that is a key, an identifier-tagged column or a foreign key of another table the Class
-
-    is or becomes grounded in; such a column stays on the Class. Shipped demo configs ground each Class term
-
-    in its definition tables, so a demo Class (pet: pets and dim_pet) arrives grounded and needs no picking. (Amended 2026-12-07, maintainer, CLASSES AND PROPERTIES SHOWN:) Keys and identifiers are never
-
-    Properties: every key, identifier-tagged column and foreign identifier grounded to a Class is shorthand for
-
-    that Class''''s instances. A term''''s role is shown as a word (Class, Property, Concept) beside its name and
-
-    as a marker on its node in the ontology graph. Hovering the role in the term list or the term node in the
-
-    graph opens a card that stays open and is keyboard reachable, with links: a Property''''s card lists the
-
-    Classes it is a Property of (no Class where none); a Class''''s card lists its Properties
-
-    (the attribute columns of its definition tables, as an entity''''s attributes are derived, REQ-2281) and its
-
-    related Classes, derived from foreign identifiers in both directions and labelled refers to and referred
-
-    to by. A long list ends after about twelve with +N more, linking to that section of the term''''s page,
-
-    which shows the full lists. Shipped demo configs ground every Class term of a keyed demo table in that
-
-    table (vets to vet, breeds to breed), not only pet. (Amended 2026-12-07, maintainer:) A Class''''s card does not list its identifiers: they are its own
-
-    grounded columns, already listed on its page, and a link to the Class itself leads nowhere.'' email columns
+    abstract term Party linked to it by KIND_OF, and a term Email grounded in two tables'' email columns
 
     When the curator opens the Ontology page
 
@@ -87619,15 +87864,18 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
 
     Then the grounding is refused, naming the table
 
-    When the curator edits a term holding attribute columns of crm.customers and picks crm.customers as its table
+    When the curator edits a term holding attribute columns of crm.customers and picks crm.customers as
+    its table
 
     Then the draft makes the term the Class of crm.customers and lists those columns as released
 
     And after Save the term holds the table and none of the released columns
 
-    When pet_store.pets.name carries the identifier tag, though name is not declared unique, and pet grounds pet_store.pets
+    When pet_store.pets.name carries the identifier tag, though name is not declared unique, and pet grounds
+    pet_store.pets
 
-    Then pet_store.pets.name is shown on pet as an identifier, with its key, and no property term holds it
+    Then pet_store.pets.name is shown on pet as an identifier, with its key, and no property term holds
+    it
 
     When a person removes the identifier tag from pet_store.pets.name
 
@@ -89812,7 +90060,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   stakeholders:
   - data-steward
 - id: REQ-2179
-  status: complete
+  status: in-progress
   since: 2026-10
   tests:
   - tests/unit/test_term_finding.py
@@ -89872,7 +90120,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
 
 - id: REQ-2180
   value: 'Requesting a data product is how a consumer asks for access to it.'
-  status: complete
+  status: in-progress
   since: 2026-11
   target: 2026-Q4
   group: 1. Access Governance & Security
@@ -93868,7 +94116,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - tests/unit/test_admin_rights.py
   - tests/unit/test_polly_commands.py
 - id: REQ-2247
-  status: complete
+  status: in-progress
   since: 2026-11
   tests:
   - tests/unit/test_syncing_entry.py
@@ -94392,7 +94640,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     filters and aggregates are pushed to Trino, types round-trip and the probe reports pushdown coverage and
     throughput.'
 - id: REQ-2259
-  status: complete
+  status: in-progress
   since: 2026-11
   target: 2026-Q4
   group: 10. UI & Admin Surfaces
@@ -96003,8 +96251,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - tests/unit/test_contract_type_check.py
   - tests/integration/test_contract_type_check_e2e.py
 - id: REQ-2337
-  status: in-progress
-  target: 2027-Q1
+  status: complete
   group: 3. Source Registration & Data Modeling
   category: Schema Registration
   feature: source-registration-introspection
@@ -96018,7 +96265,10 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     from its landing and never refused as not landed.'
   related_reqs:
   - REQ-2171
-
+  since: 2026-12
+  tests:
+  - tests/unit/test_total_landing.py
+  - tests/unit/test_subtype_native_semantics.py
 - id: REQ-2338
   status: complete
   since: 2026-11
@@ -96491,8 +96741,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - tests/unit/test_naming_bypasses_py.py
   - tests/unit/test_admin_schema_wiring.py
 - id: REQ-2362
-  status: in-progress
-  target: 2026-Q4
+  status: complete
   group: 11. Platform, Infrastructure & Delivery
   category: Marketing & Presence
   feature: commercial-website
@@ -96527,6 +96776,9 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     contact calls are checked at setup.
   related_reqs:
   - REQ-1793
+  since: 2026-12
+  tests:
+  - provisa-ui/src/__tests__/siteRegistration.test.ts
 - id: REQ-2363
   status: in-progress
   target: 2026-Q4
