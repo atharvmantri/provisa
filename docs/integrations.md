@@ -211,13 +211,18 @@ result = conn.execute("SELECT region, sum(amount) FROM arrow_table GROUP BY 1").
 ### Spark (PySpark)
 
 ```python
-from pyspark.sql import SparkSession
-spark = SparkSession.builder \
-    .config("spark.jars.packages", "org.apache.arrow:flight-core:14.0.0") \
-    .getOrCreate()
+from provisa_pyspark import ProvisaDataSource
 
-# Use ADBC Flight connector or load via pandas → Spark
+spark.dataSource.register(ProvisaDataSource)
+orders = (
+    spark.read.format("provisa")
+    .option("uri", "grpc://localhost:8815")
+    .option("token", "provisa_pat_...")
+    .load("sales.orders")
+)
 ```
+
+Install it with `pip install provisa-pyspark`; it needs Spark 4.0 or later. [Spark data source](spark-data-source.md) lists the options and how a read is split across executors.
 
 ---
 
