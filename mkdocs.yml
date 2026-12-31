@@ -150,6 +150,7 @@ nav:
       - Data Modeling (Entities & Facts): modeling.md
       - Create a Bitemporal View: bitemporal-views.md
       - Commands: commands.md
+      - Define an Agent: define-an-agent.md
       - Embed an Agent: embedded-agents.md
       - Connect an MCP Client to an Agent: agents-mcp.md
       - Column-Level Lineage: lineage.md
