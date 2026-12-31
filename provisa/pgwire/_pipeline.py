@@ -9881,19 +9881,26 @@ async def _govern_compiled(
     # REQ-863 pipeline order: governance → post-governance optimization → routing.
     # REQ-1882: off-loaded, same rationale as the raw-SQL path's own apply_governance call above.
     # REQ-913: the governed statement is a tree from here to emission, as on the raw path.
+    from provisa.compiler.row_pairs import compared_directly
     from provisa.compiler.write_admission import is_write
 
     _admission_vars = session_vars if is_write(_compiled_tree) else None
     with write_refusals_recorded(sql, role_id, _compiled_tree, gov_ctx, state):  # REQ-1386
         refuse_row_bounds(_compiled_tree, gov_ctx)
-        if _views_expanded:
+        # REQ-603: judged above as the graph translator wrote it; two hops of a MATCH are held
+        # apart by comparing their rows from here on, before the rules and masks are applied.
+        if _marked is not None:  # the views are expanded
             # The marked statement is governed in place: nothing reads it after.
             governed_statement = await _off_loop(
-                governed_tree, _marked, gov_ctx, _admission_vars, exec_params
+                governed_tree, compared_directly(_marked), gov_ctx, _admission_vars, exec_params
             )
         else:
             governed_statement = await _off_loop(
-                govern, _compiled_tree.copy(), gov_ctx, _admission_vars, exec_params
+                govern,
+                compared_directly(_compiled_tree.copy()),
+                gov_ctx,
+                _admission_vars,
+                exec_params,
             )
     # REQ-2109: the versions read is applied to the governed statement, as on the raw-SQL stage:
     # its reads of the recorded time are Provisa's own, not judged against the caller's grants.
