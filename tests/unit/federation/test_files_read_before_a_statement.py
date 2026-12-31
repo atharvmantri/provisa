@@ -287,3 +287,30 @@ async def test_the_systems_own_reads_are_asked_of_too(source, engine, what, run)
     source(what)
     with pytest.raises((BrotliParquetRefused, file_reads.TableReadOutsideSource)):
         await _read()
+
+
+@pytest.mark.parametrize(("schema", "kept"), [("drop_drop", False), ("crm_public", True)])
+def test_a_read_sent_to_a_lent_connection_is_kept_only_where_it_reads_no_file(
+    monkeypatch, schema, kept
+):
+    """A kept read on PostgreSQL is sent by the encoder on a connection the engine lent, past the
+    terminals: one that reads files is answered in Python each time (REQ-2404)."""
+    from provisa.api import kept_reads
+    from provisa.pgwire import _pipeline
+    from provisa.transpiler.router import Route
+    from tests.helpers import stand_in_plan
+
+    state = _state()
+    state.federation_engine = EngineRuntime(build_pg_engine(), state)
+    monkeypatch.setattr(_pipeline, "wakes_engine", lambda _state: False)
+    plan = stand_in_plan(
+        route=Route.ENGINE,
+        stamp=_mint_stamp(),
+        sources={"drop" if schema == "drop_drop" else "crm"},
+        physical_tree=_tree(f'SELECT "id" FROM "{schema}"."a" LIMIT 5'),
+    )
+    if kept:
+        kept_reads.check_route(plan, ("int4",), state)
+    else:
+        with pytest.raises(kept_reads.Pythons, match="files it reads are asked of"):
+            kept_reads.check_route(plan, ("int4",), state)
