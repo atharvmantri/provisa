@@ -141,8 +141,9 @@ NATIVE_READ_TYPES = frozenset({"elasticsearch", "redis", "druid", "pinot", "prom
 #: tables at each schema build where an engine attaches it (:func:`write_from_tables`,
 #: codesource.attach), never at its save or a configuration's apply: a schemaless source's columns,
 #: their paths and types are the ones its tables register (Cosmos DB, a Qdrant source's
-#: collections, a Neo4j source's Cypher where it asks to be read live, languages.served_by_code).
-TABLE_WRITTEN_TYPES = frozenset({"cosmosdb", "qdrant", "neo4j"})
+#: collections, a Neo4j source's Cypher and a SPARQL source's SELECTs where it asks to be read live,
+#: languages.served_by_code).
+TABLE_WRITTEN_TYPES = frozenset({"cosmosdb", "qdrant", "neo4j", "sparql"})
 
 
 def written_at_save(source_type: str) -> bool:
@@ -154,7 +155,7 @@ def written_at_save(source_type: str) -> bool:
 #: REQ-2491: the :data:`TABLE_WRITTEN_TYPES` types whose save is refused by name for what their
 #: module's ``connection`` refuses, where an engine attaches them. A Cosmos DB source's save checks
 #: nothing: one its code cannot be written for is read by its Python reader.
-SAVE_CHECKED_TYPES = frozenset({"qdrant", "neo4j"})
+SAVE_CHECKED_TYPES = frozenset({"qdrant", "neo4j", "sparql"})
 
 
 def reached_of(source_type: str, row: dict) -> Reached | None:
@@ -283,6 +284,10 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
         neo4j = module.Neo4jCode.load(directory)
         manifest = neo4j.manifest()
         return manifest, neo4j.host_command(directory, manifest)
+    if source_type == "sparql":  # REQ-2491
+        sparql = module.SparqlCode.load(directory)
+        manifest = sparql.manifest()
+        return manifest, sparql.host_command(directory, manifest)
     if source_type == "qdrant":  # REQ-2491
         qdrant = module.QdrantCode.load(directory)
         manifest = qdrant.manifest()
