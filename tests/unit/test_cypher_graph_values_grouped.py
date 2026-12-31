@@ -214,17 +214,17 @@ def _rows(pattern: str) -> list[Row]:
 
 
 def _expected(pattern: str, kinds: tuple[str, ...]) -> Counter:
-    counted = Counter(tuple(KINDS[k][1](row) for k in kinds) for row in _rows(pattern))
-    # Each row is read twice (UNWIND [1, 2] AS x), and collect(x) says how many rows a group has.
-    return Counter({(*key, (1,) * n + (2,) * n): 1 for key, n in counted.items()})
+    """Each group of the values of ``kinds`` and its collect(v.id), which leaves out a null."""
+    met: dict[tuple, list[int]] = {}
+    for row in _rows(pattern):
+        met.setdefault(tuple(KINDS[k][1](row) for k in kinds), []).append(row[1])
+    return Counter((*key, tuple(sorted(v for v in vs if v))) for key, vs in met.items())
 
 
 def _groups(ask: Ask, pattern: str, kinds: tuple[str, ...]) -> Counter:
     columns, match = PATTERNS[pattern]
     returned = ", ".join(KINDS[k][0] for k in kinds)
-    got = ask(
-        _label_map(columns), f"{match} UNWIND [1, 2] AS x RETURN {returned}, collect(x) AS xs"
-    )
+    got = ask(_label_map(columns), f"{match} RETURN {returned}, collect(v.id) AS xs")
     return Counter((*map(_plain, values), tuple(sorted(_plain(xs)))) for *values, xs in got)
 
 
@@ -291,7 +291,7 @@ def test_a_with_groups_by_a_graph_value(ask, pattern, kinds):
     carried = ", ".join(names[k] for k in kinds)
     got = ask(
         _label_map(columns),
-        f"{match} UNWIND [1, 2] AS x WITH {carried}, collect(x) AS xs RETURN {carried}, xs",
+        f"{match} WITH {carried}, collect(v.id) AS xs RETURN {carried}, xs",
     )
     assert Counter(
         (*map(_plain, values), tuple(sorted(_plain(xs)))) for *values, xs in got
@@ -320,17 +320,15 @@ def test_a_relationship_met_from_both_ends_is_one_group(ask, start, kinds):
     assert {None if r is None else tuple(sorted(_plain(r)[1:3])): n for r, n in got} == met
 
 
-@pytest.mark.parametrize(
-    "rest", ["RETURN n, collect(x) AS xs", "WITH n, collect(x) AS xs RETURN n, xs"]
-)
+@pytest.mark.parametrize("rest", ["RETURN n, count(*) AS c", "WITH n, count(*) AS c RETURN n, c"])
 @pytest.mark.parametrize("match", ["MATCH (n)", "MATCH (n:Papers|Venues)"])
 def test_a_node_of_several_labels_is_grouped_by(ask, match, rest):
     nodes = [("Shop:Papers", p) for p in PAPER_IDS] + [("Shop:Venues", v) for v in NAMES]
     if match == "MATCH (n)":
         nodes += [("Shop:Mv", row[0]) for row in ROWS[3]]
-    got = ask(_label_map(("a",)), f"{match} UNWIND [1, 2] AS x {rest}")
-    assert Counter((n.label, n.properties["id"], tuple(sorted(_plain(xs)))) for n, xs in got) == (
-        Counter((*node, (1, 2)) for node in nodes)
+    got = ask(_label_map(("a",)), f"{match} {rest}")
+    assert Counter((n.label, n.properties["id"], c) for n, c in got) == (
+        Counter((*node, 1) for node in nodes)
     )
 
 

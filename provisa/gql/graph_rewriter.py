@@ -150,8 +150,9 @@ def _build_graph_values(
                 new_expressions.append(sel_expr)
                 continue
             # So does a node a union's arm already carries as one value (translator_union), under
-            # the name an outer list gives another: RETURN nodes(p) AS n over a pattern's (n).
-            if kind == GraphVarKind.NODE and _is_json_builder(inner):
+            # the name an outer list gives another: RETURN nodes(p) AS n over a pattern's (n). And
+            # so are the nodes read from a path's JSON (nodes(p) of a path a WITH carries).
+            if kind == GraphVarKind.NODE and _json_type(inner, {}) is not None:
                 new_expressions.append(sel_expr)
                 continue
             out_alias = alias_name or graph_var
