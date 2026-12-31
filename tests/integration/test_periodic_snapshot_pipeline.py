@@ -25,7 +25,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from tests.helpers import engine_plan, RendersTrees
+from tests.helpers import build_through_a_stand_in_pipeline, RendersTrees
 import duckdb
 import pytest
 
@@ -103,17 +103,7 @@ def _one_pipeline(monkeypatch):
     """The one pipeline, standing in: it routes the view's definition to the engine as the
     statement the engine reads, here the DuckDB table ``base`` itself. Governing a view's build is
     test_mv_governed_build's subject; this test's is the calendar's seal and the append it lands."""
-    from provisa.federation import query_residency
-    from provisa.pgwire import _pipeline
-
-    async def _govern_and_route(sql, _role_id, **_kw):
-        return engine_plan(sql)  # columns: no column transform (REQ-2131)
-
-    async def _resident(_state, _plan):
-        return None
-
-    monkeypatch.setattr(_pipeline, "_govern_and_route", _govern_and_route)
-    monkeypatch.setattr(query_residency, "prepare_engine_residency", _resident)
+    build_through_a_stand_in_pipeline(monkeypatch)
 
 
 def _processor(db, engine, mv):
