@@ -302,6 +302,16 @@ impl PyAnswer {
         });
     }
 
+    /// Its deadline has passed, while its client held it or a wait for its rows was cut short.
+    /// Nothing, when it has ended.
+    fn expired(&self, py: Python<'_>) {
+        py.allow_threads(|| {
+            if let Some(answer) = locked(&self.held).take() {
+                answer.expired();
+            }
+        });
+    }
+
     /// No more of it is read. Its record counts the rows given.
     fn close(&self, py: Python<'_>) {
         py.allow_threads(|| drop(locked(&self.held).take()));

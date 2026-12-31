@@ -332,6 +332,11 @@ impl Answering {
         Ok(())
     }
 
+    /// Its deadline passed while its client held it: it ends, and its record says so.
+    pub fn expired(mut self) {
+        self.fail(Stopped::Source(cut_off(Cancelled::Deadline)));
+    }
+
     fn fail(&mut self, why: Stopped) -> Stopped {
         if self.given == 0 && !self.begun && matches!(why, Stopped::Python(_)) {
             self.owed = None;

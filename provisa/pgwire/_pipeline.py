@@ -8110,7 +8110,8 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
             await ensure_engine_awake(state)  # REQ-1448
         await prepare_engine_residency(state, plan)  # REQ-1661/REQ-1865
         statement = engine_statement(plan, engine)
-        if plan.tier_caps is None and not plan.session_hints and engine.lends(statement):
+        # An engine that lends takes no session properties (native_backend.execute_sync).
+        if plan.tier_caps is None and engine.lends(statement):
             return await _lent_plan_rows(plan, state, statement)
         permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
         try:
@@ -8149,8 +8150,8 @@ async def _lent_plan_rows(plan: _Plan, state: Any, statement: "BoundStatement") 
     """REQ-2404: an ENGINE read the engine reads on a connection its read pool lends, as a direct
     PostgreSQL read is (``EngineRuntime.lends``): read as :func:`_direct_plan_rows` reads a
     source, so the compiled adapter can keep it. A plan with a tier ceiling, whose stream the
-    commercial plugin ends past it (``LivePermits.wrap_stream``), or with session settings, is
-    read by the engine's stream instead."""
+    commercial plugin ends past it (``LivePermits.wrap_stream``), is read by the engine's stream
+    instead."""
     from provisa.federation.live_concurrency import acquire_plan_permits
 
     permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends

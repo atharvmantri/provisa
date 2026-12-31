@@ -1,0 +1,540 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 8a61d7f0-52cb-4e39-b1f4-0c9e37ad5b28
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A repeated Bolt read is answered from its kept plan, its rows written by Rust as they are pulled,
+and is the one Python gives: byte for byte, with the same audit record, for each role, on a
+PostgreSQL source and on the PostgreSQL engine (REQ-2404, REQ-2194)."""
+
+# Requirements: REQ-2404, REQ-2194, REQ-1949, REQ-074, REQ-2176, REQ-394
+
+from __future__ import annotations
+
+import contextlib
+import json
+import time
+from collections.abc import Iterator
+from typing import Any
+
+import psycopg
+import pytest
+
+from provisa.bolt import messages as msg
+from provisa.bolt.packstream import unpack
+from tests import bolt_graph as graph
+from tests.integration.worker_boot_harness import WorkerBoot, _config
+from tests.unit.test_bolt_answer import _PACKED, _SETUP, Client, _table
+from tests.unit.test_bolt_answer import postgres as postgres  # noqa: PLC0414 -- its fixture
+from tests.unit.test_http_graphql_adapter import (
+    _AUTH,
+    _PARCELS_COLUMNS,
+    _PASSWORD,
+    Records,
+    _connect,
+    _launched,
+    _locked,
+    _send,
+    _set,
+    _signed_in,
+    _state,
+    _until,
+    _write,
+)
+
+_MANY = "MATCH (m:Many) RETURN m.id AS id, m.label AS label ORDER BY id"
+_ONE = "MATCH (m:Many {id: $id}) RETURN m.id AS id, m.label AS label"
+_VERSIONS = pytest.mark.parametrize("version", [(5, 4), (4, 4)], ids=["bolt5", "bolt4"])
+
+
+def _database(on: str) -> str:
+    return f"provisa_bolt_kept_{on}"
+
+
+@pytest.fixture(scope="module", params=["source", "engine"])
+def on(request) -> str:
+    """What answers the reads: the tables' own source, or the PostgreSQL engine from its copies."""
+    return request.param
+
+
+@contextlib.contextmanager
+def _serving(postgres: Any, on: str, database: str, **more: Any) -> Iterator[WorkerBoot]:
+    env = {"PROVISA_ENGINE": "duckdb"}
+    if on == "engine":
+        env = {
+            "PROVISA_ENGINE": "pg",
+            "PROVISA_ENGINE_URL": postgres.dsn(database),
+            "PROVISA_MATERIALIZE_URL": postgres.dsn(database),
+        }
+    sales = _config("127.0.0.1", postgres.port, database)["sources"][0]
+    tables = [
+        *graph.tables("fares-pg"),
+        _table("fares-pg", "parcels", _PARCELS_COLUMNS),
+        _table("fares-pg", "many", {"id": "integer", "score": "decimal(12,1)", "label": "varchar"}),
+        _table("fares-pg", "boxes", {"id": "integer", "tags": "text[]", "seen": "timestamptz[]"}),
+        _table("fares-pg", "vast", {"id": "integer", "held": "decimal(25,0)"}),
+    ]
+    if on == "engine":
+        tables = [{**table, "replicate": 0, "cache_ttl": 3600} for table in tables]
+    with _launched(
+        postgres,
+        database,
+        env=env,
+        setup=";".join([_SETUP, graph.SETUP]),
+        columns=({"name": "paid", "data_type": "money"},),
+        tables=tuple(tables),
+        app="tests.bolt_answer_main:app",
+        federation_engine="pg" if on == "engine" else "duckdb",
+        relationships=graph.RELATIONSHIPS,
+        # One connection: a read that kept it would leave the next without.
+        sources=[
+            sales,
+            {
+                **sales,
+                "id": "fares-pg",
+                "gql_naming_convention": "hasura-default",
+                "pool_min": 1,
+                "pool_max": 1,
+            },
+        ],
+        **more,
+    ) as boot:
+        yield boot
+
+
+@pytest.fixture(scope="module")
+def server(postgres, on):
+    with _serving(postgres, on, _database(on)) as boot:
+        yield boot
+
+
+def _keep(boot: WorkerBoot, keep: bool) -> int:
+    """Have the reads that follow kept and answered from kept reads, or by Python alone; how many
+    RUNs were answered from one since the last call."""
+    with _connect(boot) as sock:
+        body = json.dumps({"rows": False, "keep": keep}).encode()
+        answer = _send(sock, "PUT", "/test/bolt", body, {})
+    assert answer.status == 200
+    return json.loads(answer.body).get("kept", 0)
+
+
+def _whole(client: Client, query: str, given: dict[str, Any], *, ordered: bool = True) -> Any:
+    """Every message that answers the RUN and a PULL of all its records. ``ordered``: whether the
+    statement says the order of them."""
+    (ran,) = client.said(msg.RUN, query, given, {})
+    if ran[1] != msg.SUCCESS:
+        assert client.said(msg.RESET)[-1][1] == msg.SUCCESS
+        return ran
+    *records, end = client.said(msg.PULL, {"n": -1})
+    if end[1] != msg.SUCCESS:
+        assert client.said(msg.RESET)[-1][1] == msg.SUCCESS
+    return ran, records if ordered else sorted(records), end
+
+
+def _made_kept(boot: WorkerBoot, client: Client, query: str, **given: Any) -> None:
+    """Reads are kept from here on, and this one is."""
+    _keep(boot, True)
+    _whole(client, query, given)
+    _whole(client, query, given)
+    assert _keep(boot, True) == 1, _state(boot)["why"]
+
+
+@_VERSIONS
+@pytest.mark.parametrize("role", graph.ROLES)
+def test_a_repeat_of_each_statement_is_answered_from_its_kept_plan(server, role, version):
+    """With other values than it was kept with, as Python answers each."""
+    wrong = []
+    with Client(server, role, version) as client:
+        for name, (query, values) in graph.STATEMENTS.items():
+            ordered = "ORDER BY" in query
+            asked = graph.turns(values, 4)
+            _keep(server, False)
+            pythons = [_whole(client, query, v, ordered=ordered) for v in asked]
+            _keep(server, True)
+            kept = [_whole(client, query, v, ordered=ordered) for v in asked]
+            served = _keep(server, False)
+            if pythons != kept:
+                wrong.append((name, "differs", pythons, kept))
+            if served < len(asked) - 1:
+                wrong.append((name, served, _state(server)["why"]))
+    assert not wrong, "\n\n".join(str(w)[:1500] for w in wrong)
+
+
+@_VERSIONS
+@pytest.mark.parametrize("role", graph.ROLES)
+def test_a_kept_read_of_each_kind_of_value_is_the_one_python_gives(server, role, version):
+    wrong = []
+    with Client(server, role, version) as client:
+        for query in [q for q in _PACKED if ":Rides)" not in q]:
+            _keep(server, False)
+            python = _whole(client, query, {})
+            _keep(server, True)
+            kept = [_whole(client, query, {}) for _ in range(3)]
+            served = _keep(server, False)
+            if kept != [python] * 3:
+                wrong.append((query, "differs", python, kept))
+            if served < 2:
+                wrong.append((query, served, _state(server)["why"]))
+    assert not wrong, "\n\n".join(str(w)[:1500] for w in wrong)
+
+
+def test_the_roles_rules_and_masks_hold(server):
+    query = "MATCH (p:People) RETURN p.age AS age, p.name AS name ORDER BY p.id"
+    seen = {}
+    for role in ("org_admin", "masked"):
+        with Client(server, role, (5, 4)) as client:
+            _made_kept(server, client, query)
+            _, records, _ = _whole(client, query, {})
+            assert _keep(server, False) == 1
+            seen[role] = [unpack(r[2:]) for r in records]
+    assert len(seen["org_admin"]) == 40
+    assert seen["org_admin"][0] == [19, "person 1"]
+    assert seen["masked"] and len(seen["masked"]) < 40
+    assert all(age < 23 and name == "***" for age, name in seen["masked"])
+
+
+@pytest.mark.parametrize("pull", [1, 7, 300, 1000, 1024, 1250, 2500, 2501])
+def test_a_client_pulls_as_many_records_as_it_asks_for(server, pull):
+    """The last PULL says there are no more, where the records end just there too."""
+    answers = []
+    with Client(server, "org_admin", (5, 4)) as client:
+        _made_kept(server, client, _MANY)
+        for keep in (False, True):
+            _keep(server, keep)
+            said = client.said(msg.RUN, _MANY, {}, {})
+            more = True
+            while more:
+                part = client.said(msg.PULL, {"n": pull})
+                more = unpack(part[-1][2:]).get("has_more", False)
+                said += part
+            answers.append(said)
+        assert _keep(server, False) == 1
+    assert answers[0] == answers[1]
+
+
+def test_records_are_passed_over_as_python_passes_them(server):
+    answers = []
+    with Client(server, "org_admin", (5, 4)) as client:
+        _made_kept(server, client, _MANY)
+        for keep in (False, True):
+            _keep(server, keep)
+            said = client.said(msg.RUN, _MANY, {}, {})
+            said += client.said(msg.PULL, {"n": 3})
+            said += client.said(msg.DISCARD, {"n": 1500})
+            said += client.said(msg.PULL, {"n": 2})
+            said += client.said(msg.DISCARD, {"n": -1})
+            answers.append(said)
+        assert _keep(server, False) == 1
+    assert answers[0] == answers[1]
+
+
+def test_several_results_of_a_transaction_are_pulled_by_their_qids(server):
+    """Each RUN reads on the source's one connection, which the open one before gave back."""
+    answers = []
+    with Client(server, "org_admin", (5, 4)) as client:
+        _made_kept(server, client, _MANY)
+        _made_kept(server, client, _ONE, id=4)
+        for keep in (False, True):
+            _keep(server, keep)
+            said = client.said(msg.BEGIN, {})
+            said += client.said(msg.RUN, _MANY, {}, {})
+            said += client.said(msg.PULL, {"n": 5})
+            said += client.said(msg.RUN, _ONE, {"id": 9}, {})
+            said += client.said(msg.RUN, _MANY, {}, {})
+            said += client.said(msg.PULL, {"n": 2, "qid": 0})
+            said += client.said(msg.PULL, {"n": -1, "qid": 1})
+            said += client.said(msg.PULL, {"n": -1, "qid": 0})
+            said += client.said(msg.PULL, {"n": 1100, "qid": 2})
+            said += client.said(msg.PULL, {"n": -1, "qid": 2})
+            said += client.said(msg.COMMIT)
+            answers.append([m for m in said if b"bookmark" not in m])
+        assert _keep(server, False) == 3
+    assert answers[0] == answers[1]
+
+
+_ENDS: dict[str, tuple[bool, tuple[Any, ...] | None]] = {
+    "reset": (False, (msg.RESET,)),
+    "discard": (False, (msg.DISCARD, {"n": -1})),
+    "commit": (True, (msg.COMMIT,)),
+    "rollback": (True, (msg.ROLLBACK,)),
+    "gone": (False, None),
+}
+
+
+@pytest.mark.parametrize("how", _ENDS)
+def test_an_answer_half_read_gives_its_connection_back_and_records_what_was_given(
+    server, postgres, on, how
+):
+    """REQ-074: its record says the ten rows its client was given, by either path; the next read is
+    right, on a source of one connection, and no statement of the first runs on."""
+    in_transaction, end = _ENDS[how]
+    recorded = []
+    with Client(server, "org_admin", (5, 4)) as first:
+        _made_kept(server, first, _MANY)
+    for keep in (False, True):
+        _keep(server, keep)
+        records = Records(server)
+        with Client(server, "org_admin", (5, 4)) as client:
+            if in_transaction:
+                client.said(msg.BEGIN, {})
+            assert client.said(msg.RUN, _MANY, {}, {})[-1][1] == msg.SUCCESS
+            assert len(client.said(msg.PULL, {"n": 10})) == 11
+            if end is not None:
+                assert client.said(*end)[-1][1] in (msg.SUCCESS, msg.FAILURE)
+        recorded += records.take(1)
+        with Client(server, "org_admin", (5, 4)) as client:
+            _, whole, _ = _whole(client, _MANY, {})
+        assert [unpack(r[2:])[0] for r in whole] == list(range(1, 2501))
+        records.take(1)
+    assert _keep(server, False) == 2
+    assert recorded[0] == recorded[1]
+    assert recorded[1]["row_count"] == 10
+    with psycopg.connect(postgres.dsn(_database(on)), autocommit=True) as conn:
+        (running,) = conn.execute(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+            "AND state <> 'idle' AND query LIKE '%many%' AND pid <> pg_backend_pid()"
+        ).fetchone()
+    assert running == 0
+
+
+@pytest.mark.parametrize(
+    ("query", "given"),
+    [
+        (_MANY, {}),
+        (_ONE, {"id": 7}),
+        (_ONE, {"id": -1}),
+        ("MATCH (t:Trips) RETURN t ORDER BY t.id", {}),
+        ("MATCH (t:Trips) RETURN 1 / (t.id - 1) AS x", {}),
+    ],
+    ids=["cut at the row limit", "one row", "no row", "nodes", "refused by its source"],
+)
+def test_the_audit_record_is_the_one_python_writes(server, query, given):
+    recorded = []
+    with Client(server, "analyst", (5, 4)) as client:
+        _keep(server, True)
+        for _ in range(2):
+            _whole(client, query, given)
+        for keep in (False, True):
+            _keep(server, keep)
+            records = Records(server)
+            _whole(client, query, given)
+            recorded += records.take(1)
+    _keep(server, False)
+    assert recorded[0] == recorded[1]
+
+
+@pytest.mark.parametrize("limit", [2499, 2500, 2501])
+def test_an_answer_says_it_was_cut_when_a_row_was_left_out(server, limit):
+    """REQ-1949: the row past the limit is asked for, and given to nobody."""
+    with Client(server, "analyst", (5, 4)) as client:
+        _set(server, limits__default_row_limit=limit)
+        try:
+            _keep(server, False)
+            python = _whole(client, _MANY, {})
+            _made_kept(server, client, _MANY)
+            kept = _whole(client, _MANY, {})
+            assert _keep(server, False) == 1
+        finally:
+            _set(server, limits__default_row_limit=None)
+    assert kept == python
+    _, records, end = kept
+    assert len(records) == min(limit, 2500)
+    told = [n["title"] for n in unpack(end[2:]).get("notifications", [])]
+    assert told == (["statement.rows_cut"] if limit < 2500 else [])
+
+
+def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(server, on):
+    recorded, answers = [], []
+    with Client(server, "org_admin", (5, 4)) as client:
+        _made_kept(server, client, _MANY)
+        _set(server, limits__request_timeout=2)
+        try:
+            for keep in (False, True):
+                _keep(server, keep)
+                records = Records(server)
+                with _reads_wait(server, on) as waiting:
+                    start = time.monotonic()
+                    answers.append(_whole(client, _MANY, {}))
+                    assert 1.5 < time.monotonic() - start < 10
+                    _until(lambda: waiting() == 0)  # noqa: B023 -- called here
+                recorded += records.take(1)
+        finally:
+            _set(server, limits__request_timeout=None)
+        _keep(server, False)
+        assert len(_whole(client, _MANY, {})[1]) == 2500
+    assert b"TransactionTimedOut" in answers[0]
+    assert answers[0] == answers[1]
+    assert recorded[0] == recorded[1]
+
+
+@contextlib.contextmanager
+def _reads_wait(boot: WorkerBoot, on: str) -> Iterator[Any]:
+    """Every read of ``many`` waits, of the table or of the engine's copy of it."""
+    if on == "source":
+        with _locked(boot, "many") as waiting:
+            yield waiting
+        return
+    with psycopg.connect(boot.url.replace("postgresql+psycopg", "postgresql")) as holder:
+        copies = holder.execute(
+            "SELECT format('%I.%I', schemaname, tablename) FROM pg_tables "
+            "WHERE tablename LIKE '%many%' AND schemaname <> 'public'"
+        ).fetchall()
+        assert copies, "the engine holds no copy of it"
+        for (copy,) in copies:
+            holder.execute(f"LOCK TABLE {copy} IN ACCESS EXCLUSIVE MODE".encode())
+        with psycopg.connect(
+            boot.url.replace("postgresql+psycopg", "postgresql"), autocommit=True
+        ) as watcher:
+
+            def waiting() -> int:
+                row = watcher.execute(
+                    "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                    "AND datname = current_database() AND query LIKE '%many%'"
+                ).fetchone()
+                assert row is not None
+                return row[0]
+
+            yield waiting
+        holder.rollback()
+
+
+def test_nodes_first_seen_by_a_kept_read_get_their_numbers(server, postgres, on):
+    """REQ-394: each way starts with none registered, and leaves the same ones."""
+    query = "MATCH p = (a:People {id: $id})-[k:KNOWS]->(b:People) RETURN a, k, b, p ORDER BY b.id"
+    left = []
+    with (
+        psycopg.connect(postgres.dsn(_database(on)), autocommit=True) as conn,
+        Client(server, "org_admin", (5, 4)) as client,
+    ):
+        (schema,) = conn.execute(
+            "SELECT table_schema FROM information_schema.tables WHERE table_name = 'node_ids'"
+        ).fetchone()
+        _made_kept(server, client, query, id=1)
+        for keep in (False, True):
+            _keep(server, keep)
+            conn.execute(
+                f'TRUNCATE "{schema}".node_ids, "{schema}".rel_ids RESTART IDENTITY'.encode()
+            )
+            answer = _whole(client, query, {"id": 30})
+            left.append(
+                [answer]
+                + [
+                    conn.execute(f'SELECT * FROM "{schema}".{of} ORDER BY id'.encode()).fetchall()
+                    for of in ("node_ids", "rel_ids")
+                ]
+            )
+        assert _keep(server, False) == 1
+    assert left[0][1], "none registered"
+    assert left[0] == left[1]
+
+
+def test_what_a_graph_session_holds_is_python_to_read(server):
+    """REQ-2176: a node the caller created is one of their next read's."""
+    query = "MATCH (n:Cities) RETURN n.id AS id, n.name AS name ORDER BY id"
+    with Client(server, "org_admin", (5, 4)) as client:
+        _made_kept(server, client, query)
+        _whole(client, "CREATE (:Cities {id: 99, name: 'mine'})", {})
+        try:
+            _keep(server, True)
+            _, records, _ = _whole(client, query, {})
+            assert _keep(server, True) == 0
+            assert [99, "mine"] in [unpack(r[2:]) for r in records]
+        finally:
+            _whole(client, "MATCH (n:Cities {id: 99}) DETACH DELETE n", {})
+            _keep(server, False)
+
+
+def test_a_value_that_is_not_like_the_kept_one_is_answered_as_python_answers_it(server):
+    values: list[Any] = [7, 7.0, "7", None, True, 2**40, 2**62, [7], {"a": 1}]
+    with Client(server, "org_admin", (5, 4)) as client:
+        _keep(server, False)
+        pythons = [_whole(client, _ONE, {"id": v}) for v in values]
+        _made_kept(server, client, _ONE, id=7)
+        assert [_whole(client, _ONE, {"id": v}) for v in values] == pythons
+        # Each again: what was kept of one answers no other.
+        assert [_whole(client, _ONE, {"id": v}) for v in reversed(values)] == pythons[::-1]
+        _keep(server, False)
+
+
+def test_a_change_of_the_model_reaches_an_open_connection(server):
+    with Client(server, "analyst", (5, 4)) as client:
+        _made_kept(server, client, _MANY)
+        _set(server, limits__default_row_limit=3)
+        try:
+            _, records, _ = _whole(client, _MANY, {})
+            assert len(records) == 3
+        finally:
+            _set(server, limits__default_row_limit=None)
+            _keep(server, False)
+
+
+# -- callers who sign in --------------------------------------------------------------------------
+
+
+class _SignedIn(Client):
+    """A connection of a person who signs in with a password."""
+
+    def said(self, tag: int, *fields: Any) -> list[bytes]:
+        if tag == msg.LOGON:
+            fields = ({**fields[0], "credentials": _PASSWORD},)
+        return super().said(tag, *fields)
+
+
+@pytest.fixture(scope="module")
+def secured(postgres):
+    with _serving(
+        postgres,
+        "source",
+        "provisa_bolt_kept_secured",
+        auth=_AUTH,
+    ) as boot:
+        yield boot
+
+
+def test_a_signed_in_callers_kept_read_is_recorded_as_python_does(secured):
+    recorded = []
+    _signed_in(secured, "bolt-reader", "analyst")
+    with _SignedIn(secured, "bolt-reader", (5, 4)) as client:
+        _made_kept(secured, client, _ONE, id=1)
+        for keep in (False, True):
+            _keep(secured, keep)
+            records = Records(secured)
+            _whole(client, _ONE, {"id": 3})
+            recorded += records.take(1)
+        assert _keep(secured, False) == 1
+    assert recorded[0] == recorded[1]
+    assert recorded[1]["user_id"] == "bolt-reader"
+
+
+@pytest.mark.parametrize(
+    "gone",
+    [
+        "DELETE FROM user_role_assignments WHERE user_id = '{0}'",
+        "UPDATE public.local_users SET is_active = false WHERE id = '{0}'",
+    ],
+    ids=["grant", "account"],
+)
+def test_a_revocation_holds_within_five_seconds_on_an_open_connection(secured, gone):
+    name = f"bolt-revoked-{gone.split()[0].lower()}"
+    _signed_in(secured, name, "analyst")
+    with _SignedIn(secured, name, (5, 4)) as client:
+        _made_kept(secured, client, _ONE, id=1)
+        _write(secured, gone.format(name))
+        saved = time.monotonic()
+        while True:
+            began = time.monotonic()
+            try:
+                (ran,) = client.said(msg.RUN, _ONE, {"id": 2}, {})
+            except AssertionError as closed:
+                assert "the server closed the connection" in str(closed)  # noqa: PT017
+                break
+            if ran[1] != msg.SUCCESS:
+                break
+            assert began - saved < 5
+            client.said(msg.PULL, {"n": -1})
+    _keep(secured, False)
