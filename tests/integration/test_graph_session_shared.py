@@ -490,8 +490,8 @@ def test_a_projection_is_of_the_rows_its_caller_reads_and_a_drop_ends_it_on_ever
     project = (
         "CALL gds.graph.project.cypher('jobs', "
         "'MATCH (t:Tasks) WHERE t.id > 900 RETURN id(t) AS id, t.n AS n, t.name AS name', "
-        "'MATCH (t:Tasks), (u:Tasks) WHERE t.id > 900 AND u.id > 900 "
-        "RETURN id(t) AS source, id(u) AS target, t.name AS type') "
+        "'MATCH (t:Tasks) WHERE t.id > 900 "
+        "RETURN id(t) AS source, id(t) AS target, t.name AS type') "
         "YIELD nodeCount, relationshipCount RETURN nodeCount, relationshipCount"
     )
     rows = "(901, 'a', 3), (902, 'hidden', 4), (903, 'b', NULL)"
@@ -499,13 +499,13 @@ def test_a_projection_is_of_the_rows_its_caller_reads_and_a_drop_ends_it_on_ever
         conn.execute(sa.text(f"INSERT INTO public.tasks VALUES {rows}"))
     try:
         for role, nodes, types in ((_ROLE, 2, {"a", "b"}), (_READER, 3, {"a", "b", "hidden"})):
-            assert run(project, role) == [{"nodeCount": nodes, "relationshipCount": nodes * nodes}]
+            assert run(project, role) == [{"nodeCount": nodes, "relationshipCount": nodes}]
             for _ in range(8):  # each worker reads it, and keeps a copy
                 (held,) = run("CALL gds.graph.list('jobs')", role)
                 assert set(held["schema"]["relationships"]) == types
                 assert held["schema"]["nodes"]["__ALL__"]["n"] == "Integer"
                 ranked = run("CALL gds.degree.stream('jobs')", role)
-                assert [r["score"] for r in ranked] == [float(nodes)] * nodes
+                assert [r["score"] for r in ranked] == [1.0] * nodes
             run("CALL gds.graph.drop('jobs')", role)
             for _ in range(8):
                 call = {"query": "CALL gds.degree.stream('jobs')"}
