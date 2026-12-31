@@ -25405,7 +25405,7 @@
   - REQ-826
   - REQ-830
 - id: REQ-826
-  status: complete
+  status: in-progress
   since: 2026-07
   group: 6. Execution, Routing, Caching & Performance
   category: Caching
@@ -91321,7 +91321,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     Then each answer shows the source''s current row, none is answered from the hot cache, the response
     cache or the view'
 - id: REQ-2207
-  value: Any user keeps their own reports and can have them emailed on a schedule or when their data changes.
+  value: Any user can have a favorite query, view or report emailed on a schedule or when its data changes.
   status: accepted
   target: 2026-Q4
   group: 5. Query Languages, Compilation & Operations
@@ -91329,57 +91329,82 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: observability-operational-views
   priority: SHOULD
   type: behavioral
-  description: 'Maintainer 2026-11-05: My Reports. Any user saves a query, with a name, from the SQL page
-    to My Reports (under Admin, beside Reports), and comes back to it there. A saved report belongs to its
-    owner alone; it is not a view in the model and is not in the catalog. Opening it runs it through the
-    one query pipeline as the person opening it, with their current grants. A steward can promote one to
-    a standard report (REQ-1386), which makes it a governed ops-domain view. A saved report can be emailed
-    to a list of email addresses the owner gives when setting it up. What sends it is either a cadence (daily,
-    weekly, or a cron expression) or a trigger: a change to a table the report reads, detected by the existing
-    change and subscription providers (CDC, watermark polling, a finished replica build). Either can carry
-    a condition: always (the default), only when the result has rows, or only when the result differs from
-    the last send (a hash of the last result is kept, not its rows). Sends are at least a minimum interval
-    apart, set on the schedule; changes inside it are coalesced into one send. The owner chooses the attachment
-    type: none, CSV or XLSX. With none, the email carries a link to the report and its row count, [SUPERSEDED
-    by REQ-2207, 2026-11-05 -- every recipient, link or attachment, must match the one pattern; unset means
-    no restriction. Kept here for history; do not implement against it.] any address may be on the list,
-    and a recipient [END SUPERSEDED BLOCK] opens it with their own credentials and grants. With CSV or XLSX,
-    the report runs once as its owner when it fires and the rows are attached, masks applied as for any
-    read; the owner answers for sending what they can see, and the form says so when an attachment type
-    is chosen. [SUPERSEDED by REQ-2207, 2026-11-05 -- every recipient, link or attachment, must match the
-    one pattern; unset means no restriction. Kept here for history; do not implement against it.] Every
-    recipient of an attachment must match the organization''s allowed attachment recipients pattern, a regular
-    expression in the org config (set by an org admin, with its UI on the org settings page), matched case-insensitively
+  description: '[SUPERSEDED by REQ-2207 amendment, 2026-12-31 -- only emailing a favorite remains; My Reports
+    and promotion are dropped. Kept here for history; do not implement against it.] Maintainer 2026-11-05:
+    My Reports. Any user saves a query, with a name, from the SQL page to My Reports (under Admin, beside
+    Reports), and comes back to it there. A saved report belongs to its owner alone; it is not a view in
+    the model and is not in the catalog. Opening it runs it through the one query pipeline as the person
+    opening it, with their current grants. A steward can promote one to a standard report (REQ-1386), which
+    makes it a governed ops-domain view. A saved report can be emailed to a list of email addresses the
+    owner gives when setting it up. What sends it is either a cadence (daily, weekly, or a cron expression)
+    or a trigger: a change to a table the report reads, detected by the existing change and subscription
+    providers (CDC, watermark polling, a finished replica build). Either can carry a condition: always (the
+    default), only when the result has rows, or only when the result differs from the last send (a hash
+    of the last result is kept, not its rows). Sends are at least a minimum interval apart, set on the schedule;
+    changes inside it are coalesced into one send. The owner chooses the attachment type: none, CSV or XLSX.
+    With none, the email carries a link to the report and its row count, any address may be on the list,
+    and a recipient opens it with their own credentials and grants. With CSV or XLSX, the report runs once
+    as its owner when it fires and the rows are attached, masks applied as for any read; the owner answers
+    for sending what they can see, and the form says so when an attachment type is chosen. Every recipient
+    of an attachment must match the organization''s allowed attachment recipients pattern, a regular expression
+    in the org config (set by an org admin, with its UI on the org settings page), matched case-insensitively
     against the whole address; an invalid pattern is refused when saved. With no pattern set, no attachment
-    is sent: only link sends work until an admin sets one. [END SUPERSEDED BLOCK] A non-matching address
-    is refused by name when the schedule is saved, and checked again at every send; a schedule that no longer
-    passes, or whose owner has lost a grant it reads or left the organization, is paused and its owner told
-    why. An attachment holds at most a set number of rows; past that the email says it was cut and links
-    to the full result. Every email carries a one-click unsubscribe that removes that address from the schedule
-    and tells the owner. Every send is recorded in the audit log: who, which report, what fired it, the
-    recipients, the attachment type and the row count. (Amended 2026-11-05, ONE RECIPIENT RULE:) Every recipient
-    address of a sent report, whatever the attachment type, must match the organization''s allowed recipients
-    pattern: a regular expression in the org config, set by an org admin with its UI on the org settings
-    page, matched case-insensitively against the whole address, an invalid pattern refused when saved. With
-    no pattern set, any address may be sent to. A non-matching address is refused by name when the schedule
-    is saved and checked again at every send. Mail goes through the configured mail provider (SMTP, Resend
-    or another, REQ-1576).'
-  scenario: 'Given an organization whose allowed attachment recipients pattern is .*@acme\.com
+    is sent: only link sends work until an admin sets one. A non-matching address is refused by name when
+    the schedule is saved, and checked again at every send; a schedule that no longer passes, or whose owner
+    has lost a grant it reads or left the organization, is paused and its owner told why. An attachment
+    holds at most a set number of rows; past that the email says it was cut and links to the full result.
+    Every email carries a one-click unsubscribe that removes that address from the schedule and tells the
+    owner. Every send is recorded in the audit log: who, which report, what fired it, the recipients, the
+    attachment type and the row count. (Amended 2026-11-05, ONE RECIPIENT RULE:) Every recipient address
+    of a sent report, whatever the attachment type, must match the organization''s allowed recipients pattern:
+    a regular expression in the org config, set by an org admin with its UI on the org settings page, matched
+    case-insensitively against the whole address, an invalid pattern refused when saved. With no pattern
+    set, any address may be sent to. A non-matching address is refused by name when the schedule is saved
+    and checked again at every send. Mail goes through the configured mail provider (SMTP, Resend or another,
+    REQ-1576). [END SUPERSEDED BLOCK] (Amended 2026-12-31 by the maintainer, EMAILED REPORTS ONLY.) A person
+    can have a favorite query, view or report (REQ-2425) emailed. Saving a query and coming back to it is
+    Favorites, so there is no separate My Reports page, and a favorite is not promoted to a standard report.
+    It is sent on a cron schedule or when a table it reads changes, through the existing scheduled triggers
+    (scheduled_triggers); and always, only when the result has rows, or only when the result differs from
+    the last send (a hash of the last result is kept, not its rows). The email carries a link with the row
+    count, a CSV or an XLSX. It runs once as its owner, with their current grants, through the one query
+    pipeline, masks and row rules applied as for any read; whoever opens a link reads with their own grants.
+    As before: sends are at least a minimum interval apart, and changes inside it become one send; every
+    recipient address, whatever the email carries, must match the organization''s allowed recipients pattern
+    (a regular expression in the org config, set by an org admin on the org settings page, matched ignoring
+    case against the whole address, an invalid one refused when saved, none set meaning any address), checked
+    when the schedule is saved and at every send, and an address that does not match is refused by name;
+    an attachment holds at most a set number of rows, past which the email says it was cut and links to
+    the full result; every email carries a one-click unsubscribe that removes that address and tells the
+    owner; a schedule whose owner loses a grant it reads or leaves the organization, or that no longer passes
+    the pattern, is paused and its owner told why; and every send is in the audit log: who, which favorite,
+    what fired it, the recipients, what was attached and the row count. Mail goes through the configured
+    mail provider (REQ-1576).'
+  scenario: 'Given an organization whose allowed recipients pattern is .*@acme\.com
 
 
-    And a user who saves a query to My Reports and has it sent with a CSV attachment to two acme.com
-    addresses whenever its table changes and only when the result has rows
+    And a user who has a favorite query sent with a CSV attachment to two acme.com addresses whenever its
+    table changes and only when the result has rows
 
 
     When a row the query returns is written to that table
 
 
-    Then each address receives one email with the rows the owner can read attached, and the send is
-    in the audit log
+    Then each address receives one email with the rows the owner can read attached, and the send is in the
+    audit log
 
 
-    And a schedule naming an address outside acme.com with a CSV attachment is refused, naming the
-    address'
+    And a schedule naming an address outside acme.com is refused, naming the address
+
+
+    When the owner loses their grant on the table
+
+
+    Then the schedule is paused, nothing is sent and the owner is told why'
+  related_reqs:
+  - REQ-2425
+  - REQ-1386
+  - REQ-1576
 - id: REQ-2208
   value: Every security choice can cite the policy clause it implements, and a changed clause becomes a review item.
   status: complete
@@ -91576,8 +91601,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     Then the rule''s reference is flagged for review, showing both texts, and the rule is listed in the
     steward''s review queue'
 - id: REQ-2209
-  value: Security items and policy documents can be reviewed on a schedule, and each review is recorded as an attestation
-    in the words the reviewer agreed to.
+  value: Roles, row rules, masks, residency grants and policy tags can be reviewed on a calendar, and each
+    review is recorded in the words the reviewer agreed to.
   status: accepted
   target: 2026-Q4
   group: 1. Access Governance & Security
@@ -91585,28 +91610,30 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: roles-and-capabilities-platform-admins
   priority: SHOULD
   type: behavioral
-  description: 'Maintainer 2026-11-05: periodic review with recorded attestation. A role, a row rule, a
-    mask, a residency grant, and a reference library document or section can each carry an optional review
-    schedule (an interval such as 90 days). Two kinds of review exist: a definition review (is this item
-    still right) and a membership review of a role (should each holder still hold it, attested holder by
-    holder). Each schedule carries its attestation statement, the words the reviewer confirms; each kind
-    of item has a default statement the organization can edit, and a schedule may state its own. Attesting
-    is a capability (review_attestation), carried by default by the roles that own each kind of item (the
-    data steward for row rules, masks, residency grants and policy sections; the org admin for role definitions);
-    each schedule names the role whose holders review it, and a reviewer must hold that role and the capability,
-    so an organization can make a reviewer role that attests without being able to change what it reviews.
-    A membership review names who reviews whom, chosen per schedule: the role''s owner reviews all its holders
-    (the default); a reviewer role reviews the holders who also hold a population role, often a derived
-    role such as team__sales; or a governed SQL statement returns reviewer and holder pairs (for example
-    from an HR source of managers and their staff), run when the review falls due. Provisa keeps no reporting
-    structure of its own: a manager attests their staff through one of these, and still needs the attestation
-    capability. No one attests their own membership, and the last person to change an item cannot be its
-    only attester. When a review falls due, the reviewers are reminded by email through the configured mail
-    provider and by an item in the review queue, the same queue REQ-2208''s flagged policy references join.
-    The reviewer sees the exact statement, the item, and the policy sections it cites, and records an outcome
-    (still valid, changed, retire) with an optional comment. Each attestation records the statement text
-    as shown (not a reference to the current wording), who attested and when, a hash of the item''s definition
-    at that moment, the outcome and the comment, in the administrative trail, exportable. Whether an overdue
+  description: '[SUPERSEDED by REQ-2209 amendment, 2026-12-31 -- only reviews of definitions remain; membership
+    reviews, workflows, review rules and lapsing are dropped. Kept here for history; do not implement against
+    it.] Maintainer 2026-11-05: periodic review with recorded attestation. A role, a row rule, a mask, a
+    residency grant, and a reference library document or section can each carry an optional review schedule
+    (an interval such as 90 days). Two kinds of review exist: a definition review (is this item still right)
+    and a membership review of a role (should each holder still hold it, attested holder by holder). Each
+    schedule carries its attestation statement, the words the reviewer confirms; each kind of item has a
+    default statement the organization can edit, and a schedule may state its own. Attesting is a capability
+    (review_attestation), carried by default by the roles that own each kind of item (the data steward for
+    row rules, masks, residency grants and policy sections; the org admin for role definitions); each schedule
+    names the role whose holders review it, and a reviewer must hold that role and the capability, so an
+    organization can make a reviewer role that attests without being able to change what it reviews. A membership
+    review names who reviews whom, chosen per schedule: the role''s owner reviews all its holders (the default);
+    a reviewer role reviews the holders who also hold a population role, often a derived role such as team__sales;
+    or a governed SQL statement returns reviewer and holder pairs (for example from an HR source of managers
+    and their staff), run when the review falls due. Provisa keeps no reporting structure of its own: a
+    manager attests their staff through one of these, and still needs the attestation capability. No one
+    attests their own membership, and the last person to change an item cannot be its only attester. When
+    a review falls due, the reviewers are reminded by email through the configured mail provider and by
+    an item in the review queue, the same queue REQ-2208''s flagged policy references join. The reviewer
+    sees the exact statement, the item, and the policy sections it cites, and records an outcome (still
+    valid, changed, retire) with an optional comment. Each attestation records the statement text as shown
+    (not a reference to the current wording), who attested and when, a hash of the item''s definition at
+    that moment, the outcome and the comment, in the administrative trail, exportable. Whether an overdue
     review lapses is set per schedule: unset, an overdue item is flagged and escalated by email; set, it
     lapses, and a lapse never widens access: a lapsed membership removes that holder''s grant, a lapsed
     role is no longer held, a lapsed residency grant is withdrawn, and a lapsed row rule or mask leaves
@@ -91656,15 +91683,46 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     builder offers workflow templates (a single attester, the default; owner then steward; owner, steward
     then compliance). Each step''s event is emitted through the existing triggers and webhooks, and a step
     may be completed through the governed API, so a team can run its steps in its own tools; the outcome
-    is recorded the same way. There is no branching, no custom action and no escalation chain.'
-  scenario: 'Given a role with a 90-day membership review whose overdue reviews lapse, and a holder no one attests
+    is recorded the same way. There is no branching, no custom action and no escalation chain. [END SUPERSEDED
+    BLOCK] (Amended 2026-12-31 by the maintainer, REVIEWS OF DEFINITIONS ONLY.) A role, a row rule, a mask,
+    a residency grant or a policy tag (REQ-2208, REQ-858) can be reviewed on a calendar. Reviewing who holds
+    a role is REQ-2266, so there are no membership reviews here, no reviewer pairs and no lapsing of a membership.
+    The reviewer sees the item and the policy sections it cites, and records still valid, changed or retire.
+    The record keeps the statement as it was worded, who, when, the outcome, a comment and a hash of the
+    item''s definition, in the administrative trail. Overdue reviews are listed to the reviewer and on Admin
+    > Reports (REQ-1386), with each item''s history. Nothing lapses or is switched off, and nothing in the
+    model changes by itself: changed or retire is carried out through the normal model promotion. Attesting
+    is its own capability (review_attestation), carried by default by the roles that own each kind of item:
+    the data steward for row rules, masks, residency grants and policy tags, the org admin for roles. Each
+    item''s review names the role whose holders review it, and the last person to change an item cannot
+    be its only reviewer. An item with no calendar is never reviewed. The calendar is as before: monthly,
+    quarterly, semi-annual, annual, every two years, or a fixed list of dates, each a day of a month or
+    the nth or last weekday of one, a day the month does not have every year refused when it is set; it
+    follows the organization''s fiscal calendar where one is declared. A review of a policy tag is of the
+    tag, once per cycle, not of each object that carries it. Dropped: attestation workflows of several steps,
+    review rules that schedule items by themselves, and lapsing.'
+  scenario: 'Given a row rule that cites a policy section and is reviewed every quarter by the holders of
+    a reviewer role
 
 
-    When the review is 1 day overdue
+    When the review falls due and a reviewer who did not make the rule''s last change opens it
 
 
-    Then that holder no longer holds the role, the removal is in the administrative trail, and the role''s attestation
-    history shows the review with that holder unattested'
+    Then they see the rule and the section it cites, and record that it is still valid with a comment
+
+
+    And the record keeps the statement as worded, who, when, the outcome, the comment and a hash of the
+    rule
+
+
+    When the next review is overdue
+
+
+    Then it is listed to its reviewers and on Admin > Reports, and the rule goes on applying unchanged'
+  related_reqs:
+  - REQ-2266
+  - REQ-2208
+  - REQ-1386
 - id: REQ-2210
   value: A user can request access to data, and the request is approved, time-limited and recorded through a workflow
     over the access primitives that already exist.
