@@ -170,14 +170,27 @@ class _KeptAnswer:
     #: Ends the read of it, from another thread.
     stop: "BoltStop"
     facts: kept.Facts
-    #: Whether it is one of those its pool lets wait for their clients (``kept.Facts.may_wait``).
+    #: Whether it is one of those its pool lets wait for their clients (``kept.Facts.half_read``).
     waits: bool = False
+
+    def wait(self) -> bool:
+        """Whether it may keep its connection while its client takes its rows."""
+        if self.facts.small:
+            return False
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            self.waits = self.facts.half_read.acquire(blocking=False)
+        return self.waits
 
     def let_go(self) -> None:
         """It keeps no connection any more: another answer may."""
-        waited, self.waits = self.waits, False
-        if waited:
-            self.facts.half_read.release()
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            if self.waits:
+                self.waits = False
+                self.facts.half_read.release()
 
 
 @dataclass
@@ -1394,10 +1407,8 @@ class BoltSession:
         facts: kept.Facts = answered.facts
         self._observe_kept(facts, answered.rows, started)
         signed_in.kept = open_read = _KeptAnswer(answered, stop, facts)
-        if answered.rows is None:  # more may come: its client may be long in taking them
-            open_read.waits = facts.may_wait()
-            if not open_read.waits:
-                self._read_whole(open_read, deadline)
+        if answered.rows is None and not open_read.wait():
+            self._read_whole(open_read, deadline)  # its client may be long in taking its rows
         warned = [json.loads(said) for said in answered.warnings]
         self._opened(
             facts.fields, [], deadline, [_notification(w["code"], w["message"]) for w in warned]

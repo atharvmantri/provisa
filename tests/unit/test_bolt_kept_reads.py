@@ -407,7 +407,9 @@ def test_half_read_answers_leave_the_next_read_a_connection(server, role, query,
 def _open_read(half_read: threading.BoundedSemaphore, limit: int | None) -> _KeptAnswer:
     bound = None if limit is None else RowLimit(limit, "role")
     facts = Facts([], bound, "direct", "postgres", None, None, half_read)
-    return _KeptAnswer(mock.Mock(), mock.Mock(), facts, waits=facts.may_wait())
+    open_read = _KeptAnswer(mock.Mock(), mock.Mock(), facts)
+    assert open_read.wait() is open_read.waits
+    return open_read
 
 
 def test_only_part_of_a_pool_waits_for_clients_and_only_with_large_answers():
@@ -889,6 +891,9 @@ def test_people_of_one_role_each_read_their_own_rows(postgres, on):
             _signed_in(boot, name, role)
         with contextlib.ExitStack() as stack:
             clients = {n: stack.enter_context(_SignedIn(boot, n, (5, 4))) for n in people}
+            for client in clients.values():
+                # The attributes are in force once the server has read its model again.
+                _until(lambda: len(_whole(client, query, {})[1]) == 1)  # noqa: B023 -- called here
             for client in clients.values():
                 _made_kept(boot, client, query)
             for _ in range(3):

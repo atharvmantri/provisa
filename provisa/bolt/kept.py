@@ -27,7 +27,7 @@ says the answer was cut (REQ-1949), and it is given to nobody.
 
 WHILE ITS CLIENT TAKES THE ROWS. An answer whose first rows are not all of it keeps its connection
 until its client has pulled them, so only a large one does, and at most half of its pool's
-connections are kept so (:meth:`Facts.may_wait`). Any other is read whole before its client is told
+connections are kept so (:attr:`Facts.half_read`). Any other is read whole before its client is told
 that it began, and held as an answer of Python's is."""
 
 # Requirements: REQ-2404, REQ-2194, REQ-1949, REQ-2176, REQ-394
@@ -61,7 +61,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: The most rows an answer is read whole for, whoever else holds a connection.
+#: The row limit up to which an answer is read whole (:attr:`Facts.small`).
 _WHOLE_ROWS = 1024
 
 #: What an answer says of its row limit (compiler/row_limit.py), known once it was read to its end.
@@ -99,12 +99,10 @@ class Facts:
     #: The answers that keep a connection of its pool (``PostgreSQLDriver.half_read``).
     half_read: threading.BoundedSemaphore
 
-    def may_wait(self) -> bool:
-        """Whether an answer with rows left keeps its connection while its client takes them. One
-        that does releases ``half_read`` once it has ended."""
-        if self.row_limit is not None and self.row_limit.limit <= _WHOLE_ROWS:
-            return False
-        return self.half_read.acquire(blocking=False)
+    @property
+    def small(self) -> bool:
+        """Whether an answer is read whole, whoever else holds a connection."""
+        return self.row_limit is not None and self.row_limit.limit <= _WHOLE_ROWS
 
 
 def adapter() -> compiled.Adapter | None:
