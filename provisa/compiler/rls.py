@@ -22,6 +22,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 import functools
+from itertools import takewhile
 from typing import Any, NoReturn
 
 import sqlglot
@@ -859,8 +860,18 @@ def _name_the_holder(
     relation's name, where a relation it does not let the name read (:func:`relations_shown`)
     stands no further out and may hold the name too: an engine that reads that one (DuckDB) would
     take it. Left bare where two of the nearest query's hold it: one name of a join that merges
-    them, or an output's (:func:`_refuse_held_twice`)."""
+    them, or an output's (:func:`_refuse_held_twice`). Left bare too in a rule with a column alias
+    list, where a relation it may read before that one is not known to lack the name (``t(a)``
+    leaves the later columns their own names): ``rule_column_lists.read_by_place`` counts the
+    columns, and qualifies the name by the relation that gives it."""
+    from provisa.compiler.rule_column_lists import _by_place
+
     first = holders[0]
+    nearer = takewhile(lambda item: item is not first, relations_shown(column))
+    if any(relation_gives(item, column, columns_of) is None for item in nearer) and _by_place(
+        column.root()
+    ):
+        return
     query = first.find_ancestor(exp.Select)
     if len(holders) > 1 and holders[1].find_ancestor(exp.Select) is query:
         return
