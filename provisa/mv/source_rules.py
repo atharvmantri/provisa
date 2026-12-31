@@ -507,6 +507,8 @@ class _Copier:
     #: The views with rules of their own, those due among them.
     own: set[int]
     settled: set[int] = field(default_factory=set)
+    #: What :meth:`_not_registered` found, by its view.
+    unregistered: dict[int, set[str]] = field(default_factory=dict)
 
     @classmethod
     async def of(
@@ -616,20 +618,14 @@ class _Copier:
         those of them that start, or are given another definition, and read a table or a column not
         registered, or a column that waits itself. Whose rules they are due is not known until it
         is. All that start wait in a golden record whose entity is not in service (REQ-2281)."""
-        from provisa.mv.transform_view_rules import UNREGISTERED
-
         due = self.due[table_id]
         starting = {name for name, d in due.items() if d.earlier is None}
         now = Defined.of(self.rows[table_id])
         earlier = next((d.earlier for d in due.values() if d.earlier is not None), None)
         anew = set() if earlier is None else now.given_anew(earlier, due.keys() - starting)
         out = starting if await self._entity_out(table_id) else set()
-        lineage, given = self._lineage(table_id, now.sql)
-        times = self._version_times(table_id, given)
+        out |= (starting | anew) & self._not_registered(table_id)
         for name in (starting | anew) - out:
-            if UNREGISTERED in lineage[times.get(name, name)]:
-                out.add(name)
-                continue
             for source in sorted(origins[name][0]):
                 if await self._waits(source):
                     out.add(name)
@@ -637,16 +633,32 @@ class _Copier:
         return out
 
     async def _waits(self, column: _Column) -> bool:
-        """Whether ``column`` is one of a view with rules of its own that waits for them, or is
-        computed from one."""
+        """Whether ``column`` is one of a view with rules of its own that waits for them, one of a
+        view read through that reads what is not registered, or is computed from one."""
+        from provisa.compiler.view_expand import view_key
+
         table_id, name = column
-        if table_id not in self.own:
-            return False
-        await self.settle(table_id)
+        row = self.rows[table_id]
         held = self.columns[table_id].get(name)
         if held is None:
             return any([await self._waits(i) for i in self._inputs(column) or ()])
-        return held["rules_from"] is None
+        if table_id in self.own:
+            await self.settle(table_id)
+            return held["rules_from"] is None
+        read_through = view_key(row["schema_name"], row["table_name"]) in self.views
+        return read_through and name in self._not_registered(table_id)
+
+    def _not_registered(self, table_id: int) -> set[str]:
+        """The columns of view ``table_id`` that read a table or a column not registered."""
+        from provisa.mv.transform_view_rules import UNREGISTERED
+
+        if table_id not in self.unregistered:
+            lineage, given = self._lineage(table_id, defined_sql(self.rows[table_id]))
+            times = self._version_times(table_id, given)
+            self.unregistered[table_id] = {
+                name for name in lineage if UNREGISTERED in lineage[times.get(name, name)]
+            }
+        return self.unregistered[table_id]
 
     def _address(self, column: _Column) -> list[str]:
         """What ``column`` is named by in every environment of the org."""

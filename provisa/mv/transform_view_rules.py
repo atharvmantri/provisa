@@ -1067,7 +1067,7 @@ class _Lineage:
                     held, sure = None, isinstance(read, exp.Star)
                     if not sure:
                         held, sure = self._find(relation, exp.Column(this=read.copy()))
-                        if held is None and relation.table_id is not None:
+                        if held is None:
                             found |= self._not_registered()
                     found |= relation.everything if held is None else held
                     settled = settled or sure

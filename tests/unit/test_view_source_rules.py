@@ -1361,6 +1361,8 @@ NO_EMAIL = _table("customers", _column("id"))
         ("SELECT email FROM sales.customers", [NO_EMAIL]),
         ("SELECT c.email FROM sales.customers c", [NO_EMAIL]),
         ("SELECT * FROM sales.customers", [NO_EMAIL]),
+        ("SELECT s.email FROM (SELECT * FROM sales.customers) AS s", [NO_EMAIL]),
+        ("WITH c AS (SELECT * FROM sales.customers) SELECT c.email FROM c", [NO_EMAIL]),
         ("SELECT upper(email) AS email FROM sales.customers", [NO_EMAIL]),
     ],
     ids=[
@@ -1373,6 +1375,8 @@ NO_EMAIL = _table("customers", _column("id"))
         "no column",
         "no c.column",
         "no column of a star",
+        "no column of a star within",
+        "no column of a named query's star",
         "no column computed",
     ],
 )
@@ -1419,6 +1423,34 @@ async def test_a_view_over_one_that_waits_waits_with_it(org):
     await org.load(_raw([CUSTOMERS], [over, view]))
     for name in ("view_mail", "view_again"):
         await _masked_for_reader_alone("email", name)
+
+
+@pytest.mark.parametrize("read", ["email", "*", "p.email", "loud"])
+async def test_a_view_over_a_plain_one_of_a_star_waits_for_the_column_it_lacks(org, read):
+    """The plain view is registered with a column its star does not give yet; ``loud`` is
+    computed from it (REQ-2378)."""
+    loud = {"computed_columns": [{"name": "loud", "expression": "upper(email)"}]}
+    star = "SELECT * FROM sales.customers"
+    more = loud if read == "loud" else {}
+    plain = _over_party("plain", star, "id", "email", **{"materialize": False, **more})
+    names = {"*": ["id", "email"], "loud": ["loud"]}.get(read, ["email"])
+    mail = _view("mail", f"SELECT {read} FROM sales.plain p", *map(_column, names))
+    await org.load(_raw([NO_EMAIL, plain], [mail]))
+    await _waits(org, "view_mail")
+    await org.load(_raw([CUSTOMERS, plain], [mail]))
+    reader, steward = await _told(names[-1], "view_mail")
+    assert "***" in reader, reader
+    assert not steward.startswith("refused") and "***" not in steward, steward
+
+
+async def test_a_view_over_a_plain_one_of_a_star_does_not_wait(conn):
+    from provisa.mv.source_rules import judged_by_their_own
+
+    plain = _view("plain", "SELECT * FROM sales.customers", _column("id"), _column("email"))
+    plain |= {"materialize": False}
+    mail = _view("mail", "SELECT * FROM sales.view_plain", _column("id"), _column("email"))
+    await _load(conn, _raw([CUSTOMERS], [mail, plain]))
+    assert len(await judged_by_their_own(conn)) == 1
 
 
 async def test_a_column_added_before_the_table_it_reads_waits_and_the_others_stay(org):
