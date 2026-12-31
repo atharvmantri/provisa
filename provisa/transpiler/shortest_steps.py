@@ -39,6 +39,18 @@ _STEP = re.compile(r"_(?:near|far|met)_t\d*_(\d+)(?:_\d+)?")
 #: What it names what a step and those before it reached (gql.shortest_by_length.REACHED).
 _REACHED = re.compile(rf"{_STEP.pattern}_all")
 
+#: What it names a step's columns of a JSON object: the node the step is at and the one its last hop
+#: left, and that hop's properties (gql.shortest_by_length: AT_NODE, LEFT_NODE, taken).
+STEP_OBJECTS = frozenset({"_at_node", "_left_node", "_edge_properties"})
+
+
+def holds_step_object(value: exp.Expr) -> bool:
+    """Whether ``value`` is a JSON object as a step holds it, or one of two by a condition."""
+    if isinstance(value, exp.Case):
+        given = [*(branch.args["true"] for branch in value.args["ifs"]), value.args.get("default")]
+        return all(one is not None and holds_step_object(one) for one in given)
+    return isinstance(value, exp.Column) and value.name in STEP_OBJECTS
+
 
 def _step_read(select: exp.Expr) -> str | None:
     """The step, or the steps reached, ``select`` reads, where it reads one and nothing else."""
@@ -150,6 +162,10 @@ def each_step_read_once(said: str, tree: Any, target_dialect: str) -> Any:
         for cte in held.expressions:
             read = [_step_read(member) for member in _members(cte.this)]
             if cte.alias in steps or not all(name in steps for name in read):
+                continue
+            if not any(earlier[str(step)] for step in read):
+                # Its steps left nothing out: a search held to a condition on its path, which a
+                # longer way alone may meet. It takes the fewest hops of those that meet it itself.
                 continue
             # A step that left the start out ends at the start's own label.
             starts = {

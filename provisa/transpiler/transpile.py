@@ -102,7 +102,7 @@ from provisa.transpiler.pg_literals import (
 )
 from provisa.transpiler.pg_input_refusals import refuse_past_inputs
 from provisa.transpiler.polyfill.duckdb_literals import refuse_past_stamps
-from provisa.transpiler.shortest_steps import each_step_read_once
+from provisa.transpiler.shortest_steps import STEP_OBJECTS, each_step_read_once, holds_step_object
 from provisa.transpiler import row_sample
 from provisa.transpiler.row_fields import answered_rows_named
 from provisa.transpiler.to_char import to_char_tree
@@ -680,13 +680,16 @@ def _rewrite_empty_json_list_for_trino(tree: exp.Expr) -> exp.Expr:
 
 def _nested_json_for_trino(tree: exp.Expr) -> exp.Expr:
     """A relationship field nested in another's object (sql_selection.grouped_read), or a declared
-    object in it, is the JSON it is, not a string of it: Trino holds either as text, which
+    object in it, or one a path search's step holds (shortest_steps), is the JSON it is, not a
+    string of it: Trino holds each as text, which
     JSON_OBJECT embeds as a string unless told FORMAT JSON. So the answer's bytes are the engine's own (REQ-2404)."""
     for pair in tree.find_all(exp.JSONKeyValue):
         value = pair.expression
         read = value.this if isinstance(value, exp.Coalesce) else value
-        if isinstance(value, exp.JSONObject) or (
-            isinstance(read, exp.Column) and _is_json_text_aggregate(read)
+        if (
+            isinstance(value, exp.JSONObject)
+            or (isinstance(read, exp.Column) and _is_json_text_aggregate(read))
+            or holds_step_object(value)
         ):
             pair.set("expression", exp.FormatJson(this=value))
     return tree
@@ -872,6 +875,7 @@ def _parsed_json_items_for_trino(tree: exp.Expr) -> exp.Expr:
     if not lists:
         return tree
     named = {a.alias for a in tree.find_all(exp.Alias) if _is_json_object_text(a.this)}
+    named |= STEP_OBJECTS
     for items in lists:
         items.set(
             "expressions",
