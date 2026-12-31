@@ -220,7 +220,10 @@ class Commands:
     usable: tuple[dict, ...]
 
     def named(self, call: Written) -> list[dict]:
-        """The commands ``call`` names: by SQL binding, or by the function its source holds."""
+        """The commands ``call`` names: by SQL binding, or by the function its source holds. One
+        written in PostgreSQL's own schema is PostgreSQL's."""
+        if call.schema is not None and call.schema.name.lower() in _OWN_SCHEMAS:
+            return []
         return [c for c in self.every if _names_command(call, c)]
 
 
