@@ -1046,7 +1046,10 @@ class _Addresses(_ResultReads):
                 any(of.hidden for of in within),
             )
         else:
-            given = _Outputs([], False, hidden=self._reached(relation.this))
+            # What gives the rows: a VALUES and an UNNEST give theirs themselves. Not the joins a
+            # table function at the head of a join group holds, which read its columns.
+            itself = isinstance(relation, (exp.Values, exp.Unnest))
+            given = _Outputs([], False, hidden=self._reached(relation if itself else relation.this))
         return _renamed(given, relation)
 
     def _of_table(self, table: exp.Table) -> _Outputs:
@@ -1236,7 +1239,8 @@ class _Addresses(_ResultReads):
             return
         subtype = types.pop() if len(types) == 1 else "inet"
         assert subtype is not None
-        alike = self._alike(node, [*single, *among])
+        # Not in a rule: one column may hold two texts of one address, each as its source wrote it.
+        alike = not ruled and self._alike(node, [*single, *among])
         for value, found in zip(single, of_single):
             if sought or found not in (None, _UNTOLD):
                 self._use(value, value, subtype, alike)

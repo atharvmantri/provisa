@@ -209,12 +209,11 @@ async def test_the_read_refuses_what_cannot_be_told(monkeypatch, rule, zones, fa
         await _physical(monkeypatch, rule, zones, facts)
 
 
-#: No address is compared, or one registered column with itself: each is saved, and runs anywhere.
+#: No address is compared, or one registered column is joined to itself by name: each is saved, and
+#: runs anywhere.
 _PLAIN = [
     ("id IN (SELECT t.id FROM s.trips t JOIN s.trips u USING (ip))", [1, 2]),
     ("id IN (SELECT t.id FROM s.trips t NATURAL JOIN s.trips u)", [1, 2]),
-    (f"id IN (SELECT x.a FROM {_X} JOIN {_X.replace('AS x', 'AS y')} ON x.b = y.b)", [1, 2]),
-    (f"id IN (SELECT x.a FROM {_X} WHERE x.b IN (SELECT ip FROM s.trips WHERE id = 1))", [1]),
     ("id IN (SELECT x.id FROM (SELECT id, count(ip) AS n FROM s.trips GROUP BY id) x"
      " WHERE x.n = 1)", [1, 2]),
     ("id IN (SELECT x.id FROM (SELECT id, length(ip) AS n FROM s.trips) x WHERE x.n > 7)", [2]),
@@ -224,6 +223,13 @@ _PLAIN = [
     ("id IN (SELECT t.id FROM s.trips t JOIN s.zones z USING (id) WHERE z.name > 'a' OR id = 1)",
      [1]),
 ]  # fmt: skip
+
+
+#: One registered column of addresses compared with itself.
+_WITH_ITSELF = [
+    (f"id IN (SELECT x.a FROM {_X} JOIN {_X.replace('AS x', 'AS y')} ON x.b = y.b)", [1, 2]),
+    (f"id IN (SELECT x.a FROM {_X} WHERE x.b IN (SELECT ip FROM s.trips WHERE id = 1))", [1]),
+]
 
 
 def test_the_save_reads_a_stored_name_in_any_letter_case(monkeypatch):
@@ -236,7 +242,9 @@ def test_the_save_reads_a_stored_name_in_any_letter_case(monkeypatch):
     assert refused is not None and "an inet or a cidr" in refused
 
 
-@pytest.mark.parametrize("rule", [*_HANDED_ON, *_EXTREME, *(r for r, _ in _PLAIN)])
+@pytest.mark.parametrize(
+    "rule", [*_HANDED_ON, *_EXTREME, *(r for r, _ in [*_PLAIN, *_WITH_ITSELF])]
+)
 def test_the_save_takes_what_is_told(monkeypatch, rule):
     assert _saved(monkeypatch, rule, _NAMED, rules._ADDRESS_FACTS) is None
 
@@ -254,6 +262,37 @@ async def test_what_is_no_comparison_of_addresses_runs_as_it_is(monkeypatch, rul
     assert rules._clickhouse(physical.copy(), clickhouse) == ids
     for dialect in ("trino", "snowflake"):
         assert source._written(physical.copy(), dialect)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("rule", "ids"), _WITH_ITSELF)
+async def test_a_rule_does_not_match_a_column_with_itself_by_text(monkeypatch, rule, ids):
+    physical = await _physical(monkeypatch, rule)
+    assert rules._duckdb(physical.copy(), _DUCKDB_NAMED) == ids
+    for dialect in _OTHERS:
+        with pytest.raises(SubtypeOperationRefused):
+            source._written(physical.copy(), dialect)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "ip NOT IN (SELECT t.ip FROM s.trips t WHERE t.id = 1)",
+        "NOT EXISTS (SELECT 1 FROM s.trips t WHERE t.id = 1 AND t.ip = trips.ip)",
+        "id NOT IN (SELECT t.id FROM s.trips t JOIN s.trips u ON t.ip = u.ip WHERE u.id = 1)",
+        "id NOT IN (SELECT t.id FROM s.trips t"
+        " WHERE t.ip IN (SELECT u.ip FROM s.trips u WHERE u.id = 1))",
+    ],
+)
+async def test_one_column_may_hold_two_texts_of_one_address(monkeypatch, rule):
+    """Trips 1 and 2 have one address, each in a text of its own, as its source wrote it."""
+    rows = "(1, '2001:db8::1'), (2, '2001:DB8:0:0::1'), (3, '9.0.0.1')"
+    physical = await _physical(monkeypatch, rule)
+    assert rules._duckdb(physical.copy(), _DUCKDB.replace(_ROWS, rows)) == [3]
+    for dialect in _OTHERS:
+        with pytest.raises(SubtypeOperationRefused):
+            source._written(physical.copy(), dialect)
 
 
 @pytest.mark.asyncio
@@ -356,13 +395,13 @@ _NOT_AMONG = [
 @pytest.mark.asyncio
 @pytest.mark.parametrize("rule", _NOT_AMONG)
 async def test_an_address_not_found_beside_a_null_is_not_known_to_be_missing(monkeypatch, rule):
-    """ClickHouse says it is missing, and would keep the row."""
+    """ClickHouse says it is missing, and would keep the row; no engine but DuckDB and PostgreSQL
+    looks for the address itself."""
     physical = await _physical(monkeypatch, rule)
     assert rules._duckdb(physical.copy(), _DUCKDB_NAMED) == []
-    with pytest.raises(SubtypeOperationRefused):
-        source._written(physical.copy(), "clickhouse")
-    for dialect in ("trino", "snowflake"):
-        assert source._written(physical.copy(), dialect)
+    for dialect in _OTHERS:
+        with pytest.raises(SubtypeOperationRefused):
+            source._written(physical.copy(), dialect)
 
 
 @pytest.mark.asyncio
@@ -398,6 +437,28 @@ async def test_a_client_matches_a_column_of_addresses_with_itself(monkeypatch, s
     assert rules._clickhouse(physical.copy(), _CLICKHOUSE) == [1, 2]
     for dialect in ("trino", "snowflake"):
         assert source._written(physical.copy(), dialect)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sql", "ids"),
+    [
+        ("SELECT t.id FROM s.trips t JOIN (VALUES (1), (2)) AS v(a) ON t.id = v.a ORDER BY 1", [1, 2]),
+        ("SELECT t.id FROM s.trips t JOIN (VALUES (1), (2)) AS v(a) ON t.id = a ORDER BY 1", [1, 2]),
+        ("SELECT t.id FROM s.trips t, (VALUES (2)) AS v(a) WHERE t.id = v.a AND t.ip = '10.0.0.1'",
+         [2]),
+        ("WITH v(a) AS (VALUES (1), (2)) SELECT t.id FROM s.trips t JOIN v ON t.id = v.a ORDER BY 1",
+         [1, 2]),
+        ("SELECT t.id FROM s.trips t, unnest(ARRAY[1, 2]) AS v(a) WHERE t.id = v.a ORDER BY 1",
+         [1, 2]),
+        # A join group that begins with the list, joined by a column of it.
+        ("SELECT t.id FROM ((VALUES (1, TRUE)) AS v(a, b) JOIN s.trips t ON v.b) WHERE t.id = v.a",
+         [1]),
+    ],
+)  # fmt: skip
+async def test_a_client_reads_a_written_list_beside_addresses(monkeypatch, sql, ids):
+    physical = await _physical(monkeypatch, "id > 0", sql=sql)
+    assert rules._duckdb(physical, _DUCKDB) == ids
 
 
 @pytest.mark.asyncio
