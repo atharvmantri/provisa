@@ -9,6 +9,7 @@
 // permission from the copyright holder.
 
 import { useEffect, useMemo, useState } from "react";
+import { domainNames } from "../entityName";
 import { useRememberedChoice } from "../../hooks/useRememberedChoice";
 import { useLocation } from "react-router-dom";
 import { namedIn, useRememberedDetail } from "../list/useDetailParam";
@@ -680,7 +681,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
             ? [
                 {
                   label: t("sourceFormFieldsExtended.allowedDomains"),
-                  value: tag.allowedDomains.join(", "),
+                  value: domainNames(tag.allowedDomains),
                 },
               ]
             : []),
