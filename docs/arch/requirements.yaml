@@ -1432,13 +1432,188 @@
   docs:
   - security.md
 - id: REQ-603
-  status: complete
+  status: in-progress
   group: 1. Access Governance & Security
   category: Query Governance
   feature: roles-and-capabilities-join-guard
   priority: MUST
   type: behavioral
-  description: 'V002 relationship governance: every JOIN ON condition in SQL and Cypher queries must match an approved, registered relationship (source_col = target_col). SQL and Cypher queries that traverse a join not backed by a registered relationship are rejected at compile time. GraphQL queries that traverse relationships defined in the SDL are always pre-approved and exempt from the V002 check. (Amended 2026-10-04, THE COMPILED STAGE:) The check runs where a statement is governed, on the raw-SQL stage and on the compiled stage alike. A compiled statement built from a GraphQL document (HTTP GraphQL, REST, JSON:API, gRPC, NL''s GraphQL-shaped targets, GraphQL over Arrow Flight) has its joins from the SDL and is exempt; a compiled Cypher statement (Bolt, Cypher over HTTP, Cypher over Arrow Flight) and the native gRPC table read are checked. ignore_relationships lifts the check on the compiled stage as on the raw one, except in high-security mode (REQ-693). (Amended 2026-10-07, maintainer: ANY ROW MATCHING; this replaces "every JOIN ON condition" above as the statement of what is checked:) Two registered tables are related whenever rows of one are matched or filtered against rows of the other by comparing their columns, however that is written: a join of any spelling (ON, USING, NATURAL, a comma or CROSS JOIN with the condition in WHERE), through a CTE or a derived table, IN and NOT IN with a subquery, EXISTS and NOT EXISTS, a correlated scalar subquery, LATERAL. Every such pairing must be a registered relationship between those two tables on those columns; a pairing that is anything other than an equality of their plain columns, and two tables combined with no pairing, are refused, naming the tables and columns. A column is the base column it comes from through CTE and derived-table boundaries; an expression over it is not. A registered view is its own table. Not relating, and so allowed without a relationship: the branches of UNION, INTERSECT and EXCEPT, and a subquery that refers to nothing outside itself. A relationship type that is not registered is refused on every Cypher surface alike. Found 2026-10-07: the check read only ON equalities between directly named tables, and the Cypher surfaces did not run it. (Amended 2026-10-08:) A table joined to itself on equality of its whole registered primary key re-reads the same row and relates nothing; it needs no relationship. A table with no registered key has no such exemption. (Maintainer ruling 2026-10-08, after the any-row rule refused ordinary same-table subqueries and the profiler''s own sampling:) A table paired with itself needs no relationship in exactly two cases: the same row, as above; and a filter (IN, NOT IN, EXISTS or NOT EXISTS) over the same table, whose rows do not come out and which only decides which outer rows appear. Anything that brings out a second copy of the table on other columns -- a self-join of any spelling, a CTE, derived table or LATERAL of the table joined back, a correlated scalar subquery, a recursive walk -- needs a relationship registered from the table to itself, like any pair; a bare product of a table with itself stays refused. Pairings inside a recursive branch are judged like any other. A statement the product writes for itself -- the data profiler''s sampling -- is not a role''s query: it states so at its one call site and the relationship guard is not applied to it, every other check still is, and no surface can state it for a role''s SQL. (Amended 2026-10-24, maintainer, natural-language queries:) Non-strict NL''s generated SQL carries the opt-out comment (-- relationship-guard=false), so the one bypass rule decides it: for a role whose flag allows the bypass, V002 does not apply to non-strict NL; for a role without it, it does. There is no NL-only bypass. Strict NL never carries the comment. Every other control -- row filters, masking, column visibility, domain scope -- still applies. A role that may not bypass uses strict NL only: the NL page''s Strict switch is held on and says why (this role may only use approved relationships), and a non-strict request from it is run as strict, never refused; with several roles selected, the same rule decides as for the bypass itself. In non-strict NL, SQL, GraphQL and Cypher are each generated independently from the question, each the closest query its language can express; Cypher is no longer derived from the SQL. Strict is unchanged: the GraphQL is canonical, the SQL is compiled from it and the Cypher printed from its IR, exact or not available. gRPC, JSON:API and OpenAPI are derived from the GraphQL in both modes. No NL panel shows a query that has an error: each generated query is run through the governed path it would run on -- parse, translation, governance including V002, and execution -- before it is shown. A failure is given to the generation loop as the specific error to fix, within its existing bounds; in non-strict, an error saying the language cannot express part of the question is answered with the closest expressible query. A panel with no valid query shows only Not available: <reason>, in the user''s terms. (Amended 2026-10-24, A REFUSAL AS WRITTEN AND THE PATH THERE:) A V002 refusal for a side read through a derived table, a CTE or a view names the condition as the statement writes it and what that side reads ("Invalid JOIN: w.region = c.region (w.region reads orders.region) — no approved relationship exists between orders.region and customers.region"), in a join, a correlated subquery and an IN alike; a condition between two plain tables is named as before. A relationship''s join is accepted whichever way round it is written. A natural-language query refused V002 is retried with, for each pair of tables the refusal names, the shortest registered path between them (up to four hops) as the JOINs that walk it, or that no relationship relates them; a strict query refused for good answers "Not available" with the same text, naming the tables and the path the question needs. (Amended 2026-11-07, A WINDOW RESULT IS NOT A MATCH:) A filter on the result of a window function (ROW_NUMBER, RANK, DENSE_RANK and the like) computed over rows already joined by registered equalities is not a match between those tables, and the guard lets it through, as in picking the latest row per group with WHERE n = 1. A condition comparing columns of two joined tables other than by a registered equality (a.x <> b.y, a.x < b.y) is still refused (maintainer 2026-11-07). (Amended 2026-12-07, maintainer: A WALK THAT REACHES NOTHING ANSWERS) A Cypher variable-length walk between two nodes whose label no relationship reaches (an ontology Class, or any label with no registered relationship) is answered, not refused: it returns no rows, as two nodes with nothing joining them do. V002 still refuses a join that names tables with no approved condition; it does not apply to a walk the compiler cannot extend because no relationship type reaches its labels. (Amended 2026-12-07, maintainer, CORRECTS THE AMENDMENT ABOVE: THE WALK GIVES THE CORRECT ANSWER) A Cypher variable-length walk whose labels no registered relationship reaches is answered with what Cypher semantics give for that graph, never refused: a walk whose range includes zero hops returns each matching node as its own path, and a walk over a relationship type that exists between those nodes follows it; the answer is empty only when that is the correct answer. It is not refused as V002 and not answered with an empty list in place of the correct one. (Amended 2026-12-07, maintainer: HOW A WALK IS COMPILED) A Cypher variable-length walk compiles to one relation of edges and one recursion over it. Each relationship mapping the pattern names is one CTE: the join that mapping defines, emitting (source label, source id, relationship type, target label, target id) and, when the query returns a relationship or path or counts paths, the edge''s own identity. The CTEs are unioned with duplicates removed (on node pairs when only endpoints are asked for, on edge identity otherwise). A single recursive CTE walks that relation from the start nodes, with the depth bound and the no-repeated-edge rule in one place. A node is always named by its label and id together. Only the relationship types the pattern names are built, and the start filter is applied in the seed. Each edge CTE is an approved relationship join, so V002 checks each mapping once where it is defined. (Amended 2026-12-07, maintainer, REPLACES THE RECURSION IN THE AMENDMENT ABOVE: NO RECURSION, THE WALK IS UNROLLED) Every walk has a hard depth cap, so an unbounded range is the range bounded by that cap and no walk needs a recursive CTE. A walk *m..n compiles to the deduplicated edge relation (one CTE per relationship mapping the pattern names) joined to itself once for each hop count from m to min(n, cap), the hop results unioned and deduplicated; zero hops adds each start node paired with itself. Relationship types filter every hop; the start label filters the first hop''s source and the end label the last hop''s target; intermediate nodes are any label those relationships touch. Each hop is a plain approved join, so V002 checks each mapping where it is defined. (Amended 2026-12-07, maintainer, CORRECTS THE DEDUPLICATION ABOVE: ONE ROW PER PATH) A walk returns one row per matching path, as Cypher does: two different routes between the same two nodes are two rows, and within a path no relationship is used twice (nodes may repeat). Each hop therefore carries the identity of the edge it used, and rows are deduplicated only when the query asks for distinct results (DISTINCT, or an aggregate over distinct values). The walk always computes its two ends: the source of the first hop, filtered by the start label, and the target of the last hop, filtered by the end label; intermediate nodes are bound to nothing. When the query names the path, the walk carries the sequence of nodes and edges through each hop so nodes(p) and relationships(p) can be returned. (Amended 2026-12-07, maintainer: TWO WAYS TO RUN A WALK) The unrolled statement above is the default and runs where the walk''s tables are local to the engine. A walk over a live or remote source, and a shortestPath or allShortestPaths, run as a frontier walk instead: Provisa runs one governed statement per hop that reads only the edges leaving the current frontier, passing the frontier''s keys down to the source as a filter, and builds the paths from those edges itself, stopping at the hard depth cap or, for a shortest path, at the first depth that reaches a target. The paths it builds are then joined back to their nodes by a further statement for the rest of the query (properties, filters on the far end, ordering, aggregates). The frontier walk is a defined stage of the one query pipeline, not a second path around it, and its edges arrive through the same governance as any read. It gives the same rows as the unrolled form: one row per path, no relationship used twice in a path, distinct only when asked. (Amended 2026-12-07, maintainer: A WALK MUST NAME SOMETHING) A variable-length walk in which neither node has a label, a property filter or an earlier binding and the relationship names no type, such as ()-[*..]-(), is refused by name, with a message saying to name a label, a relationship type or an anchored node. Any one of those on either end or on the relationship is enough for the walk to run. (Amended 2026-12-07, maintainer, NARROWS THE AMENDMENT ABOVE: THE TEST IS LABELS AND TYPES) A variable-length walk is refused by name only when no node in it has a label and its relationship names no type, as in ()-[*..]-(). A label on either node, or a relationship type, is enough for it to run; property filters and earlier bindings do not enter into this rule. (Amended 2026-12-07, maintainer, CORRECTS THE AMENDMENT ABOVE: A LABEL OR ANY OTHER FILTER) A variable-length walk is refused by name only when nothing in it narrows it: no node has a label or any other filter (a property match, or a binding from an earlier clause), and the relationship names no type, as in ()-[*..]-(). A label or any filter on either node, or a relationship type, is enough for it to run, so MATCH p = shortestPath((a {lei:''X''})-[*..6]-(b {lei:''Y''})) runs. (Amended 2026-12-07, maintainer: FRONTIER DEDUP) When a query needs only distinct ends (DISTINCT, an aggregate over distinct values, and no path, relationship or path count returned), each hop keeps one row per node on its right-hand frontier before the next hop, so a node is expanded once per depth rather than once per path. When paths or path counts are asked for, the frontier is not deduplicated. (Amended 2026-12-07, maintainer, REPLACES NO RECURSION ABOVE: RECURSION WHERE THE ENGINE DOES IT) Where the engine runs recursive common table expressions well (PostgreSQL, DuckDB), a walk is one recursive CTE over the edge relation that carries each path''s edge identities, giving Cypher''s semantics in full: unbounded ranges, no relationship used twice in a path, nodes(p) and relationships(p); it terminates because a path cannot reuse an edge. Elsewhere (Trino, warehouses without recursion, live and remote sources) the walk is the unrolled statement or the frontier walk bounded by the hard depth cap, and a walk past the cap is refused by name, never truncated. Which form each engine takes is a row of the polyfill grid (REQ-2236), with the cap stated as that engine''s limitation. The refusal of a walk that nothing narrows applies on every engine: it is a guard against an unanswerable request, not a limit of any engine. (Amended 2026-12-15, maintainer, PATHS FIRST:) Before the first generation, NL finds the shortest registered path connecting every table the question names (relevant entities), in either direction, with the same path search the refusal hints use. For GraphQL it chooses the root from which every named table is reachable through relationship fields and gives that root and its paths in the first prompt; for Cypher it gives the path as the pattern (a relationship may be walked either way); for SQL it gives the JOINs that walk it. A question whose tables no registered path connects is answered Not available naming the unconnected tables, without a generation. Retry hints remain for what the first prompt did not foresee. (Amended 2026-12-15 by the lead, recommended option applied:) The tables a question names are the shared table selection computed before generation (the tables needed to answer the question), not every entity the matcher ranks. When that selection names no table, it says so explicitly and no path hint is given; it never substitutes every table. (Amended 2026-12-26, maintainer asked whether the user should be prompted to turn off strict.) A strict Not available answer offers, under it, to ask again without strict, when both hold: the role may use non-strict (provisa/nl/runner.py effective_strict), and the refusal is one non-strict can answer (tables no registered relationship connects, or a SQL generation the strict GraphQL chain could not compile). The offer says in one line what changes (the SQL may join tables outside registered relationships, and is written directly rather than compiled from GraphQL), and one click re-asks the same question with strict off for that question only, leaving the toggle as the person set it. No offer is shown to a role that may not use non-strict, nor for a refusal non-strict answers the same way (a table the role is not served). (Amended 2026-12-27, lead, from fix/nl-breed-path-missed:) A selected table that needs an argument and has no registered relationship is left out of the question''s tables when at least two of the other selected tables still connect, instead of making the question Not available; the table selector is told which tables need an argument. Any other unconnected table still makes the question Not available. (Amended 2026-12-29, lead, from fix/graph-hops-after-session-label, WALKS OVER SEVERAL TYPES:) A bounded walk over several relationship types, or to an end with no label, is written out hop by hop on every engine, PostgreSQL and DuckDB included, so that the relationship guard sees each hop as an approved relationship; the recursive form named above serves the other walks there. A walk that would take more than 500 ways is not written out. A walk taken either way answers every path within its bound, no relationship used twice, not only the shortest routes of the model. A hop by a relationship type its label does not have answers no rows; it is not refused. (Amended 2026-12-29, maintainer in the marketing session, SHORTEST PATHS LENGTH BY LENGTH: "what if we sorted by length - and short circuited on first one found (for shortest - not for all paths)"; "if there is a limit - you would remove any paths that are past that limit first".) shortestPath with a hop limit tries one length at a time, shortest first, and stops at the first length that finds a path; allShortestPaths finishes that length and then stops. Each length is ordinary joins with both ends held, on every engine, PostgreSQL and DuckDB included, so that the engine can search from either end. Only the shapes the model''s relationships allow within the limit are written. Above a cap on shapes, and with no hop limit, the recursive walk stays. Ids alone are carried and properties are read at the end. The answers are the same as before. (Amended 2026-12-30, lead, from fix/cypher-shortest-path-in-data, BETWEEN DIFFERENT LABELS:) Length by length also holds between different labels, with or without a hop limit; the answers there change to the shortest in the data. A role that reads a node''s key masked is refused (V005) where the search joins its steps by that key.'
+  description: 'V002 relationship governance: every JOIN ON condition in SQL and Cypher queries must match
+    an approved, registered relationship (source_col = target_col). SQL and Cypher queries that traverse
+    a join not backed by a registered relationship are rejected at compile time. GraphQL queries that traverse
+    relationships defined in the SDL are always pre-approved and exempt from the V002 check. (Amended 2026-10-04,
+    THE COMPILED STAGE:) The check runs where a statement is governed, on the raw-SQL stage and on the compiled
+    stage alike. A compiled statement built from a GraphQL document (HTTP GraphQL, REST, JSON:API, gRPC,
+    NL''s GraphQL-shaped targets, GraphQL over Arrow Flight) has its joins from the SDL and is exempt; a
+    compiled Cypher statement (Bolt, Cypher over HTTP, Cypher over Arrow Flight) and the native gRPC table
+    read are checked. ignore_relationships lifts the check on the compiled stage as on the raw one, except
+    in high-security mode (REQ-693). (Amended 2026-10-07, maintainer: ANY ROW MATCHING; this replaces "every
+    JOIN ON condition" above as the statement of what is checked:) Two registered tables are related whenever
+    rows of one are matched or filtered against rows of the other by comparing their columns, however that
+    is written: a join of any spelling (ON, USING, NATURAL, a comma or CROSS JOIN with the condition in
+    WHERE), through a CTE or a derived table, IN and NOT IN with a subquery, EXISTS and NOT EXISTS, a correlated
+    scalar subquery, LATERAL. Every such pairing must be a registered relationship between those two tables
+    on those columns; a pairing that is anything other than an equality of their plain columns, and two
+    tables combined with no pairing, are refused, naming the tables and columns. A column is the base column
+    it comes from through CTE and derived-table boundaries; an expression over it is not. A registered view
+    is its own table. Not relating, and so allowed without a relationship: the branches of UNION, INTERSECT
+    and EXCEPT, and a subquery that refers to nothing outside itself. A relationship type that is not registered
+    is refused on every Cypher surface alike. Found 2026-10-07: the check read only ON equalities between
+    directly named tables, and the Cypher surfaces did not run it. (Amended 2026-10-08:) A table joined
+    to itself on equality of its whole registered primary key re-reads the same row and relates nothing;
+    it needs no relationship. A table with no registered key has no such exemption. (Maintainer ruling 2026-10-08,
+    after the any-row rule refused ordinary same-table subqueries and the profiler''s own sampling:) A table
+    paired with itself needs no relationship in exactly two cases: the same row, as above; and a filter
+    (IN, NOT IN, EXISTS or NOT EXISTS) over the same table, whose rows do not come out and which only decides
+    which outer rows appear. Anything that brings out a second copy of the table on other columns -- a self-join
+    of any spelling, a CTE, derived table or LATERAL of the table joined back, a correlated scalar subquery,
+    a recursive walk -- needs a relationship registered from the table to itself, like any pair; a bare
+    product of a table with itself stays refused. Pairings inside a recursive branch are judged like any
+    other. A statement the product writes for itself -- the data profiler''s sampling -- is not a role''s
+    query: it states so at its one call site and the relationship guard is not applied to it, every other
+    check still is, and no surface can state it for a role''s SQL. (Amended 2026-10-24, maintainer, natural-language
+    queries:) Non-strict NL''s generated SQL carries the opt-out comment (-- relationship-guard=false),
+    so the one bypass rule decides it: for a role whose flag allows the bypass, V002 does not apply to non-strict
+    NL; for a role without it, it does. There is no NL-only bypass. Strict NL never carries the comment.
+    Every other control -- row filters, masking, column visibility, domain scope -- still applies. A role
+    that may not bypass uses strict NL only: the NL page''s Strict switch is held on and says why (this
+    role may only use approved relationships), and a non-strict request from it is run as strict, never
+    refused; with several roles selected, the same rule decides as for the bypass itself. In non-strict
+    NL, SQL, GraphQL and Cypher are each generated independently from the question, each the closest query
+    its language can express; Cypher is no longer derived from the SQL. Strict is unchanged: the GraphQL
+    is canonical, the SQL is compiled from it and the Cypher printed from its IR, exact or not available.
+    gRPC, JSON:API and OpenAPI are derived from the GraphQL in both modes. No NL panel shows a query that
+    has an error: each generated query is run through the governed path it would run on -- parse, translation,
+    governance including V002, and execution -- before it is shown. A failure is given to the generation
+    loop as the specific error to fix, within its existing bounds; in non-strict, an error saying the language
+    cannot express part of the question is answered with the closest expressible query. A panel with no
+    valid query shows only Not available: <reason>, in the user''s terms. (Amended 2026-10-24, A REFUSAL
+    AS WRITTEN AND THE PATH THERE:) A V002 refusal for a side read through a derived table, a CTE or a view
+    names the condition as the statement writes it and what that side reads ("Invalid JOIN: w.region = c.region
+    (w.region reads orders.region) — no approved relationship exists between orders.region and customers.region"),
+    in a join, a correlated subquery and an IN alike; a condition between two plain tables is named as before.
+    A relationship''s join is accepted whichever way round it is written. A natural-language query refused
+    V002 is retried with, for each pair of tables the refusal names, the shortest registered path between
+    them (up to four hops) as the JOINs that walk it, or that no relationship relates them; a strict query
+    refused for good answers "Not available" with the same text, naming the tables and the path the question
+    needs. (Amended 2026-11-07, A WINDOW RESULT IS NOT A MATCH:) A filter on the result of a window function
+    (ROW_NUMBER, RANK, DENSE_RANK and the like) computed over rows already joined by registered equalities
+    is not a match between those tables, and the guard lets it through, as in picking the latest row per
+    group with WHERE n = 1. A condition comparing columns of two joined tables other than by a registered
+    equality (a.x <> b.y, a.x < b.y) is still refused (maintainer 2026-11-07). (Amended 2026-12-07, maintainer:
+    A WALK THAT REACHES NOTHING ANSWERS) A Cypher variable-length walk between two nodes whose label no
+    relationship reaches (an ontology Class, or any label with no registered relationship) is answered,
+    not refused: it returns no rows, as two nodes with nothing joining them do. V002 still refuses a join
+    that names tables with no approved condition; it does not apply to a walk the compiler cannot extend
+    because no relationship type reaches its labels. (Amended 2026-12-07, maintainer, CORRECTS THE AMENDMENT
+    ABOVE: THE WALK GIVES THE CORRECT ANSWER) A Cypher variable-length walk whose labels no registered relationship
+    reaches is answered with what Cypher semantics give for that graph, never refused: a walk whose range
+    includes zero hops returns each matching node as its own path, and a walk over a relationship type that
+    exists between those nodes follows it; the answer is empty only when that is the correct answer. It
+    is not refused as V002 and not answered with an empty list in place of the correct one. (Amended 2026-12-07,
+    maintainer: HOW A WALK IS COMPILED) A Cypher variable-length walk compiles to one relation of edges
+    and one recursion over it. Each relationship mapping the pattern names is one CTE: the join that mapping
+    defines, emitting (source label, source id, relationship type, target label, target id) and, when the
+    query returns a relationship or path or counts paths, the edge''s own identity. The CTEs are unioned
+    with duplicates removed (on node pairs when only endpoints are asked for, on edge identity otherwise).
+    A single recursive CTE walks that relation from the start nodes, with the depth bound and the no-repeated-edge
+    rule in one place. A node is always named by its label and id together. Only the relationship types
+    the pattern names are built, and the start filter is applied in the seed. Each edge CTE is an approved
+    relationship join, so V002 checks each mapping once where it is defined. (Amended 2026-12-07, maintainer,
+    REPLACES THE RECURSION IN THE AMENDMENT ABOVE: NO RECURSION, THE WALK IS UNROLLED) Every walk has a
+    hard depth cap, so an unbounded range is the range bounded by that cap and no walk needs a recursive
+    CTE. A walk *m..n compiles to the deduplicated edge relation (one CTE per relationship mapping the pattern
+    names) joined to itself once for each hop count from m to min(n, cap), the hop results unioned and deduplicated;
+    zero hops adds each start node paired with itself. Relationship types filter every hop; the start label
+    filters the first hop''s source and the end label the last hop''s target; intermediate nodes are any
+    label those relationships touch. Each hop is a plain approved join, so V002 checks each mapping where
+    it is defined. (Amended 2026-12-07, maintainer, CORRECTS THE DEDUPLICATION ABOVE: ONE ROW PER PATH)
+    A walk returns one row per matching path, as Cypher does: two different routes between the same two
+    nodes are two rows, and within a path no relationship is used twice (nodes may repeat). Each hop therefore
+    carries the identity of the edge it used, and rows are deduplicated only when the query asks for distinct
+    results (DISTINCT, or an aggregate over distinct values). The walk always computes its two ends: the
+    source of the first hop, filtered by the start label, and the target of the last hop, filtered by the
+    end label; intermediate nodes are bound to nothing. When the query names the path, the walk carries
+    the sequence of nodes and edges through each hop so nodes(p) and relationships(p) can be returned. (Amended
+    2026-12-07, maintainer: TWO WAYS TO RUN A WALK) The unrolled statement above is the default and runs
+    where the walk''s tables are local to the engine. A walk over a live or remote source, and a shortestPath
+    or allShortestPaths, run as a frontier walk instead: Provisa runs one governed statement per hop that
+    reads only the edges leaving the current frontier, passing the frontier''s keys down to the source as
+    a filter, and builds the paths from those edges itself, stopping at the hard depth cap or, for a shortest
+    path, at the first depth that reaches a target. The paths it builds are then joined back to their nodes
+    by a further statement for the rest of the query (properties, filters on the far end, ordering, aggregates).
+    The frontier walk is a defined stage of the one query pipeline, not a second path around it, and its
+    edges arrive through the same governance as any read. It gives the same rows as the unrolled form: one
+    row per path, no relationship used twice in a path, distinct only when asked. (Amended 2026-12-07, maintainer:
+    A WALK MUST NAME SOMETHING) A variable-length walk in which neither node has a label, a property filter
+    or an earlier binding and the relationship names no type, such as ()-[*..]-(), is refused by name, with
+    a message saying to name a label, a relationship type or an anchored node. Any one of those on either
+    end or on the relationship is enough for the walk to run. (Amended 2026-12-07, maintainer, NARROWS THE
+    AMENDMENT ABOVE: THE TEST IS LABELS AND TYPES) A variable-length walk is refused by name only when no
+    node in it has a label and its relationship names no type, as in ()-[*..]-(). A label on either node,
+    or a relationship type, is enough for it to run; property filters and earlier bindings do not enter
+    into this rule. (Amended 2026-12-07, maintainer, CORRECTS THE AMENDMENT ABOVE: A LABEL OR ANY OTHER
+    FILTER) A variable-length walk is refused by name only when nothing in it narrows it: no node has a
+    label or any other filter (a property match, or a binding from an earlier clause), and the relationship
+    names no type, as in ()-[*..]-(). A label or any filter on either node, or a relationship type, is enough
+    for it to run, so MATCH p = shortestPath((a {lei:''X''})-[*..6]-(b {lei:''Y''})) runs. (Amended 2026-12-07,
+    maintainer: FRONTIER DEDUP) When a query needs only distinct ends (DISTINCT, an aggregate over distinct
+    values, and no path, relationship or path count returned), each hop keeps one row per node on its right-hand
+    frontier before the next hop, so a node is expanded once per depth rather than once per path. When paths
+    or path counts are asked for, the frontier is not deduplicated. (Amended 2026-12-07, maintainer, REPLACES
+    NO RECURSION ABOVE: RECURSION WHERE THE ENGINE DOES IT) Where the engine runs recursive common table
+    expressions well (PostgreSQL, DuckDB), a walk is one recursive CTE over the edge relation that carries
+    each path''s edge identities, giving Cypher''s semantics in full: unbounded ranges, no relationship
+    used twice in a path, nodes(p) and relationships(p); it terminates because a path cannot reuse an edge.
+    Elsewhere (Trino, warehouses without recursion, live and remote sources) the walk is the unrolled statement
+    or the frontier walk bounded by the hard depth cap, and a walk past the cap is refused by name, never
+    truncated. Which form each engine takes is a row of the polyfill grid (REQ-2236), with the cap stated
+    as that engine''s limitation. The refusal of a walk that nothing narrows applies on every engine: it
+    is a guard against an unanswerable request, not a limit of any engine. (Amended 2026-12-15, maintainer,
+    PATHS FIRST:) Before the first generation, NL finds the shortest registered path connecting every table
+    the question names (relevant entities), in either direction, with the same path search the refusal hints
+    use. For GraphQL it chooses the root from which every named table is reachable through relationship
+    fields and gives that root and its paths in the first prompt; for Cypher it gives the path as the pattern
+    (a relationship may be walked either way); for SQL it gives the JOINs that walk it. A question whose
+    tables no registered path connects is answered Not available naming the unconnected tables, without
+    a generation. Retry hints remain for what the first prompt did not foresee. (Amended 2026-12-15 by the
+    lead, recommended option applied:) The tables a question names are the shared table selection computed
+    before generation (the tables needed to answer the question), not every entity the matcher ranks. When
+    that selection names no table, it says so explicitly and no path hint is given; it never substitutes
+    every table. (Amended 2026-12-26, maintainer asked whether the user should be prompted to turn off strict.)
+    A strict Not available answer offers, under it, to ask again without strict, when both hold: the role
+    may use non-strict (provisa/nl/runner.py effective_strict), and the refusal is one non-strict can answer
+    (tables no registered relationship connects, or a SQL generation the strict GraphQL chain could not
+    compile). The offer says in one line what changes (the SQL may join tables outside registered relationships,
+    and is written directly rather than compiled from GraphQL), and one click re-asks the same question
+    with strict off for that question only, leaving the toggle as the person set it. No offer is shown to
+    a role that may not use non-strict, nor for a refusal non-strict answers the same way (a table the role
+    is not served). (Amended 2026-12-27, lead, from fix/nl-breed-path-missed:) A selected table that needs
+    an argument and has no registered relationship is left out of the question''s tables when at least two
+    of the other selected tables still connect, instead of making the question Not available; the table
+    selector is told which tables need an argument. Any other unconnected table still makes the question
+    Not available. (Amended 2026-12-29, lead, from fix/graph-hops-after-session-label, WALKS OVER SEVERAL
+    TYPES:) A bounded walk over several relationship types, or to an end with no label, is written out hop
+    by hop on every engine, PostgreSQL and DuckDB included, so that the relationship guard sees each hop
+    as an approved relationship; the recursive form named above serves the other walks there. A walk that
+    would take more than 500 ways is not written out. A walk taken either way answers every path within
+    its bound, no relationship used twice, not only the shortest routes of the model. A hop by a relationship
+    type its label does not have answers no rows; it is not refused. (Amended 2026-12-29, maintainer in
+    the marketing session, SHORTEST PATHS LENGTH BY LENGTH: "what if we sorted by length - and short circuited
+    on first one found (for shortest - not for all paths)"; "if there is a limit - you would remove any
+    paths that are past that limit first".) shortestPath with a hop limit tries one length at a time, shortest
+    first, and stops at the first length that finds a path; allShortestPaths finishes that length and then
+    stops. Each length is ordinary joins with both ends held, on every engine, PostgreSQL and DuckDB included,
+    so that the engine can search from either end. Only the shapes the model''s relationships allow within
+    the limit are written. Above a cap on shapes, and with no hop limit, the recursive walk stays. Ids alone
+    are carried and properties are read at the end. The answers are the same as before. (Amended 2026-12-30,
+    lead, from fix/cypher-shortest-path-in-data, BETWEEN DIFFERENT LABELS:) Length by length also holds
+    between different labels, with or without a hop limit; the answers there change to the shortest in the
+    data. A role that reads a node''s key masked is refused (V005) where the search joins its steps by that
+    key. (Amended 2026-12-31, maintainer: "yes" to the fix as described, issue 466, relates to REQ-1586:)
+    A RELATIONSHIP THROUGH A JUNCTION TABLE approves the joins of its two ends to the junction, on the junction''s
+    foreign keys, and nothing else. A statement that joins the two ends to each other is refused like any
+    join without a relationship, in a saved query or a view as in typed SQL.'
   use_case: V002 enforces approved navigation paths so joins between sensitive tables require explicit steward registration and approval, providing an audit surface for cross-table data access.
   code:
   - provisa/compiler/sql_validator.py
@@ -56432,14 +56607,194 @@
   - REQ-1377
   - REQ-1443
 - id: REQ-1586
-  status: complete
+  status: in-progress
   since: 2026-08
   group: 3. Source Registration & Data Modeling
   category: Graph Query
   feature: cypher-and-graph-analytics-translation
   priority: SHOULD
   type: behavioral
-  description: 'A junction table is declarable as a first-class Cypher relationship, and its own columns are that relationship''s attributes. THE GAP: relationships is a single column pair, so an associative table can only be modelled as two edges through a reified node: glossary_term_edges is registered as edges_from and edges_to, and a caller who wants "term A is a KIND_OF term B" must traverse (:GlossaryTerm)-[:EDGES_FROM]->(:GlossaryTermEdge)-[:EDGES_TO]->(:GlossaryTerm) and filter the middle node by rel_type. Variable-length traversal is then wrong by construction -- *1..3 counts half-hops -- and the middle node pollutes the graph schema with a label that is not a business entity. HOW A JUNCTION IS IDENTIFIED: by declaration on the relationship row, never by inference at query time. relationships gains six nullable columns: via_table_id (the junction, a registered table), via_source_column and via_target_column (its two foreign keys), and via_type_column with via_type_value (the discriminator, when one junction table carries several relationship types). A row with via_table_id null is an ordinary single-hop edge and is unchanged. Each end of the edge maps one or more junction columns, not exactly one: a junction whose foreign keys are composite is mapped by listing the columns of each end in order, and the two lists are paired positionally against the source and target keys. A single-column end is the same declaration with a list of one. The list is stored as a comma-separated ordered declaration on each of the four key columns, split by one shared parser on both sides of the wire, and the control plane refuses a save whose two lists do not pair. A mismatch is a malformed declaration, not something the compiler discovers at query time. One traversal cannot carry a composite end: the recursive path builder holds a single scalar end id per step and has nothing to pair the remaining columns against, so it refuses the pattern rather than matching on the first column alone. HOW THE EDGE IS NAMED: the exposed Cypher type is nominated, not guessed. via_label_source names one of exactly three sources: column, meaning the discriminator value this row is pinned to; table, meaning the junction table''s own name; or fixed, meaning the cypher_alias declared on the row. Whichever is nominated is upper-snake-cased before it is exposed, so a junction edge is named the same way every other relationship type is. A CHECK constraint requires the nominated source to be present -- column without via_type_value, or fixed without cypher_alias, cannot be stored -- so nothing downstream has to invent a name when a nomination is missing. One row declares one exposed relationship type, so a discriminated junction is declared once per value and the Cypher schema stays static; nothing has to enumerate discriminator values at query time. Nothing is discovered: no sync, scan or heuristic ever proposes a junction, because whether an associative table is an edge or an entity is a modelling judgement and not a shape. A table of two foreign keys plus payload is just as often a fact table. A junction exists only where a steward declared one. WHAT THE JUNCTION TABLE STOPS BEING: once declared, it is not a node label in the Cypher schema; the reified pair it replaces is removed with it. Dropping the label drops it from every surface the schema drives: it is not a label a pattern can match, not a pill in the graph sidebar a user can drag onto the canvas, and not an entry under its domain''s label list. Putting it back on any of those restores the reified-node modelling the declaration exists to replace. A domain or table grouping that held only the junction goes with it rather than rendering empty. It remains a registered table and is still queryable as a table in SQL and GraphQL. HOW IT IS EMITTED: as a real aliased join through the junction, not a semi-join, because the junction row must be projectable. A pattern crossing a declared junction emits two joins (source to junction, junction to target) with the discriminator as an additional predicate, and the junction''s alias is carried on the relationship variable. ATTRIBUTES: every column of the junction table other than its two keys is an attribute of the relationship. They are returned in the edge object''s properties rather than the empty object emitted today, and the edge object carries one meta field alongside its type naming the junction table it came through. It is present only on a junction-backed edge, and a sibling of properties rather than a member of them, so it cannot collide with a junction column of the same name. It is what lets an inspector say which table an edge''s attributes were read from without re-deriving the mapping, they are readable as r.attr in RETURN and in expressions, and they are filterable: a WHERE on a relationship attribute compiles to a predicate on the junction alias, so it restricts the traversal rather than filtering assembled rows. A relationship with no junction has no attributes and its properties stay empty. An edge inside a returned path is the same edge: a step of a path carries the junction''s columns and the junction''s name exactly as a directly returned relationship does, so a surface that draws paths never shows an empty edge where a returned relationship would have shown attributes. HOW IT IS DECLARED IN THE UI: junction declaration is a rare act next to ordinary table registration, so it does not sit inline on the registration surface. A single Junction table checkbox, clear by default, is the declaration; the mapping panel carrying the key column lists, the discriminator and the label nomination appears only once it is checked, and clearing it discards the mapping rather than leaving values behind a closed panel. The checkbox is the control-plane discriminator made visible, not a disclosure widget: an accordion would say "more fields", where what is being asserted is that this relationship is junction-backed. The registration surface a user sees for an ordinary FK/PK edge is unchanged. HOW DIRECTION IS DECLARED: by the mapping and nothing else. The end mapped as the source is the edge''s tail and the end mapped as the target is its head, so there is no separate direction field that could disagree with the mapping. A symmetric relationship is not a second declaration either: an undirected pattern already matches both orientations. HOW IT BEHAVES IN GRAPH RESULTS: a junction edge is indistinguishable from an FK/PK edge to every graph-result surface. Show-all-edges compiles the same all-relationships union over junction rows as over foreign keys, and each edge it returns carries the junction row''s columns as its properties. Dragging a table onto the graph canvas expands it into its instances across junction edges as well: the expansion names the edge by its nominated Cypher type, so the client derives the type the same way the compiler does rather than from the relationship''s alias, which a junction row does not carry. That expansion names EVERY type that reaches the dropped table from something already on the surface, not the first one found, because one junction backs several types between the very same two tables and stopping at the first would draw KIND_OF while silently hiding RELATED_TO. Each type is written as its own hop with its own variables: a single-hop pattern resolves exactly one relationship mapping, so type alternation on a fixed-length hop is refused with an error naming the alternation rather than collapsing to its first type. Alternation parses in both spellings a caller may write it, `:A|B` and `:A|:B`, so the refusal is a translation decision and not an accident of the grammar. Where a dropped table is parameterized, the arguments supplied once bind on every hop''s copy of it, since an unbound copy is a pattern the binder cannot satisfy rather than a filter that matched nothing. FIRST ADOPTER: glossary_term_edges is declared over glossary_terms once per supported edge type, replacing the edges_from/edges_to pair, so (t:GlossaryTerm)-[:KIND_OF*1..3]->(:GlossaryTerm) walks the hierarchy and counts hops correctly. The set of types is read from the one list the glossary itself validates a stored edge against, not kept by hand beside it: a hand-kept subset leaves a type the curator can save but Cypher cannot traverse, and the divergence is silent. It is an adopter and nothing more: the glossary gets no junction machinery of its own. Its edges are ordinary relationship rows with the via_* columns filled, written by the same seed loop that writes the FK-backed meta edges and read by the same label map that reads a junction a modeller declares on their own table. A second code path keyed to glossary_term_edges would let the two shapes drift, and the built-in case is the one that must exercise the general mechanism rather than shortcut it. WHAT THE GRAPH SCHEMA PUBLISHES: the graph-schema endpoint names, on every relationship type, the junction table it traverses and the attributes that traversal exposes; both are absent on an FK/PK edge. A client has no other way to tell the two apart, because the junction table is deliberately not among the node labels, and it needs to: a junction edge offers filterable attributes and an FK edge offers none. HOW IT IS DEMONSTRATED: the shipped demo carries a junction of its own, because glossary_term_edges is provisioned into meta and never appears on the modeling surface a new user opens. pet_companions joins pet_store.pets to itself and is declared three times over one table, once per relation_type value, so the demo shows the case that separates a junction from a foreign key: several edge types out of one associative table, each carrying the row''s own since and note as relationship attributes. The seed lands in every place the demo is built from -- the container init SQL, the idempotent re-seed the installer runs, and the generated SQLite file the native demo reads -- so the example is present whichever way the demo was started. HOW IT MATERIALIZES: a junction edge is materializable like any other relationship, and the hint it gives the optimizer is the traversal, not the direct join. materialize: true on a junction row builds one materialized view per declared edge type whose join pattern carries the via leg: the source hop, the junction hop and the discriminator, with the junction''s own columns materialized beside the target''s under the same column-prefix convention a two-table pattern uses, so the relationship''s attributes survive into the MV rather than being dropped on the way in. Whether the edge crosses sources is judged across all three legs, so a junction living in a different source from the two tables it links is materialized even when those two agree; that separation is the cost the MV exists to remove. The optimizer matches the pair of joins as a chain, not as two independent joins: the second hop must start from the alias the first one introduced, and a query that reaches the same two tables without passing through the junction reads the base tables. A discriminated MV holds one edge type''s rows, so it may only answer a traversal filtered to the same value. A BONDED_PAIR view can never serve a LITTERMATE traversal. Only the declared direction matches, since the view materializes the source table''s columns unprefixed and a traversal rooted at the target would read them under the wrong names. (Amended 2026-10-29, A DROP THAT HAS NO PATH:) A Cypher class drop with no path, as a SPARQL drop, is refused by name and adds nothing. A parameterized table cannot be dropped onto a frame, so a drop asks for no arguments: the sentence binding arguments on every hop''s copy is withdrawn. (Amended 2026-11-13, A DROP''S PATH STAYS IN THE SELECTED DOMAINS:) Maintainer 2026-11-12 (also REQ-2135): the paths a pill dropped on a graph frame writes, and the paths between two nodes dragged together, pass only through labels of the selected domains and never through a system domain''s nodes unless an end of the path is of that domain; with no such path the drop says so by name and changes nothing. (Amended 2026-11-16, TWO RELATIONSHIPS SHARING A MIDDLE TABLE CAN BE JOINED THROUGH IT FROM THE LIST:) Maintainer 2026-11-16. On the Relationships list, two ticked relationships that share a middle table offer an action to join them through it, creating one junction-backed relationship (via_table) between their other ends. It qualifies when the two share a common source that refers to both ends (a junction: J.a -> A, J.b -> B; J''s other columns become the edge''s attributes) or a common target both refer to (a shared dimension: A.x -> D, B.y -> D). The action opens one short form with the name (from the two, disambiguated as generated names are), the cardinality (many-to-many) and the two ends filled in, to confirm. The two relationships stay: all three are offered in SQL, GraphQL and Cypher. A discovery run that finds both legs of a junction proposes the combined relationship as one suggestion, and accepting a shared dimension (REQ-413) creates its edge the same way. (Amended 2026-11-18, A JUNCTION JOINED BY ITS OWN REGISTERED RELATIONSHIPS KEEPS ITS CYPHER NODE:) Maintainer 2026-11-18. A declared junction table''s node and its edges are left out of the Cypher graph only when no registered relationship of its own joins it. A junction that registered relationships join (as after Join through, which keeps the two hops beside the joined relationship) keeps its node and those edges in Cypher, so all three relationships are offered there, as in SQL and GraphQL. (Amended 2026-11-18, A RELATIONSHIP NOT SERVED TO CYPHER DOES NOT KEEP A JUNCTION''S NODE:) Lead 2026-11-18, clarifying the junction-node rule: only relationships served to Cypher count as joining a junction; a relationship excluded from Cypher (such as the meta catalog''s own hop rows into the glossary junctions, which serve GraphQL only) does not keep the junction''s node. (Amended 2026-11-22 by the maintainer. Every relationship shows its model type wherever it is listed or detailed, the discover rows, the Relationships list and the Cypher relationship detail. Direct, through a junction (an edge whose other columns are its properties), or through a shared dimension (a node of its own and an edge). A dimension made by accepting a discover pair is marked as a dimension, and discovery joins a pair to an existing registered dimension table whose key holds the values, so the dimension can carry its own details such as name, location and description.) (Amended 2026-11-23, following REQ-413''s rule that a pair of tables is decided once. When several junction tables join the same two tables, a discovery run proposes one junction suggestion for that pair: the most confident, and on a tie the junction table registered first. A junction built from legs that are already registered relationships is listed at confidence 1.0, each leg as registered.) (Amended 2026-12-03, accepted recommendation, JUNCTION PAIRS CAST LIKE FOREIGN KEYS:) A junction join casts a mismatched column pair the same way a foreign-key join does, with one shared rule, on every engine and on the GraphQL and Cypher paths. (Amended 2026-12-26, recommended by the bugs session and taken under the maintainer''s standing rule to accept recommendations, after the maintainer reported that Inquiries dropped on golden pets and pets showed HAS_INQUIRY and no MENTIONS; this supersedes ''It joins the dropped class along one path from the result''s nodes'' of 2026-11-16.) Where labels of the result are one hop from the dropped label, every relationship joining each of them to it is added. In Cypher each such label is a UNION ALL part of its own, with the query''s rows, columns and paging whole in each, so the links of one never multiply or cut another''s; a query that may write is never repeated and takes the first label only. In SPARQL each relationship is an OPTIONAL of its own in the one query. [Superseded 2026-12-30 for Cypher by EVERY ROUTE OF A DROP, unchanged for SPARQL: Where the nearest is further than one hop, one path is added]. (Amended 2026-12-28, maintainer: record it; TEXT IS CONVERTED TO THE NUMBER IT IS JOINED WITH) The one shared rule for a mismatched pair changes for text joined with a number: the text is converted to a number, where before the number was converted to text, so ''007'' and ''7.0'' both meet 7. Text that is not a number matches nothing and is not an error. Text joined with an IP address is converted to an address in the same way. A relationship may also compare cleaned values (REQ-2509). It stays one rule, on every engine and on every path. (Amended 2026-12-29, maintainer in the bugs session: expand the alternation instead of refusing it; this supersedes ''type alternation on a fixed-length hop is refused with an error naming the alternation''.) A FIXED-LENGTH HOP MAY NAME SEVERAL TYPES. [r:A|B] is answered: types that are rows of one junction are read by one join, and each of the others as a relationship of its own, one row per relationship. OPTIONAL MATCH keeps one null row for a node that has none of any named type. A type that no relationship of the model declares is still refused, by name. (Amended 2026-12-30, maintainer, EVERY ROUTE OF A DROP: asked "Shall I build the corrected drag rule: the shortest route through each table next to either end, at most five, the same in both directions?", "yes".) Where the nearest is further than one hop, a Cypher drop adds the shortest path through each table next to either end (a table the result holds, or the dropped label), ties kept, within the 4-hop limit and the selected domains. The same two labels are joined by the same paths whichever is dropped. Each path is a UNION ALL part with the query''s own LIMIT. A drop adds at most five; to a query that already has more than five parts it adds one to each. Those added are first those that share no neighbouring table with one already taken, then the shortest; the paths left out are named. A query that may write is never repeated: it takes one path, and the others are named. A SPARQL drop still takes one path further than one hop, since several OPTIONAL parts in one query would multiply each other''s rows.'
+  description: 'A junction table is declarable as a first-class Cypher relationship, and its own columns
+    are that relationship''s attributes. THE GAP: relationships is a single column pair, so an associative
+    table can only be modelled as two edges through a reified node: glossary_term_edges is registered as
+    edges_from and edges_to, and a caller who wants "term A is a KIND_OF term B" must traverse (:GlossaryTerm)-[:EDGES_FROM]->(:GlossaryTermEdge)-[:EDGES_TO]->(:GlossaryTerm)
+    and filter the middle node by rel_type. Variable-length traversal is then wrong by construction -- *1..3
+    counts half-hops -- and the middle node pollutes the graph schema with a label that is not a business
+    entity. HOW A JUNCTION IS IDENTIFIED: by declaration on the relationship row, never by inference at
+    query time. relationships gains six nullable columns: via_table_id (the junction, a registered table),
+    via_source_column and via_target_column (its two foreign keys), and via_type_column with via_type_value
+    (the discriminator, when one junction table carries several relationship types). A row with via_table_id
+    null is an ordinary single-hop edge and is unchanged. Each end of the edge maps one or more junction
+    columns, not exactly one: a junction whose foreign keys are composite is mapped by listing the columns
+    of each end in order, and the two lists are paired positionally against the source and target keys.
+    A single-column end is the same declaration with a list of one. The list is stored as a comma-separated
+    ordered declaration on each of the four key columns, split by one shared parser on both sides of the
+    wire, and the control plane refuses a save whose two lists do not pair. A mismatch is a malformed declaration,
+    not something the compiler discovers at query time. One traversal cannot carry a composite end: the
+    recursive path builder holds a single scalar end id per step and has nothing to pair the remaining columns
+    against, so it refuses the pattern rather than matching on the first column alone. HOW THE EDGE IS NAMED:
+    the exposed Cypher type is nominated, not guessed. via_label_source names one of exactly three sources:
+    column, meaning the discriminator value this row is pinned to; table, meaning the junction table''s
+    own name; or fixed, meaning the cypher_alias declared on the row. Whichever is nominated is upper-snake-cased
+    before it is exposed, so a junction edge is named the same way every other relationship type is. A CHECK
+    constraint requires the nominated source to be present -- column without via_type_value, or fixed without
+    cypher_alias, cannot be stored -- so nothing downstream has to invent a name when a nomination is missing.
+    One row declares one exposed relationship type, so a discriminated junction is declared once per value
+    and the Cypher schema stays static; nothing has to enumerate discriminator values at query time. Nothing
+    is discovered: no sync, scan or heuristic ever proposes a junction, because whether an associative table
+    is an edge or an entity is a modelling judgement and not a shape. A table of two foreign keys plus payload
+    is just as often a fact table. A junction exists only where a steward declared one. WHAT THE JUNCTION
+    TABLE STOPS BEING: once declared, it is not a node label in the Cypher schema; the reified pair it replaces
+    is removed with it. Dropping the label drops it from every surface the schema drives: it is not a label
+    a pattern can match, not a pill in the graph sidebar a user can drag onto the canvas, and not an entry
+    under its domain''s label list. Putting it back on any of those restores the reified-node modelling
+    the declaration exists to replace. A domain or table grouping that held only the junction goes with
+    it rather than rendering empty. It remains a registered table and is still queryable as a table in SQL
+    and GraphQL. HOW IT IS EMITTED: as a real aliased join through the junction, not a semi-join, because
+    the junction row must be projectable. A pattern crossing a declared junction emits two joins (source
+    to junction, junction to target) with the discriminator as an additional predicate, and the junction''s
+    alias is carried on the relationship variable. ATTRIBUTES: every column of the junction table other
+    than its two keys is an attribute of the relationship. They are returned in the edge object''s properties
+    rather than the empty object emitted today, and the edge object carries one meta field alongside its
+    type naming the junction table it came through. It is present only on a junction-backed edge, and a
+    sibling of properties rather than a member of them, so it cannot collide with a junction column of the
+    same name. It is what lets an inspector say which table an edge''s attributes were read from without
+    re-deriving the mapping, they are readable as r.attr in RETURN and in expressions, and they are filterable:
+    a WHERE on a relationship attribute compiles to a predicate on the junction alias, so it restricts the
+    traversal rather than filtering assembled rows. A relationship with no junction has no attributes and
+    its properties stay empty. An edge inside a returned path is the same edge: a step of a path carries
+    the junction''s columns and the junction''s name exactly as a directly returned relationship does, so
+    a surface that draws paths never shows an empty edge where a returned relationship would have shown
+    attributes. HOW IT IS DECLARED IN THE UI: junction declaration is a rare act next to ordinary table
+    registration, so it does not sit inline on the registration surface. A single Junction table checkbox,
+    clear by default, is the declaration; the mapping panel carrying the key column lists, the discriminator
+    and the label nomination appears only once it is checked, and clearing it discards the mapping rather
+    than leaving values behind a closed panel. The checkbox is the control-plane discriminator made visible,
+    not a disclosure widget: an accordion would say "more fields", where what is being asserted is that
+    this relationship is junction-backed. The registration surface a user sees for an ordinary FK/PK edge
+    is unchanged. HOW DIRECTION IS DECLARED: by the mapping and nothing else. The end mapped as the source
+    is the edge''s tail and the end mapped as the target is its head, so there is no separate direction
+    field that could disagree with the mapping. A symmetric relationship is not a second declaration either:
+    an undirected pattern already matches both orientations. HOW IT BEHAVES IN GRAPH RESULTS: a junction
+    edge is indistinguishable from an FK/PK edge to every graph-result surface. Show-all-edges compiles
+    the same all-relationships union over junction rows as over foreign keys, and each edge it returns carries
+    the junction row''s columns as its properties. Dragging a table onto the graph canvas expands it into
+    its instances across junction edges as well: the expansion names the edge by its nominated Cypher type,
+    so the client derives the type the same way the compiler does rather than from the relationship''s alias,
+    which a junction row does not carry. That expansion names EVERY type that reaches the dropped table
+    from something already on the surface, not the first one found, because one junction backs several types
+    between the very same two tables and stopping at the first would draw KIND_OF while silently hiding
+    RELATED_TO. Each type is written as its own hop with its own variables: a single-hop pattern resolves
+    exactly one relationship mapping, so type alternation on a fixed-length hop is refused with an error
+    naming the alternation rather than collapsing to its first type. Alternation parses in both spellings
+    a caller may write it, `:A|B` and `:A|:B`, so the refusal is a translation decision and not an accident
+    of the grammar. Where a dropped table is parameterized, the arguments supplied once bind on every hop''s
+    copy of it, since an unbound copy is a pattern the binder cannot satisfy rather than a filter that matched
+    nothing. FIRST ADOPTER: glossary_term_edges is declared over glossary_terms once per supported edge
+    type, replacing the edges_from/edges_to pair, so (t:GlossaryTerm)-[:KIND_OF*1..3]->(:GlossaryTerm) walks
+    the hierarchy and counts hops correctly. The set of types is read from the one list the glossary itself
+    validates a stored edge against, not kept by hand beside it: a hand-kept subset leaves a type the curator
+    can save but Cypher cannot traverse, and the divergence is silent. It is an adopter and nothing more:
+    the glossary gets no junction machinery of its own. Its edges are ordinary relationship rows with the
+    via_* columns filled, written by the same seed loop that writes the FK-backed meta edges and read by
+    the same label map that reads a junction a modeller declares on their own table. A second code path
+    keyed to glossary_term_edges would let the two shapes drift, and the built-in case is the one that must
+    exercise the general mechanism rather than shortcut it. WHAT THE GRAPH SCHEMA PUBLISHES: the graph-schema
+    endpoint names, on every relationship type, the junction table it traverses and the attributes that
+    traversal exposes; both are absent on an FK/PK edge. A client has no other way to tell the two apart,
+    because the junction table is deliberately not among the node labels, and it needs to: a junction edge
+    offers filterable attributes and an FK edge offers none. HOW IT IS DEMONSTRATED: the shipped demo carries
+    a junction of its own, because glossary_term_edges is provisioned into meta and never appears on the
+    modeling surface a new user opens. pet_companions joins pet_store.pets to itself and is declared three
+    times over one table, once per relation_type value, so the demo shows the case that separates a junction
+    from a foreign key: several edge types out of one associative table, each carrying the row''s own since
+    and note as relationship attributes. The seed lands in every place the demo is built from -- the container
+    init SQL, the idempotent re-seed the installer runs, and the generated SQLite file the native demo reads
+    -- so the example is present whichever way the demo was started. HOW IT MATERIALIZES: a junction edge
+    is materializable like any other relationship, and the hint it gives the optimizer is the traversal,
+    not the direct join. materialize: true on a junction row builds one materialized view per declared edge
+    type whose join pattern carries the via leg: the source hop, the junction hop and the discriminator,
+    with the junction''s own columns materialized beside the target''s under the same column-prefix convention
+    a two-table pattern uses, so the relationship''s attributes survive into the MV rather than being dropped
+    on the way in. Whether the edge crosses sources is judged across all three legs, so a junction living
+    in a different source from the two tables it links is materialized even when those two agree; that separation
+    is the cost the MV exists to remove. The optimizer matches the pair of joins as a chain, not as two
+    independent joins: the second hop must start from the alias the first one introduced, and a query that
+    reaches the same two tables without passing through the junction reads the base tables. A discriminated
+    MV holds one edge type''s rows, so it may only answer a traversal filtered to the same value. A BONDED_PAIR
+    view can never serve a LITTERMATE traversal. Only the declared direction matches, since the view materializes
+    the source table''s columns unprefixed and a traversal rooted at the target would read them under the
+    wrong names. (Amended 2026-10-29, A DROP THAT HAS NO PATH:) A Cypher class drop with no path, as a SPARQL
+    drop, is refused by name and adds nothing. A parameterized table cannot be dropped onto a frame, so
+    a drop asks for no arguments: the sentence binding arguments on every hop''s copy is withdrawn. (Amended
+    2026-11-13, A DROP''S PATH STAYS IN THE SELECTED DOMAINS:) Maintainer 2026-11-12 (also REQ-2135): the
+    paths a pill dropped on a graph frame writes, and the paths between two nodes dragged together, pass
+    only through labels of the selected domains and never through a system domain''s nodes unless an end
+    of the path is of that domain; with no such path the drop says so by name and changes nothing. (Amended
+    2026-11-16, TWO RELATIONSHIPS SHARING A MIDDLE TABLE CAN BE JOINED THROUGH IT FROM THE LIST:) Maintainer
+    2026-11-16. On the Relationships list, two ticked relationships that share a middle table offer an action
+    to join them through it, creating one junction-backed relationship (via_table) between their other ends.
+    It qualifies when the two share a common source that refers to both ends (a junction: J.a -> A, J.b
+    -> B; J''s other columns become the edge''s attributes) or a common target both refer to (a shared dimension:
+    A.x -> D, B.y -> D). The action opens one short form with the name (from the two, disambiguated as generated
+    names are), the cardinality (many-to-many) and the two ends filled in, to confirm. The two relationships
+    stay: all three are offered in SQL, GraphQL and Cypher. A discovery run that finds both legs of a junction
+    proposes the combined relationship as one suggestion, and accepting a shared dimension (REQ-413) creates
+    its edge the same way. (Amended 2026-11-18, A JUNCTION JOINED BY ITS OWN REGISTERED RELATIONSHIPS KEEPS
+    ITS CYPHER NODE:) Maintainer 2026-11-18. A declared junction table''s node and its edges are left out
+    of the Cypher graph only when no registered relationship of its own joins it. A junction that registered
+    relationships join (as after Join through, which keeps the two hops beside the joined relationship)
+    keeps its node and those edges in Cypher, so all three relationships are offered there, as in SQL and
+    GraphQL. (Amended 2026-11-18, A RELATIONSHIP NOT SERVED TO CYPHER DOES NOT KEEP A JUNCTION''S NODE:)
+    Lead 2026-11-18, clarifying the junction-node rule: only relationships served to Cypher count as joining
+    a junction; a relationship excluded from Cypher (such as the meta catalog''s own hop rows into the glossary
+    junctions, which serve GraphQL only) does not keep the junction''s node. (Amended 2026-11-22 by the
+    maintainer. Every relationship shows its model type wherever it is listed or detailed, the discover
+    rows, the Relationships list and the Cypher relationship detail. Direct, through a junction (an edge
+    whose other columns are its properties), or through a shared dimension (a node of its own and an edge).
+    A dimension made by accepting a discover pair is marked as a dimension, and discovery joins a pair to
+    an existing registered dimension table whose key holds the values, so the dimension can carry its own
+    details such as name, location and description.) (Amended 2026-11-23, following REQ-413''s rule that
+    a pair of tables is decided once. When several junction tables join the same two tables, a discovery
+    run proposes one junction suggestion for that pair: the most confident, and on a tie the junction table
+    registered first. A junction built from legs that are already registered relationships is listed at
+    confidence 1.0, each leg as registered.) (Amended 2026-12-03, accepted recommendation, JUNCTION PAIRS
+    CAST LIKE FOREIGN KEYS:) A junction join casts a mismatched column pair the same way a foreign-key join
+    does, with one shared rule, on every engine and on the GraphQL and Cypher paths. (Amended 2026-12-26,
+    recommended by the bugs session and taken under the maintainer''s standing rule to accept recommendations,
+    after the maintainer reported that Inquiries dropped on golden pets and pets showed HAS_INQUIRY and
+    no MENTIONS; this supersedes ''It joins the dropped class along one path from the result''s nodes''
+    of 2026-11-16.) Where labels of the result are one hop from the dropped label, every relationship joining
+    each of them to it is added. In Cypher each such label is a UNION ALL part of its own, with the query''s
+    rows, columns and paging whole in each, so the links of one never multiply or cut another''s; a query
+    that may write is never repeated and takes the first label only. In SPARQL each relationship is an OPTIONAL
+    of its own in the one query. [Superseded 2026-12-30 for Cypher by EVERY ROUTE OF A DROP, unchanged for
+    SPARQL: Where the nearest is further than one hop, one path is added]. (Amended 2026-12-28, maintainer:
+    record it; TEXT IS CONVERTED TO THE NUMBER IT IS JOINED WITH) The one shared rule for a mismatched pair
+    changes for text joined with a number: the text is converted to a number, where before the number was
+    converted to text, so ''007'' and ''7.0'' both meet 7. Text that is not a number matches nothing and
+    is not an error. Text joined with an IP address is converted to an address in the same way. A relationship
+    may also compare cleaned values (REQ-2509). It stays one rule, on every engine and on every path. (Amended
+    2026-12-29, maintainer in the bugs session: expand the alternation instead of refusing it; this supersedes
+    ''type alternation on a fixed-length hop is refused with an error naming the alternation''.) A FIXED-LENGTH
+    HOP MAY NAME SEVERAL TYPES. [r:A|B] is answered: types that are rows of one junction are read by one
+    join, and each of the others as a relationship of its own, one row per relationship. OPTIONAL MATCH
+    keeps one null row for a node that has none of any named type. A type that no relationship of the model
+    declares is still refused, by name. (Amended 2026-12-30, maintainer, EVERY ROUTE OF A DROP: asked "Shall
+    I build the corrected drag rule: the shortest route through each table next to either end, at most five,
+    the same in both directions?", "yes".) Where the nearest is further than one hop, a Cypher drop adds
+    the shortest path through each table next to either end (a table the result holds, or the dropped label),
+    ties kept, within the 4-hop limit and the selected domains. The same two labels are joined by the same
+    paths whichever is dropped. Each path is a UNION ALL part with the query''s own LIMIT. A drop adds at
+    most five; to a query that already has more than five parts it adds one to each. Those added are first
+    those that share no neighbouring table with one already taken, then the shortest; the paths left out
+    are named. A query that may write is never repeated: it takes one path, and the others are named. A
+    SPARQL drop still takes one path further than one hop, since several OPTIONAL parts in one query would
+    multiply each other''s rows. (Amended 2026-12-31, maintainer: "yes" to the fix as described, issue 466,
+    relates to REQ-603:) A JUNCTION''S ENDS ARE NOT JOINED DIRECTLY. A relationship through a junction table
+    approves two joins, each end to the junction on its foreign key. It does not approve a join of its two
+    ends to each other: pets.id = vets.id pairs a pet with a vet only because their numbers are equal. No
+    list of the joins a relationship gives holds that pair, so no surface writes it.'
   use_case: A steward walks a glossary hierarchy three levels deep in one Cypher pattern, and filters the edges by an attribute stored on the junction row, instead of traversing a reified node whose half-hops make variable-length depth meaningless.
   scenario: 'Given glossary_term_edges declared as a junction relationship keyed by rel_type
 
@@ -56449,7 +56804,18 @@
 
     And each returned edge carries the junction row''s remaining columns as its properties
 
-    And a WHERE on one of those properties is emitted as a predicate on the junction alias'
+    And a WHERE on one of those properties is emitted as a predicate on the junction alias
+
+
+    Given pets related to vets through the junction table pet_visits
+
+    When SQL joins pets to vets on pets.id = vets.id
+
+    Then it is refused as a join that no approved relationship gives
+
+    When SQL joins pets to pet_visits and pet_visits to vets on the junction''s foreign keys
+
+    Then it runs'
   tests:
   - tests/unit/test_cypher_junction_relationships.py
   - tests/unit/test_mv_junction_pattern.py
@@ -97687,8 +98053,63 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   priority: SHOULD
   type: ui
   value: 'The Canvas and the SQL never disagree: whichever one the reader edits, the other shows the same query, and nothing written in SQL is lost by using the Canvas.'
-  description: 'Maintainer 2026-12-21, from the design canvas https://claude.ai/artifact/GErcmk6u8DZZbHkbMLuATF (artboard SQL page). SQL AND CANVAS STAY IN SYNC (relates to REQ-1321, REQ-1322, REQ-913). Today the SQL page''s Canvas writes SQL only when Generate is pressed (provisa-ui/src/pages/sql/JoinCanvas.tsx), and nothing reads SQL back into the Canvas. The SQL text becomes the one source, and the Canvas always shows it: (1) SQL to Canvas: on each edit the server parses the statement into its AST and returns what the Canvas can draw: the tables, the joins, the selected columns, and a metric with its chosen dimensions. A join that matches an approved relationship is drawn as one; a join that matches none is drawn dashed and marked as not an approved relationship. The UI never parses SQL itself. (2) Canvas to SQL as an edit, not a rewrite: adding or removing a table, ticking a column or drawing or removing a join changes only the FROM/JOIN clauses and the select list in the AST, and the server writes the statement back; every other part stays exactly as written (WHERE, GROUP BY, HAVING, ORDER BY, CTEs, window functions, comments and formatting outside the changed clauses). Generate is no longer needed. (3) What the Canvas cannot draw (CTEs, subqueries, UNION branches, expressions in the select list, WHERE and the like) is listed on the Canvas as also in the SQL, read only, and is never lost by a Canvas edit. (4) Metrics keep REQ-1322: a metric card emits the semantic query and the server compiler expands it; a statement detached to plain SQL shows its tables. (5) A statement that does not parse leaves the Canvas as it last was, with a note that the SQL has an error at the parser''s position, until it parses again. (Amended 2026-12-26, maintainer: THE JOIN TYPE IS EDITABLE. Each join line on the Canvas shows its join''s type (INNER, LEFT, RIGHT or FULL) and a menu that changes it; only that join''s own words change in the SQL, and every line of a composite key shows the one type. REMOVING THE LAST TABLE BLANKS THE SQL. It is no longer refused: the statement is removed, and the SQL is blank unless the text holds another statement, which stays as written.) (Amended 2026-12-28, relates to REQ-2506:) KEEP ONLY MATCHES, one checkbox for the whole Canvas, sets the type of every join at once: off (the default) LEFT, on INNER. The menu on each join line stays for exceptions. (Amended 2026-12-28, maintainer: "Just make the expressions new rows in the tables.") An expression in the select list that reads the columns of one drawn table, a renamed column among them, is a ticked row in that table''s card, below its columns, and is no longer listed as also in the SQL. Unticking it removes it from the select list. An expression that reads several tables or none, and a join''s extra condition, stay listed as also in the SQL. (Amended 2026-12-30, maintainer: "yes" to the fix as described, A STAR TICKS ITS COLUMNS:) A * in the select list ticks every column of the tables it covers: all of them for *, the one named for alias.*. Unticking a column takes only that column out: its table''s others are written by name, and each other table the * covered as alias.*. All columns ticks or clears its own table alone. A statement selects something, so clearing the last column leaves * with every column ticked.'
-  scenario: Given the SQL page with SELECT i.status, p.price FROM pet_store.inquiries i JOIN pet_store.pets p ON p.id = i.pet_id WHERE p.price > 1000; When the reader switches to Canvas; Then inquiries and pets are drawn joined on the approved relationship with status and price ticked, and WHERE is listed as also in the SQL; When the reader ticks pets.breed_name on the Canvas; Then the SQL select list gains p.breed_name and the WHERE clause is unchanged.
+  description: 'Maintainer 2026-12-21, from the design canvas https://claude.ai/artifact/GErcmk6u8DZZbHkbMLuATF
+    (artboard SQL page). SQL AND CANVAS STAY IN SYNC (relates to REQ-1321, REQ-1322, REQ-913). Today the
+    SQL page''s Canvas writes SQL only when Generate is pressed (provisa-ui/src/pages/sql/JoinCanvas.tsx),
+    and nothing reads SQL back into the Canvas. The SQL text becomes the one source, and the Canvas always
+    shows it: (1) SQL to Canvas: on each edit the server parses the statement into its AST and returns what
+    the Canvas can draw: the tables, the joins, the selected columns, and a metric with its chosen dimensions.
+    A join that matches an approved relationship is drawn as one; a join that matches none is drawn dashed
+    and marked as not an approved relationship. The UI never parses SQL itself. (2) Canvas to SQL as an
+    edit, not a rewrite: adding or removing a table, ticking a column or drawing or removing a join changes
+    only the FROM/JOIN clauses and the select list in the AST, and the server writes the statement back;
+    every other part stays exactly as written (WHERE, GROUP BY, HAVING, ORDER BY, CTEs, window functions,
+    comments and formatting outside the changed clauses). Generate is no longer needed. (3) What the Canvas
+    cannot draw (CTEs, subqueries, UNION branches, expressions in the select list, WHERE and the like) is
+    listed on the Canvas as also in the SQL, read only, and is never lost by a Canvas edit. (4) Metrics
+    keep REQ-1322: a metric card emits the semantic query and the server compiler expands it; a statement
+    detached to plain SQL shows its tables. (5) A statement that does not parse leaves the Canvas as it
+    last was, with a note that the SQL has an error at the parser''s position, until it parses again. (Amended
+    2026-12-26, maintainer: THE JOIN TYPE IS EDITABLE. Each join line on the Canvas shows its join''s type
+    (INNER, LEFT, RIGHT or FULL) and a menu that changes it; only that join''s own words change in the SQL,
+    and every line of a composite key shows the one type. REMOVING THE LAST TABLE BLANKS THE SQL. It is
+    no longer refused: the statement is removed, and the SQL is blank unless the text holds another statement,
+    which stays as written.) (Amended 2026-12-28, relates to REQ-2506:) KEEP ONLY MATCHES, one checkbox
+    for the whole Canvas, sets the type of every join at once: off (the default) LEFT, on INNER. The menu
+    on each join line stays for exceptions. (Amended 2026-12-28, maintainer: "Just make the expressions
+    new rows in the tables.") An expression in the select list that reads the columns of one drawn table,
+    [SUPERSEDED by REQ-2429 amendment, 2026-12-31 -- a renamed column is ticked on its own column''s row.
+    Kept here for history; do not implement against it.] a renamed column among them, [END SUPERSEDED BLOCK]
+    is a ticked row in that table''s card, below its columns, and is no longer listed as also in the SQL.
+    Unticking it removes it from the select list. An expression that reads several tables or none, and a
+    join''s extra condition, stay listed as also in the SQL. (Amended 2026-12-30, maintainer: "yes" to the
+    fix as described, A STAR TICKS ITS COLUMNS:) A * in the select list ticks every column of the tables
+    it covers: all of them for *, the one named for alias.*. Unticking a column takes only that column out:
+    its table''s others are written by name, and each other table the * covered as alias.*. All columns
+    ticks or clears its own table alone. A statement selects something, so clearing the last column leaves
+    * with every column ticked. (Amended 2026-12-31, maintainer: "yes" to the fix as described; replaces
+    what the amendment of 2026-12-28 says of a renamed column:) A RENAMED COLUMN IS TICKED ON ITS OWN ROW.
+    A column selected under another name, p.id AS pet_id, is ticked on that column''s own row in the table''s
+    card, and the row shows the name it is selected as. It counts in All columns, and has no row of its
+    own below the columns. Unticking it takes the column out of the query, its alias included. A column
+    selected twice under different names shows both names on its one row. An expression that calculates
+    something, upper(p.name) AS n, keeps its own row below the columns.'
+  scenario: 'Given the SQL page with SELECT i.status, p.price FROM pet_store.inquiries i JOIN pet_store.pets
+    p ON p.id = i.pet_id WHERE p.price > 1000; When the reader switches to Canvas; Then inquiries and pets
+    are drawn joined on the approved relationship with status and price ticked, and WHERE is listed as also
+    in the SQL; When the reader ticks pets.breed_name on the Canvas; Then the SQL select list gains p.breed_name
+    and the WHERE clause is unchanged.
+
+
+    Given the SQL page with SELECT p.id AS pet_id FROM pet_store.pets p
+
+    When the reader switches to Canvas
+
+    Then the row of the column id is ticked and shows pet_id, and no other row is added for it
+
+    When the reader unticks it
+
+    Then neither the column nor its alias is in the SQL select list'
   tests:
   - tests/unit/test_sql_canvas.py
 - id: REQ-2430
@@ -99922,14 +100343,35 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   priority: SHOULD
   type: ui
   value: An analyst who does not know how tables relate sees the ways they connect, in plain words, before writing a query.
-  description: 'Maintainer 2026-12-25 (relates to REQ-2429, REQ-1955, REQ-1321): HOW DO THESE CONNECT? "take any set of arbitrary tables and determine what intermediate tables are needed to join them." On the SQL page''s Canvas: (1) Shift-click selects two or more tables. (2) With two or more selected, "How do these connect?" finds the smallest set of in-between tables that connects all of them, within the selected domains; if there is none, it says so. The answer comes from the one path finder of REQ-1955 and reads only the model: no query runs. (3) Routes are listed, each with a plain sentence saying what the connection means; pointing at one previews it on the Canvas. Tables already joined can be asked about too. (4) "Add these tables" puts the chosen route on the Canvas; nothing changes before that. (5) A table that has no join to the rest shows "Not connected" on its card, which says that every row is paired with every row until it is joined, and opens the same panel for that table and the rest of the Canvas. (6) "Keep only matches", a checkbox for the whole Canvas, is off by default: joins are LEFT; on, they are INNER. Dragging a table adds that table and its direct joins, as today.'
-  scenario: 'Given the SQL page''s Canvas holds pets and employees, which no approved relationship joins directly
+  description: 'Maintainer 2026-12-25 (relates to REQ-2429, REQ-1955, REQ-1321): HOW DO THESE CONNECT? "take
+    any set of arbitrary tables and determine what intermediate tables are needed to join them." On the
+    SQL page''s Canvas: (1) Shift-click selects two or more tables. (2) With two or more selected, "How
+    do these connect?" finds the smallest set of in-between tables that connects all of them, within the
+    selected domains; if there is none, it says so. The answer comes from the one path finder of REQ-1955
+    and reads only the model: no query runs. (3) Routes are listed, each with a plain sentence saying what
+    the connection means; pointing at one previews it on the Canvas. Tables already joined can be asked
+    about too. (4) "Add these tables" puts the chosen route on the Canvas; nothing changes before that.
+    (5) A table that has no join to the rest shows "Not connected" on its card, which says that every row
+    is paired with every row until it is joined, and opens the same panel for that table and the rest of
+    the Canvas. (6) "Keep only matches", a checkbox for the whole Canvas, is off by default: joins are LEFT;
+    on, they are INNER. [SUPERSEDED by REQ-2506 amendment, 2026-12-31 -- one in-between table that relates
+    it to a drawn table is added with it. Kept here for history; do not implement against it.] Dragging
+    a table adds that table and its direct joins, as today. [END SUPERSEDED BLOCK] (Amended 2026-12-31,
+    maintainer: "yes" to the fix as described, issue 466, relates to REQ-1586, REQ-2429:) THE IN-BETWEEN
+    TABLE COMES WITH IT. Dragging a table onto the Canvas adds that table and its direct joins. When it
+    is related to a drawn table only through one in-between table, that table is added too, joined on both
+    sides: vets dropped beside pets brings pet_visits, and the answer has one row for each visit. When more
+    than one in-between table relates them, none is added: the new table shows "Not connected", and "How
+    do these connect?" lists the choices.'
+  scenario: 'Given the SQL page''s Canvas holds pets and employees, which no approved relationship joins
+    directly
 
 
     When the analyst shift-clicks both and presses "How do these connect?"
 
 
-    Then the route pets, animal_breeds, assignments, employees is listed with a plain sentence and the SQL is unchanged
+    Then the route pets, animal_breeds, assignments, employees is listed with a plain sentence and the SQL
+    is unchanged
 
 
     When the analyst presses "Add these tables"
@@ -99941,7 +100383,16 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     When the analyst ticks "Keep only matches"
 
 
-    Then every join in the SQL is an INNER join'
+    Then every join in the SQL is an INNER join
+
+
+    Given the SQL page''s Canvas holds pets, which is related to vets through pet_visits alone
+
+    When the analyst drags vets onto the Canvas
+
+    Then pet_visits is added with it and joined to both
+
+    And the SQL does not join pets to vets directly'
   related_reqs:
   - REQ-1321
   - REQ-1955
