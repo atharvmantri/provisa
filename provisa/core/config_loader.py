@@ -362,9 +362,7 @@ def views_as_tables(raw: dict) -> dict:
             from provisa.mv.bitemporal import with_read_columns
 
             entry["columns"] = with_read_columns(
-                entry["columns"],
-                list(entry["business_key"]),
-                entry.get("recorded_time"),
+                entry["columns"], entry.get("valid_time"), entry.get("recorded_time")
             )
         tables.append(entry)
     return raw
@@ -618,13 +616,13 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     name and stored as declared: REQ-2267 has an unreachable built-in source never stop a start,
     and the schema build writes its code once it can (codesource.attach._prepare_dev)."""
     from provisa.codesource.attach import graphql_remote_limits, seed_config_declared_builtin
-    from provisa.codesource.builtin import Reached, REACHED_TYPES
+    from provisa.codesource.builtin import ADDRESSED_TYPES, Reached, REACHED_TYPES
     from provisa.codesource.bundle import BundleRefused
 
     def reached_of(source_type: str, src: Any) -> Reached | None:
-        """REQ-2486, REQ-2487: where a source of a reached type (Trino, Elasticsearch) is
-        reached; None for another."""
-        if source_type in REACHED_TYPES:
+        """REQ-2486, REQ-2487, REQ-2491: where a source of a reached or addressed type (Trino,
+        Elasticsearch, gRPC) is reached; None for another."""
+        if source_type in REACHED_TYPES | ADDRESSED_TYPES:
             return Reached.of_source(src)
         return None
 
@@ -634,8 +632,8 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     from provisa.api.app import state
     from provisa.codesource.attach import reads_natively
 
-    # REQ-2491: a Cosmos DB source's code is written by the schema build where an engine attaches
-    # it, from its registered tables, never at the apply.
+    # REQ-2491: a Cosmos DB, Qdrant or Neo4j source's code is written by the schema build where an
+    # engine attaches it, from its registered tables, never at the apply.
     declared = [
         src
         for src in config.written.sources
@@ -2031,7 +2029,7 @@ async def _rule_naming(
     catalogs = {
         **state.source_catalogs,
         **{
-            sid: catalog_name_for_source(state, row["type"], sid)
+            sid: catalog_name_for_source(state, row["type"], sid, row["federation_hints"])
             for sid, row in sources.items()
             if row.get("type")
         },
@@ -2564,6 +2562,10 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     _validate_replicate(config)
     _validate_landing_ttl(config)
     failed_feeds = await _check_change_feeds(config)
+    from provisa.mv import source_rules
+
+    # REQ-1922: a demo rebuild makes its views anew, so none of their columns was there before.
+    rules_before = source_rules.Stored() if replace else await source_rules.stored_rules(conn)
     await _upsert_tables(conn, engine, config, openapi_specs, replace=replace)
     # REQ-1986 (amended 2026-12-08): a parameterized table with no read declared has its read
     # derived, named as the table as registered, and registered with the config's own commands.
@@ -2571,6 +2573,8 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     await _load_after_tables(
         conn, config, refs_before=refs_before, defer_unregistered=defer_unregistered
     )
+    # REQ-1922: once the tags and column rules its sources are masked by are in place.
+    await source_rules.copy_source_rules(conn, rules_before, declared=config.tables)
     if compiled is not None:
         await compiled.require(conn, saved={m.name for m in config.metrics})
     return failed_feeds
