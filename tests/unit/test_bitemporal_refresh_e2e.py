@@ -138,6 +138,8 @@ class _ReadsFiles(DuckEngine):
     as it asks of the files again after the statement has run (REQ-788)."""
 
     moved = False
+    #: Run once, as the next statement that reads ``base`` has.
+    beside = None
 
     def reads_files(self, tree, _authorization) -> bool:
         return any(table.name == "base" for table in tree.find_all(exp.Table))
@@ -147,6 +149,9 @@ class _ReadsFiles(DuckEngine):
         wrote = isinstance(statement.lowered, exp.Insert | exp.Create)
         if self.moved and wrote and self.reads_files(statement.lowered, None):
             raise RuntimeError("a file was replaced as it was read")
+        if self.beside is not None and wrote and self.reads_files(statement.lowered, None):
+            run, self.beside = self.beside, None
+            await run()
         return answered
 
 
@@ -201,3 +206,24 @@ async def test_rows_refused_once_read_reach_no_view(mode, append):
     engine.moved = False
     await _build()
     assert (1, 777) not in _held() and (1, 20) in _held()
+
+
+@pytest.mark.asyncio
+async def test_a_build_takes_no_row_of_another_that_runs_beside_it():
+    con = duckdb.connect(":memory:")
+    con.execute("CREATE TABLE base (id INTEGER, region VARCHAR, amount INTEGER)")
+    con.execute("INSERT INTO base VALUES (1,'west',10)")
+    engine, registry, mv = _ReadsFiles(con), MVRegistry(), _mv("snapshot")
+    registry.register(mv)
+
+    async def _another() -> None:
+        con.execute("UPDATE base SET amount = 777")
+        engine.moved = True
+        with pytest.raises(RuntimeError, match="replaced as it was read"):
+            await apply_bitemporal_append(engine, mv, registry)
+        engine.moved = False
+
+    engine.beside = _another
+    await apply_bitemporal_append(engine, mv, registry)
+    held = con.execute(f"SELECT id, amount FROM {_target_ref(mv)}").fetchall()
+    assert held == [(1, 10)]

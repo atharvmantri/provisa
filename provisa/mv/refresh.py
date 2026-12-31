@@ -26,6 +26,7 @@ import asyncio
 import json
 import logging
 import time
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -538,20 +539,22 @@ async def _rows_read(
     """What a build the engine writes itself takes its rows from: ``select``, or, for one that reads
     a source's files, the rows it read, staged beside the view's table for the block. Files are
     asked of again once they are read (REQ-788, ``file_reads.KeptRead``), and a statement that
-    reads and writes at once has published its rows by then: a history would hold them for good."""
+    reads and writes at once has published its rows by then: a history would hold them for good.
+
+    The staged table is this build's alone: the event loop's append holds no claim on the view, so
+    another build of it can run beside this one. One a stopped process left is swept as an orphan
+    (:func:`detect_orphans`)."""
     if not engine.reads_files(select, system_auth(reason, "")):
         yield select
         return
-    from provisa.mv.governed_build import staged_table  # noqa: PLC0415
     from provisa.mv.models import stored_table  # noqa: PLC0415
 
     staged = stored_table(
         mv.target_catalog,
         mv.target_schema,
-        staged_table(mv),
+        f"stage_{uuid.uuid4().hex}",
         catalog_qualified=mv.target_catalog_qualified,
     )
-    await run_as_system(engine, drop_table(staged, if_exists=True), reason)
     try:
         await run_as_system(engine, create_as(staged, select), reason)
         yield select_all(staged)
