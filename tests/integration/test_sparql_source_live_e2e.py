@@ -237,3 +237,7 @@ def test_the_live_source_reads_each_row_with_no_copy(server, east_and_west):
 def test_a_source_left_as_it_is_answers_from_its_copy(server, east_and_west):
     joined = _sql(server, _JOIN.format(table="copied_regions", label="West"))
     assert joined == [{"id": 2, "label": "West"}]
+    _add(("north", "North"))
+    # Its copy is kept for its TTL: the row added since is not in the next answer.
+    assert _sql(server, _JOIN.format(table="copied_regions", label="North")) == []
+    assert _sql(server, _JOIN.format(table="copied_regions", label="West")) == joined

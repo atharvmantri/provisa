@@ -106,6 +106,11 @@ class PgBackend(NativeEngineBackend):
         )
         return (*connection, *lent_connection), (*query, *lent_query)
 
+    def names_its_store(self, state: Any, catalog: str) -> bool:
+        """The engine's own database, which holds its store's schemas; each source has a catalog
+        of its own beside it."""
+        return catalog == self.cache_catalog(state)
+
     keeps_reads = True  # REQ-2404: lent_read
 
     def lends(self, state: Any, statement: BoundStatement) -> bool:

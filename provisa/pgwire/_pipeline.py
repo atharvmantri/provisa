@@ -5704,6 +5704,8 @@ async def route_governed(
                             f"Table {_tbl.name!r} requires filter(s) {_req} — "
                             "add a WHERE clause with the required parameter(s)"
                         )
+                    if state.federation_engine.names_its_store(_tbl.catalog):
+                        continue  # an API source's kept copy (engine_cache.cache_location)
                     raise ValueError(
                         f"Table {_tbl.name!r} references unknown catalog {_tbl.catalog!r} — "
                         "GQL remote fetch failed or source not loaded"

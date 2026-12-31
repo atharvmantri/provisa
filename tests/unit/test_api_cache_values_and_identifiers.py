@@ -171,6 +171,15 @@ def test_a_statement_with_no_rows_gives_none_on_the_postgres_engine():
     assert session.execute("SELECT 1").fetchall() == [(1,)]
 
 
+def test_the_postgres_engine_names_its_store_by_its_own_database(monkeypatch):
+    """A kept copy is read again under the engine's database, which is no source's catalog."""
+    runtime = SimpleNamespace(ensure_materialize_attached=lambda: "provisa")
+    monkeypatch.setattr(PgBackend, "_runtime_for", lambda _self, _state: runtime)
+    backend = object.__new__(PgBackend)
+    assert backend.names_its_store(None, "provisa")
+    assert not backend.names_its_store(None, "org_acme__shop")
+
+
 async def test_promotion_target_is_a_quoted_schema_qualified_name(monkeypatch):
     import provisa.api.app as app
     from provisa.api_source import promotions, router_integration
