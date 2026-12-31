@@ -36,8 +36,8 @@ from provisa.api_source.engine_cache import CacheLocation, create_and_insert
 from provisa.api_source.flattener import flatten_response
 from provisa.api_source.models import ApiColumn, ApiColumnType
 from provisa.cache.values_cte import InlineRows, build_values_cte_sql
+from provisa.executor.session import EngineSession
 from provisa.federation.runtime import EngineRuntime
-from provisa.federation.runtime_support import EngineSession
 from tests.governed_pg import governed_database
 from tests.unit.test_api_fill_cache import BASE, _api_source, _clean, _endpoint, store  # noqa: F401
 from tests.unit.test_duckdb_conversion_error_words import (  # noqa: F401  # fixtures and clients
