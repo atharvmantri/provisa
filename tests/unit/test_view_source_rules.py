@@ -1235,3 +1235,218 @@ def test_a_whole_row_of_a_changed_query_is_given_otherwise():
     before = Defined("SELECT v AS a, v.b FROM (SELECT b, c FROM t) AS v", [], None, None)
     now = Defined("SELECT v AS a, v.b FROM (SELECT b, d AS c FROM t) AS v", [], None, None)
     assert now.given_anew(before, {"a", "b"}) == {"a"}
+
+
+# --- a view made before what feeds it is registered ---
+
+
+@pytest.fixture(params=[False, True], ids=["sales", "sales and entities"])
+def reaching_entities(request, monkeypatch) -> bool:
+    """Whether the roles of the files loaded reach the entities' domain as well as their own."""
+    made = _raw
+
+    def raw(*args: Any, **more: Any) -> dict[str, Any]:
+        out = made(*args, **more)
+        for role in out["roles"]:
+            role["domain_access"] = ["sales", "entities"]
+        return out
+
+    if request.param:
+        monkeypatch.setitem(globals(), "_raw", raw)
+    return request.param
+
+
+async def _judged_by_its_sources(column: str, view: str, reaching: bool, traced: bool) -> None:
+    """What each role reads of ``view`` while it waits: nothing, where a table it reads is not
+    registered or is of a domain the role does not reach; else as its sources' rules say."""
+    reader, steward = await _told(column, view)
+    if reaching and traced:
+        assert "NULL" in reader, reader
+        assert not steward.startswith("refused") and "NULL" not in steward, steward
+    else:
+        assert reader.startswith("refused") and steward.startswith("refused"), (reader, steward)
+
+
+async def _waits(org, *views: str) -> None:
+    """None of ``views`` is taken for one that was given its own rules."""
+    from provisa.mv.source_rules import judged_by_their_own
+
+    async with org.state.model_db.acquire() as held:
+        own = await judged_by_their_own(held)
+        rows = await held.execute_core(
+            select(registered_tables.c.id).where(registered_tables.c.table_name.in_(views))
+        )
+        found = set(rows.scalars().all())
+    assert len(found) == len(views) and not own & found
+
+
+@pytest.mark.parametrize("columns", [("hub_key",), ("hub_key", "display_name")])
+@pytest.mark.parametrize("when", ["same load", "later load", "later save"])
+async def test_a_view_over_a_record_that_waits_waits_too(org, reaching_entities, when, columns):
+    """REQ-1922, REQ-2281: what it would copy is not there yet."""
+    over = _over_party("names", f"SELECT {', '.join(columns)} FROM sales.golden_party", *columns)
+    raw = _with_party(_party_read_as("g.hub_key", "g.display_name"))
+    moved = _party_read_as("g.display_name AS hub_key", "g.display_name")
+    await org.load(raw)
+    await _party_in_service(org, raw, False)
+    both = _with_party(moved, over, declared=False)
+    if when != "same load":
+        await org.load(_with_party(moved, declared=False))
+    await (org.save(both, "names") if when == "later save" else org.load(both))
+    await _waits(org, "names", "golden_party")
+    await _judged_by_its_sources("hub_key", "names", reaching_entities, traced=False)
+    await _party_in_service(org, both, True)
+    await _waits(org, "names", "golden_party")
+    await _judged_by_its_sources("hub_key", "names", reaching_entities, traced=True)
+    await org.load(both)
+    for column in columns:
+        await _masked_for_reader_alone(column, "names")
+
+
+@pytest.mark.parametrize("over", ["entities.party", "sales.golden_party"])
+async def test_a_view_loaded_before_its_entity_is_declared_waits(org, reaching_entities, over):
+    view = _over_party("names", f"SELECT display_name FROM {over}", "display_name")
+    views = [view] if over == "entities.party" else [_golden_party(), view]
+    raw = _with_party(*views, declared=False)
+    await org.load(raw)
+    await _waits(org, "names")
+    await _judged_by_its_sources("display_name", "names", reaching_entities, traced=False)
+    await _party_declared(org, raw)
+    await _waits(org, "names")
+    await _judged_by_its_sources("display_name", "names", reaching_entities, traced=True)
+    await org.load(_with_party(*views))
+    await _masked_for_reader_alone("display_name", "names")
+
+
+async def test_a_view_over_a_hub_made_while_its_entity_is_out_waits(org, reaching_entities):
+    view = _over_party("names", "SELECT display_name FROM entities.party", "display_name")
+    raw = _with_party(_golden_party())
+    await org.load(raw)
+    await _party_in_service(org, raw, False)
+    out = _with_party(_golden_party(), view, declared=False)
+    await org.load(out)
+    await _waits(org, "names")
+    await _judged_by_its_sources("display_name", "names", reaching_entities, traced=False)
+    await _party_in_service(org, out, True)
+    await _waits(org, "names")
+    await _judged_by_its_sources("display_name", "names", reaching_entities, traced=True)
+    await org.load(out)
+    await _masked_for_reader_alone("display_name", "names")
+
+
+async def test_a_view_a_record_and_their_entity_of_one_load_have_their_own_rules(org):
+    """What is registered with the view is no reason to wait."""
+    from provisa.mv.source_rules import judged_by_their_own
+
+    view = _over_party("names", "SELECT display_name FROM sales.golden_party", "display_name")
+    await org.load(_with_party(_golden_party(), view))
+    async with org.state.model_db.acquire() as held:
+        assert len(await judged_by_their_own(held)) == 2
+    await _masked_for_reader_alone("display_name", "names")
+
+
+NO_EMAIL = _table("customers", _column("id"))
+
+
+@pytest.mark.parametrize(
+    "sql, before",
+    [
+        ("SELECT email FROM sales.customers", []),
+        ("SELECT upper(email) AS email FROM sales.customers", []),
+        ("SELECT c.email FROM sales.leads l JOIN sales.customers c ON c.id = l.id", []),
+        ("SELECT email FROM sales.leads JOIN sales.customers USING (id)", []),
+        ("SELECT email FROM (SELECT * FROM sales.customers) AS s", []),
+        ("SELECT (SELECT max(c.email) FROM sales.customers c) AS email FROM sales.leads", []),
+        ("SELECT email FROM sales.customers", [NO_EMAIL]),
+        ("SELECT c.email FROM sales.customers c", [NO_EMAIL]),
+        ("SELECT * FROM sales.customers", [NO_EMAIL]),
+        ("SELECT upper(email) AS email FROM sales.customers", [NO_EMAIL]),
+    ],
+    ids=[
+        "read",
+        "computed",
+        "joined",
+        "unqualified",
+        "within",
+        "queried",
+        "no column",
+        "no c.column",
+        "no column of a star",
+        "no column computed",
+    ],
+)
+async def test_a_view_loaded_before_a_table_it_reads_waits(org, sql, before):
+    """REQ-1922: no entity need be involved."""
+    leads = _table("leads", _column("id"))
+    view = _view("mail", sql, _column("email"))
+    await org.load(_raw([leads, *before], [view]))
+    await _waits(org, "view_mail")
+    assert all(t.startswith("refused") for t in await _told("email", "view_mail"))
+    await org.load(_raw([leads, CUSTOMERS], [view]))
+    reader, steward = await _told("email", "view_mail")
+    assert "***" in reader, reader
+    assert not steward.startswith("refused") and "***" not in steward, steward
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT count(*) AS n, n * 2 AS twice FROM sales.customers",
+        "SELECT s.n, twice FROM (SELECT count(*) AS n, 2 AS twice FROM sales.customers) AS s",
+        "SELECT n, twice FROM generate_series(1, 3) AS g(n), (VALUES (1)) AS v(twice)",
+        "SELECT c.id AS n, x AS twice FROM sales.customers c, unnest(some_function(c)) AS x",
+        "SELECT c.id AS n, x AS twice FROM sales.customers c, jsonb_array_elements(c.id) AS x",
+    ],
+)
+async def test_a_view_of_values_no_table_gives_does_not_wait(conn, sql):
+    """REQ-1922: what is known to come of no table is no reason to."""
+    from provisa.mv.source_rules import judged_by_their_own
+
+    raw = _raw([CUSTOMERS], [_view("mail", sql, _column("n"), _column("twice"))])
+    for _load_again in range(2):
+        await _load(conn, raw)
+        assert len(await judged_by_their_own(conn)) == 1
+
+
+async def test_a_view_over_one_that_waits_waits_with_it(org):
+    """Whichever of the two the file names first."""
+    over = _view("again", "SELECT email FROM sales.view_mail", _column("email"))
+    view = _view("mail", "SELECT email FROM sales.customers", _column("email"))
+    await org.load(_raw([], [over, view]))
+    await _waits(org, "view_mail", "view_again")
+    await org.load(_raw([CUSTOMERS], [over, view]))
+    for name in ("view_mail", "view_again"):
+        await _masked_for_reader_alone("email", name)
+
+
+async def test_a_column_added_before_the_table_it_reads_waits_and_the_others_stay(org):
+    sql = "SELECT id FROM sales.leads"
+    leads = _table("leads", _column("id", _masked(PARTIAL)))
+    await org.load(_raw([leads], [_view("mail", sql, _column("id"))]))
+    wider = "SELECT l.id, c.email FROM sales.leads l JOIN sales.customers c ON c.id = l.id"
+    view = _view("mail", wider, _column("id"), _column("email"))
+    await org.load(_raw([leads], [view]))
+    await _waits(org, "view_mail")
+    await org.load(_raw([leads, CUSTOMERS], [view]))
+    for name in ("id", "email"):
+        reader, steward = await _told(name, "view_mail")
+        assert "***" in reader and "***" not in steward, (reader, steward)
+
+
+async def test_the_times_of_a_views_versions_wait_with_the_time_they_are_read_from(conn):
+    """REQ-2064."""
+    times = {"data_type": "timestamp"}
+    names = {"id": {}, "placed": times, "landed": times}
+    sql = "SELECT id, placed, landed FROM sales.orders"
+    view = {
+        **_view("kept", sql, *(_column(n, **more) for n, more in names.items())),
+        "business_key": ["id"],
+        "valid_time": "placed",
+        "recorded_time": "landed",
+    }
+    hidden = {"placed": _masked({"type": "constant", "value": None})}
+    source = _table("orders", *(_column(n, hidden.get(n), **more) for n, more in names.items()))
+    await _load(conn, _raw([], [view]))
+    await _load(conn, _raw([source], [view]))
+    masked = {name for name, (masks, _readers) in (await _held(conn, "kept")).items() if masks}
+    assert masked == {"placed", "source_from", "source_to"}

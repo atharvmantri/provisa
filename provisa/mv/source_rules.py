@@ -22,10 +22,11 @@ A column so given its rules holds the record of it (``table_columns.rules_from``
 column it has been given the rules of, those among them that had any to give, and what its
 registration stated of it: a configuration file that states the same again leaves it as its owner
 made it. A view with no record was made before a view had rules of its own, and is judged by
-its sources until it is made again. So is an adopted golden record with a column added, or given
-another definition, by a load or a save while its entity was not in service, until a load with it
-in service gives that column its rules; a save does too, where the record's other columns have
-theirs (REQ-2281)."""
+its sources until it is made again. So is one a column of which waits: a column made, added or
+given another definition while what feeds it was not registered, or itself waited, has no rules to
+be given and holds no record. An adopted golden record's waits so for its entity to be in service
+(REQ-2281). A load gives a waiting column its rules once what feeds it has them; a save does too,
+where the view's other columns have theirs."""
 
 # Requirements: REQ-1922, REQ-2059, REQ-2163, REQ-2180, REQ-2278, REQ-2281
 
@@ -187,13 +188,11 @@ class Stored:
         return any(h.record is not None for h in self.columns.get(table_id, {}).values())
 
     def judged_alone(self, table_id: int) -> bool:
-        """Whether view ``table_id`` is judged by its own rules alone: it was given them, and, for
-        a golden record, every column of it was. One a column of which waits for its entity
-        (:meth:`_Copier._waiting`) would have that column read with no rules at all."""
+        """Whether view ``table_id`` is judged by its own rules alone: every column of it was given
+        them. One that waits (:meth:`_Copier._waiting`) would be read with no rules at all."""
         if table_id not in self.ruled_alone or not self.recorded(table_id):
             return False
-        held = self.columns[table_id].values()
-        return table_id not in self.golden or all(h.record is not None for h in held)
+        return all(h.record is not None for h in self.columns[table_id].values())
 
 
 #: The columns of a hub, values, link or edge table that hold what a source column holds; the
@@ -280,7 +279,7 @@ def copied_from(record: Mapping[str, Any] | None, rules: str) -> list[str]:
 
 async def judged_by_their_own(conn: "Connection") -> set[int]:
     """The materialized views judged by their own rules alone: those made since a view was given
-    its own, but a golden record that waits for its entity to be given some (REQ-2281)."""
+    its own, but one a column of which waits to be given some."""
     stored = await stored_rules(conn)
     return {table_id for table_id in stored.ruled_alone if stored.judged_alone(table_id)}
 
@@ -505,6 +504,8 @@ class _Copier:
     #: The definitions read through, by the name each is read by: a Class's, and that of a view
     #: with no rules of its own.
     views: dict[str, str]
+    #: The views with rules of their own, those due among them.
+    own: set[int]
     settled: set[int] = field(default_factory=set)
 
     @classmethod
@@ -551,6 +552,7 @@ class _Copier:
             await synthetic_readers(conn),
             *await _roles(conn),
             views | await _classes(conn, texts),
+            own,
         )
 
     def chain_of(self, role_id: str) -> list[str]:
@@ -559,7 +561,7 @@ class _Copier:
 
     async def settle(self, table_id: int) -> None:
         """Store what the columns due of view ``table_id`` start with, or are given of the sources
-        they gain, once, after those of the views it reads. A column that waits for its entity
+        they gain, once, after those of the views it reads. A column that waits
         (:meth:`_waiting`) is given nothing, and holds no record that it was."""
         from provisa.core.repositories import table as table_repo
         from provisa.security.copied_masks import hidden_roles_removed
@@ -568,7 +570,7 @@ class _Copier:
             return
         self.settled.add(table_id)
         origins = await self._origins(table_id)
-        waiting = await self._waiting(table_id)
+        waiting = await self._waiting(table_id, origins)
         for name, due in self.due[table_id].items():
             column = self.columns[table_id][name]
             if name in waiting:
@@ -609,23 +611,42 @@ class _Copier:
             column.update(values)
             await table_repo.update_column_values(self.conn, table_id, name, values)
 
-    async def _waiting(self, table_id: int) -> set[str]:
-        """The columns due of view ``table_id`` that wait for the entity it adopts the golden
-        record of, which is not in service: what feeds them is not known until it is (REQ-2281).
-        Each that starts, and each whose definition changed to one read of what is not placed."""
-        from provisa.mv.transform_view_rules import UNPLACED
+    async def _waiting(self, table_id: int, origins: Mapping[str, _Origin]) -> set[str]:
+        """The columns due of view ``table_id``, whose ``origins`` are as traced now, that wait:
+        those of them that start, or are given another definition, and read a table or a column not
+        registered, or a column that waits itself. Whose rules they are due is not known until it
+        is. All that start wait in a golden record whose entity is not in service (REQ-2281)."""
+        from provisa.mv.transform_view_rules import UNREGISTERED
 
-        if not await self._entity_out(table_id):
-            return set()
         due = self.due[table_id]
-        out = {name for name, d in due.items() if d.earlier is None}
+        starting = {name for name, d in due.items() if d.earlier is None}
         now = Defined.of(self.rows[table_id])
         earlier = next((d.earlier for d in due.values() if d.earlier is not None), None)
-        if earlier is None:
-            return out
-        anew = now.given_anew(earlier, due.keys() - out)
-        lineage, _given = self._lineage(table_id, now.sql)
-        return out | {name for name in anew if UNPLACED in lineage[name]}
+        anew = set() if earlier is None else now.given_anew(earlier, due.keys() - starting)
+        out = starting if await self._entity_out(table_id) else set()
+        lineage, given = self._lineage(table_id, now.sql)
+        times = self._version_times(table_id, given)
+        for name in (starting | anew) - out:
+            if UNREGISTERED in lineage[times.get(name, name)]:
+                out.add(name)
+                continue
+            for source in sorted(origins[name][0]):
+                if await self._waits(source):
+                    out.add(name)
+                    break
+        return out
+
+    async def _waits(self, column: _Column) -> bool:
+        """Whether ``column`` is one of a view with rules of its own that waits for them, or is
+        computed from one."""
+        table_id, name = column
+        if table_id not in self.own:
+            return False
+        await self.settle(table_id)
+        held = self.columns[table_id].get(name)
+        if held is None:
+            return any([await self._waits(i) for i in self._inputs(column) or ()])
+        return held["rules_from"] is None
 
     def _address(self, column: _Column) -> list[str]:
         """What ``column`` is named by in every environment of the org."""
@@ -805,25 +826,33 @@ class _Copier:
 
     async def _traced(self, table_id: int, definition: str) -> dict[str, _Origin]:
         """Each column of view ``table_id`` with where the SQL ``definition`` gives it from."""
-        from provisa.mv.transform_view_rules import COMPUTED, UNPLACED
+        from provisa.mv.transform_view_rules import COMPUTED, UNPLACED, UNREGISTERED
 
         lineages, given = self._lineage(table_id, definition)
         out: dict[str, _Origin] = {}
         for name, lineage in lineages.items():
-            sources = lineage - {COMPUTED, UNPLACED}
+            sources = lineage - {COMPUTED, UNPLACED, UNREGISTERED}
             carried = sources == lineage
             for source in sources:
                 more, unchanged = await self._of_entity(source)
                 sources, carried = sources | more, carried and unchanged
             out[name] = (sources, carried)
-        return out | self._version_times(table_id, given, out)
+        times = self._version_times(table_id, given)
+        return out | {name: out[of] for name, of in times.items()}
 
     def _lineage(
         self, table_id: int, definition: str
     ) -> tuple[dict[str, frozenset[_Column]], set[str]]:
         """What each column of view ``table_id`` derives from as the SQL ``definition`` gives it,
-        marked (``transform_view_rules.output_lineage``), and the names that SQL gives."""
-        from provisa.mv.transform_view_rules import _by_column, output_lineage
+        marked (``transform_view_rules.output_lineage``), and the names that SQL gives. A column it
+        gives none by the name of, as a star over a table that has not registered it, is marked as
+        one read of what is not registered."""
+        from provisa.mv.transform_view_rules import (
+            UNREGISTERED,
+            _by_column,
+            _held_as,
+            output_lineage,
+        )
 
         relation = output_lineage(
             definition,
@@ -836,25 +865,25 @@ class _Copier:
             marked=True,
         )
         names = {o.name for o in relation.outputs}
-        return _by_column(list(self.columns[table_id]), relation), names
+        lineages = _by_column(list(self.columns[table_id]), relation)
+        for column, name in _held_as(lineages, names).items():
+            if relation.find(name)[0] is None and relation.find(column)[0] is None:
+                lineages[column] |= {UNREGISTERED}
+        return lineages, names
 
-    def _version_times(
-        self,
-        table_id: int,
-        given: set[str],
-        origins: Mapping[str, _Origin],
-    ) -> dict[str, _Origin]:
-        """The origins of the times a bitemporal view answers beside what its definition gives
-        (REQ-2064), registered with it: each is read from the view's own valid or recorded time."""
+    def _version_times(self, table_id: int, given: set[str]) -> dict[str, str]:
+        """The times bitemporal view ``table_id`` answers beside the names its definition gives
+        (REQ-2064), registered with it, each with the view's own valid or recorded time that it is
+        read from."""
         from provisa.mv.bitemporal import READ_COLUMNS, RECORDED_AT
 
         row = self.rows[table_id]
         if not row["business_key"]:
             return {}
         return {
-            name: origins[row["recorded_time" if name == RECORDED_AT else "valid_time"]]
+            name: row["recorded_time" if name == RECORDED_AT else "valid_time"]
             for name in READ_COLUMNS
-            if name in origins and name not in given
+            if name in self.columns[table_id] and name not in given
         }
 
     def _published(self, table_id: int) -> dict[str, str]:

@@ -346,6 +346,9 @@ _NOTHING: Lineage = frozenset()
 #: What stands in a lineage asked for ``marked`` where an expression, and no column as it is, gives
 #: the value (REQ-1922).
 COMPUTED = (-2, "")
+#: What stands in a lineage asked for ``marked`` where the definition names a table, or a column of
+#: one, that is not registered: whose rules hold on the value is not known until it is (REQ-1922).
+UNREGISTERED = (-3, "")
 
 #: The nodes an expression is written with whose value is of what they hold alone.
 _KNOWN_NODES = (
@@ -921,6 +924,7 @@ class _Lineage:
         ctes: Mapping[str, _Relation],
     ) -> _Relation:
         """The columns of one FROM item, ``before`` holding those that stand before it."""
+        by_name = False  # whether, as a call, it is taken for a table read with arguments
         if isinstance(relation, exp.Table) and isinstance(relation.this, exp.Identifier):
             return self._table(relation, ctes)
         if isinstance(relation, exp.Table):
@@ -931,6 +935,7 @@ class _Lineage:
             if not isinstance(relation.this, exp.Expr):  # ROWS FROM (...), or a form not known
                 held = (self._expression(e, before, ctes) for e in relation.iter_expressions())
                 return _open(self._unplaced(before).union(*held))
+            by_name = bool(relation.db)
             relation = relation.this
         if isinstance(relation, exp.Values):
             return self.of_query(relation, ctes, before)
@@ -947,6 +952,9 @@ class _Lineage:
         generated = isinstance(of, (exp.GenerateSeries, exp.ExplodingGenerateSeries))
         if not generated and next(of.find_all(exp.Column, exp.Query), None) is None:
             found |= {UNPLACED}  # its rows may be of a table named in no form known here
+            by_name = True
+        if by_name and isinstance(of, exp.Anonymous):
+            found |= self._not_registered()  # no function known: a table read with arguments
         return _open(found)
 
     def _table(self, table: exp.Table, ctes: Mapping[str, _Relation]) -> _Relation:
@@ -969,7 +977,7 @@ class _Lineage:
         if len(found) == 1:
             return found[0]
         every = _NOTHING.union(*(r.everything for r in found))
-        return _open(every if found else frozenset({UNPLACED}))
+        return _open(every if found else self._not_registered() | {UNPLACED})
 
     def _command(
         self, call: exp.Table, command: dict, before: _Scope, ctes: Mapping[str, _Relation]
@@ -1001,6 +1009,10 @@ class _Lineage:
     def _computed(self, lineage: Lineage) -> Lineage:
         """``lineage`` as that of a value computed from it."""
         return lineage | {COMPUTED} if self.marked else lineage
+
+    def _not_registered(self) -> Lineage:
+        """The mark of a table or a column named that is not registered."""
+        return frozenset({UNREGISTERED}) if self.marked else _NOTHING
 
     def _given_arguments(self, relation: exp.Table) -> _Relation | None:
         """The columns of the registered table or view ``relation`` reads with arguments, a search
@@ -1055,6 +1067,8 @@ class _Lineage:
                     held, sure = None, isinstance(read, exp.Star)
                     if not sure:
                         held, sure = self._find(relation, exp.Column(this=read.copy()))
+                        if held is None and relation.table_id is not None:
+                            found |= self._not_registered()
                     found |= relation.everything if held is None else held
                     settled = settled or sure
             if _key(parts[0].name) == ITEMS_NAME and not (settled and around is scope):
@@ -1072,11 +1086,13 @@ class _Lineage:
         key = _key(column.name)
         found: set[tuple[int, str]] = set()
         placed = False
+        known = False  # whether anything in its sight has, or may have, its name
         for around in scope.around():
             maybe: set[tuple[int, str]] = set()
             here = False
             for _, relation in around.items:
                 held, sure = self._find(relation, column)
+                known = known or held is not None
                 if sure:
                     here = True
                     found |= held or _NOTHING
@@ -1092,7 +1108,12 @@ class _Lineage:
             item = None if here else around.named.get(key)
             found |= item or _NOTHING
             placed = placed or here or (bool(rows) and key not in around.named)
-        return frozenset(found) if placed else frozenset(found) | self._unplaced(scope)
+            known = known or bool(rows) or item is not None
+        if placed:
+            return frozenset(found)
+        if not known and any(s.items for s in scope.around()):
+            found |= self._not_registered()
+        return frozenset(found) | self._unplaced(scope)
 
     # --- expressions ---
 
@@ -1477,7 +1498,8 @@ def output_lineage(
     output from every column a name of the definition that was not read could mean. A key of a
     registered relationship (``joined_by``) relates rows where a clause names it. ``expands``:
     whether an item may be several columns where the view is built (``expands_items``).
-    ``marked``: an output some expression computes holds :data:`COMPUTED` beside its columns."""
+    ``marked``: an output some expression computes holds :data:`COMPUTED` beside its columns, and
+    one read of a table or a column not registered :data:`UNREGISTERED`."""
     lineage = _Lineage(
         table_map, columns_of, column_read, views, transforms, commands, given, joined_by,
         expands=expands, marked=marked,
