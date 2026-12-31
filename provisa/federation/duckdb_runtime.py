@@ -2169,7 +2169,9 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             cur = self._open_cursor(live_http=False)
             try:
                 refuse_read_of(source)  # REQ-788: this read passes no terminal, which would ask
-                return cur.execute(_duck_sql(read(self._phys_table(source)))).fetchall()
+                rows = cur.execute(_duck_sql(read(self._phys_table(source)))).fetchall()
+                refuse_read_of(source)
+                return rows
             finally:
                 self._close_cursor(cur)
 

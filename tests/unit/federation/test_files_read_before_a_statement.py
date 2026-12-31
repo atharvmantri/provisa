@@ -540,6 +540,8 @@ class _Served:
         self.sent: list[str] = []
         #: Run as the server is found to answer, or attached: after what is asked before that.
         self.as_it_answers = lambda: None
+        #: Run as the statement is, before it answers.
+        self.as_it_reads = lambda: None
         monkeypatch.setattr(pr, "server_state_dir", lambda *_a: tmp_path / "state")
         (tmp_path / "bundle" / "bin").mkdir(parents=True)
         self.source = source
@@ -568,6 +570,7 @@ class _Served:
     async def _connect(self, *_a):
         async def _fetch(statement, *_values, **_k):
             self.sent.append(statement)
+            self.as_it_reads()
             return [{"id": 1}]
 
         async def _close():
@@ -606,6 +609,7 @@ async def _sampled_rows(served: _Served) -> list:
 
     def _read(relation: exp.Table) -> exp.Select:
         served.sent.append("sample")
+        served.as_it_reads()
         return exp.select("id").from_(relation)
 
     runtime.attach_source = _attach  # type: ignore[method-assign]
@@ -651,19 +655,19 @@ def led(tmp_path, monkeypatch):
     return served, _replaced
 
 
-@pytest.mark.parametrize("asked", ["replaced before the read", "replaced as the server answers"])
+@pytest.mark.parametrize("replaced_at", ["before", "as the server answers", "as it is read"])
 @pytest.mark.parametrize(
     "how", ["a link", "a file inside of the same letters", "the path led on", "brotli"]
 )
 @pytest.mark.parametrize("reader", _ROW_READERS)
-async def test_a_read_past_the_terminals_is_asked_of_its_file(led, reader, how, asked):
+async def test_a_read_past_the_terminals_is_asked_of_its_file(led, reader, how, replaced_at):
     from provisa.file_source.files_glob import FileOutsideSourceGlob
 
     served, replaced = led
     read = _ROW_READERS[reader]
     assert await read(served) == [{"id": 1}]
     assert len(served.sent) == 1
-    if asked == "replaced before the read":
+    if replaced_at == "before":
         replaced(how)
     else:
         done: list[None] = []
@@ -673,17 +677,20 @@ async def test_a_read_past_the_terminals_is_asked_of_its_file(led, reader, how, 
                 done.append(None)
                 replaced(how)
 
-        served.as_it_answers = _once
+        if replaced_at == "as it is read":
+            served.as_it_reads = _once
+        else:
+            served.as_it_answers = _once
     with pytest.raises(BrotliParquetRefused if how == "brotli" else FileOutsideSourceGlob):
         await read(served)
-    assert len(served.sent) == 1
+    assert len(served.sent) == (2 if replaced_at == "as it is read" else 1)
 
 
 @pytest.mark.parametrize("reader", _ROW_READERS)
 async def test_a_read_whose_server_stopped_before_it_was_asked_of_is_not_sent(led, reader):
     served, _replaced = led
     served.as_it_answers = served.stopped
-    with pytest.raises(pr.ServerNotServing, match="stopped before the read"):
+    with pytest.raises(pr.ServerNotServing, match="stopped as its table was read"):
         await _ROW_READERS[reader](served)
     assert served.sent == []
 

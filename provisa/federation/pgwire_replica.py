@@ -1659,8 +1659,10 @@ class ConnectorReplica:  # REQ-954/955/956
         return True
 
     async def _refuse_read_of(self, table_name: str) -> None:
-        """:meth:`refuse_files` just before a SELECT sent to the source's server past the engine's
-        terminals, which ask it for theirs. The rule is a files source's alone."""
+        """:meth:`refuse_files` for a SELECT sent to the source's server past the engine's terminals,
+        which ask it for theirs: just before it, and again before its rows are handed on, since a
+        file replaced as it was read is in them and a landing would keep them. The rule is a files
+        source's alone."""
         import asyncio
 
         if self.source_type != "files":
@@ -1717,7 +1719,7 @@ class ConnectorReplica:  # REQ-954/955/956
         # REQ-2062: a registered table's landing filter, read by the server as PostgreSQL; a bare
         # name is no registered table and has none.
         where = None if isinstance(table, str) else landing_predicate(table)
-        return await land_via_select(
+        rows = await land_via_select(
             ports,
             self._schema_of(table),
             table_name,
@@ -1726,6 +1728,8 @@ class ConnectorReplica:  # REQ-954/955/956
             where=where,
             columns=_registered_columns(table),
         )
+        await self._refuse_read_of(table_name)
+        return rows
 
     def _schema_of(self, table: Any) -> str:
         """The server schema ``table`` is read from (:func:`remote_schema`)."""
@@ -1740,7 +1744,7 @@ class ConnectorReplica:  # REQ-954/955/956
         _require_served_inside(self._source, table_name)
         ports = self.endpoint()
         await self._refuse_read_of(table_name)
-        return await land_via_select_keys(
+        rows = await land_via_select_keys(
             ports,
             self._schema_of(table),
             table_name,
@@ -1749,6 +1753,8 @@ class ConnectorReplica:  # REQ-954/955/956
             password=sign_in_password(self._source),
             connect=self._connect,
         )
+        await self._refuse_read_of(table_name)
+        return rows
 
     def require_serving(self) -> None:
         """Raise if a server was started for the source and cannot be read through yet: not
@@ -2154,16 +2160,19 @@ def refuse_files(source_id: str, tables: Collection[str]) -> bool:
 
 
 def refuse_read_of(source: Any) -> None:
-    """:func:`refuse_files` of the table ``source`` names, just before a read of it through an
-    engine's attach made past the engine's terminals. Asks nothing of a source that is not a
+    """:func:`refuse_files` of the table ``source`` names, for a read of it through an engine's
+    attach made past the engine's terminals: just before it, and again before its rows are handed
+    on (``ConnectorReplica._refuse_read_of``). Asks nothing of a source that is not a
     files source."""
     if _source_type(source) == "files" and not refuse_files(source.id, {source.table_name}):
         raise _not_asked(source.id)
 
 
 def _not_asked(source_id: str) -> ServerLifecycleError:
-    """The server stopped between its start and the read: with none, no file was asked of."""
-    return ServerLifecycleError(f"the connector server for {source_id!r} stopped before the read")
+    """The server stopped since it was started for the read: with none, no file is asked of."""
+    return ServerLifecycleError(
+        f"the connector server for {source_id!r} stopped as its table was read"
+    )
 
 
 def await_serving(source_id: str, source_type: str, timeout: float) -> None:
