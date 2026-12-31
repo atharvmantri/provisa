@@ -321,6 +321,8 @@ def lent_columns(plan: Any, tree: Any, state: Any) -> list[tuple[int, Any]]:
         statement = engine.bound(none, plan.exec_params or [])
         if not engine.lends(statement):
             raise Pythons("the engine lends its reads no connection")
+        if engine.names_its_databases(statement):
+            raise Pythons("it may call what the engine's database defines")
         stream = engine.execute_engine_lent(statement, authorization=authorization)
         try:
             columns = stream.libpq_columns

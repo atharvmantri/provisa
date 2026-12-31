@@ -1293,6 +1293,11 @@ class EngineBackend:
         del state, statement
         return False
 
+    def names_its_databases(self, state: Any, statement: BoundStatement) -> bool:
+        """REQ-2404: whether ``statement`` (one :meth:`lends`) may call what the engine's database
+        defines under a name of the engine's own, so is lent no connection. Waits for the engine."""
+        raise NotImplementedError(f"engine {self.engine.name!r} lends no connection")
+
     def lent_read(self, state: Any, statement: BoundStatement) -> Any:
         """REQ-2404: ``statement`` (one :meth:`lends`) as a ``DirectResultStream``."""
         raise NotImplementedError(f"engine {self.engine.name!r} lends no connection")

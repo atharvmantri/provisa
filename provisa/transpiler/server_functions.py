@@ -33,7 +33,7 @@ Of the product this module imports the names of nodes and PostgreSQL's catalog, 
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 
 import sqlglot.expressions as exp
 
@@ -607,6 +607,25 @@ def postgres_defines(tree: exp.Expr) -> bool:  # REQ-2404
         elif isinstance(node, exp.Func) and not _postgres_names_call(node):
             return False
     return _reads_only_columns(tree)
+
+
+#: The extensions Provisa creates that give a function a name PostgreSQL ships too, of types that
+#: are the extension's (``sum`` of a vector).
+OWN_EXTENSIONS = ("fuzzystrmatch", "pg_duckdb", "vector")
+
+
+def may_be_the_databases(tree: exp.Expr, own: Collection[str | None]) -> bool:  # REQ-2404
+    """Whether a call of ``tree``, all of whose names :func:`postgres_defines`, may be the
+    database's: PostgreSQL calls the function whose argument types fit best, so a database's
+    ``lower(integer)`` answers ``lower(1)``. ``own``: the names of the functions the database
+    defines, None for an operator, whose name the tree does not always say."""
+    if None in own:
+        return True
+    shares = not postgres_functions().isdisjoint(name for name in own if name is not None)
+    return any(
+        pg_call_name(call) in own or (shares and type(call) in _WRITTEN_AS_POSTGRES_OWN)
+        for call in tree.find_all(exp.Func)
+    )
 
 
 def acts_on_its_server(tree: exp.Expr, defines: Callable[[exp.Expr], bool]) -> bool:  # REQ-2404

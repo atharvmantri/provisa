@@ -8031,7 +8031,12 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
             await ensure_engine_awake(state)  # REQ-1448
         await prepare_engine_residency(state, plan)  # REQ-1661/REQ-1865
         statement = engine_statement(plan, engine)
-        if plan.tier_caps is None and not plan.session_hints and engine.lends(statement):
+        if (
+            plan.tier_caps is None
+            and not plan.session_hints
+            and engine.lends(statement)
+            and not await asyncio.to_thread(engine.names_its_databases, statement)
+        ):
             return await _lent_plan_rows(plan, state, statement)
         permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
         try:

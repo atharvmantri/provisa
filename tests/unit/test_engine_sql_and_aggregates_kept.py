@@ -20,6 +20,7 @@ is always Python's (tests/unit/test_http_graphql_adapter.py)."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import importlib.util
 import json
@@ -66,6 +67,7 @@ from provisa.transpiler.server_functions import (
     _WRITTEN_AS_POSTGRES_OWN,
     READS_THE_SERVER,
     acts_on_its_server,
+    may_be_the_databases,
     postgres_defines,
     postgres_functions,
 )
@@ -137,8 +139,6 @@ BEGIN PERFORM pg_try_advisory_lock(k); RETURN 1; END $$;
 CREATE FUNCTION public.makes_table(k bigint) RETURNS integer LANGUAGE plpgsql VOLATILE AS $$
 BEGIN EXECUTE format('CREATE TEMP TABLE IF NOT EXISTS made_%s (a integer)', k); RETURN 1; END $$;
 CREATE FUNCTION public.hex(k integer) RETURNS integer LANGUAGE sql VOLATILE AS
-    $$ SELECT public.takes_lock(k) $$;
-CREATE FUNCTION public.lower(k integer) RETURNS integer LANGUAGE sql VOLATILE AS
     $$ SELECT public.takes_lock(k) $$;
 CREATE FUNCTION public.locks_row(r record) RETURNS integer LANGUAGE plpgsql VOLATILE AS
     $$ BEGIN RETURN public.takes_lock(r.a); END $$;
@@ -585,7 +585,10 @@ def test_an_engine_that_cannot_say_how_columns_are_read_fails_no_request(monkeyp
         raise TimeoutError("no connection in time")
 
     engine = SimpleNamespace(
-        bound=lambda tree, values: tree, lends=lambda statement: True, execute_engine_lent=fails
+        bound=lambda tree, values: tree,
+        lends=lambda statement: True,
+        names_its_databases=lambda statement: False,
+        execute_engine_lent=fails,
     )
     plan = stand_in_plan(route=Route.ENGINE, exec_params=[])
     tree = sqlglot.parse_one("SELECT 1 AS a", read="postgres")
@@ -778,6 +781,9 @@ _OWN_SPELLINGS = [
     "SELECT takes_lock({key}) AS v LIMIT 1",
     "SELECT hex({key}) AS v LIMIT 1",
     "SELECT public.lower({key}) AS v LIMIT 1",
+    # PostgreSQL ships a lower(), of text: of a number, it is the database's own.
+    "SELECT lower({key}) AS v LIMIT 1",
+    "SELECT max(lower({key})) AS v FROM sales.trips",
     "SELECT max(CAST({key} AS public.locking)) AS v",
     "SELECT CAST({key} AS locking) AS v LIMIT 1",
     "SELECT (x).locks_row AS v FROM (SELECT {key} AS a) x LIMIT 1",
@@ -785,6 +791,32 @@ _OWN_SPELLINGS = [
     "WITH x AS (SELECT {key} AS a) SELECT max(x.locks_row) AS v FROM x",
     "SELECT v FROM public.takes_lock({key}) AS f(v) LIMIT 1",
 ]
+
+
+#: What the database defines under a name PostgreSQL ships, for one test at a time: while it does,
+#: no read that may call it is kept.
+_OWN_LOWER = (
+    "CREATE FUNCTION public.lower(k integer) RETURNS integer LANGUAGE sql VOLATILE AS "
+    "$$ SELECT public.takes_lock(k) $$",
+    "DROP FUNCTION public.lower(integer)",
+)
+_OWN_OPERATOR = (
+    "CREATE FUNCTION public.adds(a text, k integer) RETURNS integer LANGUAGE sql VOLATILE AS "
+    "$$ SELECT public.takes_lock(k) $$; "
+    "CREATE OPERATOR public.+ (FUNCTION = public.adds, LEFTARG = text, RIGHTARG = integer)",
+    "DROP FUNCTION public.adds CASCADE",
+)
+
+
+@contextlib.contextmanager
+def _defined(on: Any, postgres: Any, made: tuple[str, str]) -> Iterator[None]:
+    create, drop = made
+    with psycopg.connect(postgres.dsn(on.boot.database), autocommit=True) as conn:
+        conn.execute(create.encode())
+        try:
+            yield
+        finally:
+            conn.execute(drop.encode())
 
 
 def _nothing_left(on: Any, postgres: Any, key: int) -> None:
@@ -820,11 +852,44 @@ def test_what_a_databases_own_function_does_ends_with_its_request(on, postgres, 
 def test_a_databases_own_function_is_told_however_it_is_called(on, postgres, number, form):
     key = 9500 + number
     sql = form.format(key=key)
-    pythons = _ask(on.boot, sql, **_PYTHONS)
-    print(on.engine, sql, pythons.status, pythons.body[:200])
-    for _ in range(6):
-        assert _ask(on.boot, sql) == pythons
-    _nothing_left(on, postgres, key)
+    with _defined(on, postgres, _OWN_LOWER):
+        pythons = _ask(on.boot, sql, **_PYTHONS)
+        print(on.engine, sql, pythons.status, pythons.body[:200])
+        for _ in range(6):
+            assert _ask(on.boot, sql) == pythons
+        _nothing_left(on, postgres, key)
+
+
+def test_a_databases_own_operator_is_told(on, postgres):
+    """Written with no schema, as PostgreSQL's of that name are."""
+    key = 9590
+    sql = f"SELECT CAST('a' AS text) + {key} AS v LIMIT 1"
+    with _defined(on, postgres, _OWN_OPERATOR):
+        pythons = _ask(on.boot, sql, **_PYTHONS)
+        assert (pythons.status == 200) == (on.engine == "pg"), pythons
+        for _ in range(6):
+            assert _ask(on.boot, sql) == pythons
+        _nothing_left(on, postgres, key)
+
+
+@pytest.mark.parametrize(
+    "sql, own, may",
+    [
+        ("SELECT lower(1)", {"lower"}, True),
+        ("SELECT max(lower(a)) FROM t", {"lower", "own"}, True),
+        ("SELECT max(lower(a)) FROM t", {"own", "upper"}, False),
+        ("SELECT count(*) FROM t WHERE a = 1", {"lower"}, False),
+        # What a node writes is not always the name it has.
+        ("SELECT a ->> 'b' FROM t", {"lower"}, True),
+        ("SELECT a ->> 'b' FROM t", {"own"}, False),
+        ("SELECT a + 1 FROM t", {None}, True),
+        ("SELECT a + 1 FROM t", set(), False),
+    ],
+)
+def test_a_name_postgres_ships_may_be_the_databases_too(sql, own, may):
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert postgres_defines(tree)
+    assert may_be_the_databases(tree, own) is may
 
 
 @pytest.mark.parametrize(

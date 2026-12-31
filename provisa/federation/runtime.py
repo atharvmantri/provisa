@@ -456,6 +456,12 @@ class EngineRuntime:  # REQ-825, REQ-840
         (:meth:`execute_engine_lent`)."""
         return self._backend.lends(self._state, statement)
 
+    def names_its_databases(self, statement: "BoundStatement") -> bool:
+        """REQ-2404: whether ``statement``, one the engine :meth:`lends`, may call a function or an
+        operator its database defines under a name of the engine's own, which has it read as any
+        other. Waits for the engine: never called on the event loop."""
+        return self._backend.names_its_databases(self._state, statement)
+
     def execute_engine_lent(
         self,
         statement: "BoundStatement",

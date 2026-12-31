@@ -91,7 +91,11 @@ from provisa.federation.psycopg2_reads import read_as_held
 from provisa.federation.replica_decimals import resized, sizes_checked
 from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 from provisa.transpiler.metadata_server_forms import RAISE_FUNCTIONS_SQL, SERVER_FORM_RAISE
-from provisa.transpiler.server_functions import acts_on_its_server, postgres_defines
+from provisa.transpiler.server_functions import (
+    acts_on_its_server,
+    may_be_the_databases,
+    postgres_defines,
+)
 from provisa.transpiler.bind_style import PYFORMAT, Statement, factored_select
 from provisa.transpiler.transpile import Lowered, written
 
@@ -2534,6 +2538,12 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         with self._dbx_lock:
             lowered = statement.text.lower()
             return not any(name.lower() in lowered for name in self._dbx_relations)
+
+    def names_its_databases(self, statement: BoundStatement) -> bool:
+        """Whether one of the calls of ``statement`` (one :meth:`lends`) may be of a function or an
+        operator the database defines under a name PostgreSQL ships. Asked of the database for each
+        statement: only it says which it has, now."""
+        return may_be_the_databases(_lowered_tree(statement), self.lent_pool().own_names())
 
     def lent_read(self, statement: BoundStatement) -> DirectResultStream:
         """``statement`` (one :meth:`lends`) read as a direct PostgreSQL source's read is

@@ -111,6 +111,10 @@ class PgBackend(NativeEngineBackend):
         as a direct PostgreSQL read is (``PgFederationRuntime.lends``)."""
         return self._runtime_for(state).lends(statement)
 
+    def names_its_databases(self, state: Any, statement: BoundStatement) -> bool:
+        """REQ-2404: ``PgFederationRuntime.names_its_databases``."""
+        return self._runtime_for(state).names_its_databases(statement)
+
     def defines(self, state: Any, tree: exp.Expr) -> bool:
         """REQ-2404: whether PostgreSQL, Provisa or an extension it creates defines all ``tree``
         calls."""
