@@ -369,6 +369,29 @@ def test_an_answer_half_read_gives_its_connection_back_and_records_what_was_give
     assert running == 0
 
 
+@pytest.mark.parametrize("on", ["engine"], indirect=True)
+def test_an_index_built_on_one_table_s_copy_ends_the_kept_reads_of_that_table_alone(server):
+    """The engine's reads are stated by the indexes of the copies they read, which a worker reads
+    after they are built (``source_indexes.read_copies``)."""
+    people = "MATCH (p:People) RETURN p.id AS id, p.age AS age ORDER BY id"
+    with Client(server, "org_admin", (5, 4)) as client:
+        _keep(server, False)
+        pythons = {query: _whole(client, query, {}) for query in (_MANY, people)}
+        for query in pythons:
+            _made_kept(server, client, query)
+        with _connect(server) as sock:
+            body = json.dumps({"table": "people"}).encode()
+            changed = _send(sock, "PUT", "/test/index", body, {})
+        assert (changed.status, json.loads(changed.body)) == (200, 1)
+        assert _whole(client, _MANY, {}) == pythons[_MANY]
+        assert _keep(server, True) == 1, _state(server)["why"]
+        assert _whole(client, people, {}) == pythons[people]
+        assert _keep(server, True) == 0
+        _made_kept(server, client, people)
+        assert _whole(client, people, {}) == pythons[people]
+        assert _keep(server, False) == 1
+
+
 _NODES = "MATCH (m:Many) RETURN m ORDER BY m.id"
 
 

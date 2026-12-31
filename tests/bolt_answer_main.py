@@ -18,6 +18,7 @@ import collections
 import logging
 from typing import Any
 
+from sqlalchemy import select
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
@@ -111,6 +112,33 @@ async def _bolt(request: Request) -> JSONResponse:
     return JSONResponse(counts)
 
 
+async def _index_unbuilt(request: Request) -> JSONResponse:
+    """The index built on the engine's copy of ``{"table": name}`` is recorded as still to build,
+    as a landing of the table records it, and this worker reads the record, as its watcher does.
+    How many indexes were recorded as built before."""
+    from provisa.api.app import state
+    from provisa.auth.wiring import resolve_default_org_id
+    from provisa.core import source_indexes
+    from provisa.core.request_context import current_org
+    from provisa.federation import replica_state
+
+    current_org.set(resolve_default_org_id(state.config))
+    key = replica_state.replica_key("fares-pg", "public", (await request.json())["table"])
+    table, row = replica_state._index_row(key)
+    built: list[str] = []
+
+    def unbuilt(held: dict[str, Any]) -> None:
+        built.extend(held["built"])
+        held["built"] = []
+
+    async with state._active_runtime().tenant_db.acquire() as conn:
+        held = (await conn.execute_core(select(table.c.index_state).where(row))).scalar_one()
+        assert await replica_state.settle_index_state(conn, key, held["for"], unbuilt)
+    await source_indexes.read_copies(state)
+    return JSONResponse(len(built))
+
+
 # Beside the routes of the app it adds to: that app answers every path of a test's own.
 kept_reads_main._OWN.routes.append(Route("/test/bolt", _bolt, methods=["PUT"]))
+kept_reads_main._OWN.routes.append(Route("/test/index", _index_unbuilt, methods=["PUT"]))
 app = kept_reads_main.app
