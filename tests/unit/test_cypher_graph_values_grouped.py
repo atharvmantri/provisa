@@ -308,13 +308,36 @@ def test_a_relationship_met_from_both_ends_is_one_group(ask, start, kinds):
         for b in bs or ([None] if "OPTIONAL" in start else [])
     )
     got = ask(_people_map(kinds), f"{start}-[r:KNOWS]-(b:People) RETURN r, count(*) AS n")
+    carried = ask(
+        _people_map(kinds),
+        f"{start}-[r:KNOWS]-(b:People) WITH r, count(*) AS n RETURN r, type(r), n",
+    )
+    assert Counter((_plain(r), n) for r, _, n in carried) == Counter((_plain(r), n) for r, n in got)
+    assert {(r is None, kind) for r, kind, _ in carried} == {
+        (k is None, k and "KNOWS") for k in met
+    }
     assert len(got) == len(met)
     assert {None if r is None else tuple(sorted(_plain(r)[1:3])): n for r, n in got} == met
+
+
+@pytest.mark.parametrize(
+    "rest", ["RETURN n, collect(x) AS xs", "WITH n, collect(x) AS xs RETURN n, xs"]
+)
+@pytest.mark.parametrize("match", ["MATCH (n)", "MATCH (n:Papers|Venues)"])
+def test_a_node_of_several_labels_is_grouped_by(ask, match, rest):
+    nodes = [("Shop:Papers", p) for p in PAPER_IDS] + [("Shop:Venues", v) for v in NAMES]
+    if match == "MATCH (n)":
+        nodes += [("Shop:Mv", row[0]) for row in ROWS[3]]
+    got = ask(_label_map(("a",)), f"{match} UNWIND [1, 2] AS x {rest}")
+    assert Counter((n.label, n.properties["id"], tuple(sorted(_plain(xs)))) for n, xs in got) == (
+        Counter((*node, (1, 2)) for node in nodes)
+    )
 
 
 def test_a_constant_beside_an_aggregate_of_no_rows_answers_no_group(ask):
     """A constant is a grouping key: no rows are no groups, where an aggregate alone answers one."""
     empty = f"{TYPED} WHERE p.id > 99"
     assert ask(_label_map(("f",)), f"{empty} RETURN count(*) AS n, 1 AS one") == []
+    assert ask(_label_map(("f",)), f"{empty} RETURN count(*) AS n, -1 AS neg") == []
     assert ask(_label_map(("f",)), f"{empty} RETURN true AS bool, count(*) AS n") == []
     assert ask(_label_map(("f",)), f"{empty} RETURN count(*) AS n") == [(0,)]

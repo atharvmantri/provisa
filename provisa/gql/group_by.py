@@ -53,12 +53,19 @@ def _columns_read(value: exp.Expression) -> list[exp.Expression]:  # pyright: ig
     return list(dict.fromkeys(c.copy() for c in value.find_all(exp.Column)))
 
 
+def _is_literal(key: exp.Expression) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Whether ``key`` is written as a constant: 1, -1, 'x', true, null."""
+    while isinstance(key, (exp.Paren, exp.Neg)):
+        key = key.this
+    return isinstance(key, (exp.Literal, exp.Boolean, exp.Null))
+
+
 def _grouping(keys: list[exp.Expression]) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """``keys`` as a GROUP BY names them, each once. A literal tells no two rows apart, and in a
     GROUP BY an engine reads a number as a position of the select list and PostgreSQL refuses any
     other: it is left out, and where nothing else is left the rows are one group, or none where
     there are no rows, by a constant that is an expression."""
-    told = [k for k in keys if not isinstance(k, (exp.Literal, exp.Boolean, exp.Null))]
+    told = [k for k in keys if not _is_literal(k)]
     return list(dict.fromkeys(told)) or [exp.cast(exp.Literal.number(1), "INT")]
 
 
@@ -128,6 +135,13 @@ class GroupByMixin:  # REQ-653
         if held is not None and isinstance(held[1], NodeMapping) and not self._is_term(expr):
             # A node's row: the columns the statement reads of it, each one the role may read.
             return [*self._row_columns(*held)]
+        if (
+            isinstance(expr, Variable)
+            and held is not None
+            and held[1] is None
+            and expr.name in getattr(self, "_union_columns", {})
+        ):
+            return [*self._union_row_columns(expr.name)]
         return [self._group_by_expr_for_item(expr)]
 
     def _build_group_by(self, return_clause: ReturnClause) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__  # REQ-347
@@ -178,6 +192,9 @@ class GroupByMixin:  # REQ-653
         raise NotImplementedError
 
     def _row_columns(self, held_in: str, nm: NodeMapping) -> list[exp.Column]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        raise NotImplementedError
+
+    def _union_row_columns(self, name: str) -> list[exp.Column]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         raise NotImplementedError
 
     def _carried_columns(self, items: list[ReturnItem]) -> dict[str, list[str]]:

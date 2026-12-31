@@ -3331,10 +3331,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # Matched either way, one relationship is met from both its ends, whose columns then differ:
         # its value alone is the same (graph_rewriter._grouped_below_json compares it).
         via = self._rel_var_via.get(name)
-        kind = self._rel_var_type_exprs.get(name)
+        kind = self._temporal_context().relationship_type(name)
+        assert kind is not None  # a pattern of named types binds it
         of_value = [c for c in _columns_read(value) if isinstance(c, exp.Column)]
         read = [] if via is None else [c for c in of_value if c.table == via[0]]
-        return [value, *read, *([] if kind is None else _columns_read(kind))]
+        return [value, *read, kind]
 
     def _is_graph_element(self, name: str) -> bool:
         """Whether ``name`` is a node, relationship or path of the query."""
@@ -3420,6 +3421,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         """A node's row as the columns a grouping names: PostgreSQL groups by no row's star."""
         return [exp.column(c, table=held_in, quoted=True) for c in self._node_columns(nm)]
 
+    def _union_row_columns(self, name: str) -> list[exp.Column]:
+        """The row of the node ``name`` of a union of labels as the columns a grouping names."""
+        held_in = self._var_table[name][0]
+        return [exp.column(c, table=held_in, quoted=True) for c in self._union_columns[name]]
+
     def _build_with_select_items(self, items: list[ReturnItem]) -> list[exp.Expr]:
         exprs: list[exp.Expr] = []
         split = self._carried_columns(items)
@@ -3500,6 +3506,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 held_in, meta = self._var_table[expr_text]
                 if expr_text in self._union_columns:
                     # A node of a union of labels goes on as its union's columns, read by name.
+                    if grouped:
+                        exprs.extend(self._union_row_columns(expr_text))
+                        continue
                     exprs.append(exp.Column(this=exp.Star(), table=exp.Identifier(this=held_in)))
                     continue
                 if expr_text in self._cte_sources and meta is None:

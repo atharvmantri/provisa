@@ -196,6 +196,16 @@ def test_every_kind_of_value_is_returned_beside_a_collect(instance):
         assert (row["bool"], row["date"]) == (True, "2026-01-02")
 
 
+def test_a_relationship_of_no_type_is_returned_beside_a_count(instance):
+    """A hop of no type holds its relationship as one JSON value, grouped by as that."""
+    match = "MATCH (i:Inquiries)-[r]->(p:Pets) RETURN"
+    rows = _read(instance, f"{match} r, count(*) AS n").to_pylist()
+    ends = [(rel["start"], rel["end"]) for rel in (json.loads(row["r"]) for row in rows)]
+    assert ends and len(set(ends)) == len(ends)
+    (total,) = _read(instance, f"{match} count(*) AS n").to_pylist()
+    assert sum(row["n"] for row in rows) == total["n"]
+
+
 def test_a_node_is_the_json_the_page_shows(instance):
     table = _read(instance, "MATCH (p:PetStore:Pets) WHERE p.id = 1 RETURN p")
     assert json.loads(table["p"][0].as_py()) == json.loads(_block(_ARROW, "json"))
