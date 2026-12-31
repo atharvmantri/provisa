@@ -437,6 +437,21 @@ def _emulated(node: exp.Expr, subtype: str) -> exp.Expr | None:
     return None
 
 
+def _keeps_a_row_by(node: exp.Expr) -> bool:
+    """Whether a row is kept only where ``node`` finds its value, so that not found and not known are
+    one. ClickHouse says "not found" of a value missing among a query's rows where one is NULL, for
+    which PostgreSQL says NULL: a NOT IN would keep the row."""
+    if not isinstance(node, exp.In):
+        if not (isinstance(node, exp.EQ) and isinstance(node.expression, exp.Any)):
+            return False
+    at = node
+    while isinstance(at.parent, (exp.And, exp.Or, exp.Paren)):
+        at = at.parent
+    return isinstance(at.parent, (exp.Where, exp.Having)) or (
+        isinstance(at.parent, exp.Join) and at.arg_key == "on"
+    )
+
+
 def _resolve_one(node: exp.Expr, marker: exp.Expr, subtype: str, dialect: str) -> exp.Expr:
     sub = SUBTYPES[subtype]
     form = sub.native.get(dialect)
@@ -448,7 +463,9 @@ def _resolve_one(node: exp.Expr, marker: exp.Expr, subtype: str, dialect: str) -
         written = _emulated(node, subtype)
         if written is not None:
             return written
-    elif marker.expressions[2:]:  # held alike (:data:`_ALIKE`)
+    elif marker.expressions[2:] and (  # held alike (:data:`_ALIKE`)
+        dialect != "clickhouse" or not _is_among(node) or _keeps_a_row_by(node)
+    ):
         _each_operand(node, lambda value: value)
         return node
     raise SubtypeOperationRefused(subtype, _operation(node), dialect)

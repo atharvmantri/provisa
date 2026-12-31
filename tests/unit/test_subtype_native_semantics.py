@@ -254,11 +254,45 @@ def test_the_physical_rewrite_marks_a_registered_subtype_column():
     ctx = build_context(si)
     # xml has its base's semantics: nothing to mark for it.
     assert ctx.subtype_columns == {("public", "hosts"): {"ip": "inet"}}
+    # Every column by its stored name: which relation an unqualified name is of.
+    assert ctx.registered_columns == {("public", "hosts"): {"id", "ip", "doc"}}
     physical = rewrite_semantic_to_catalog_physical(
         'SELECT "h"."id" FROM "public"."hosts" AS "h" WHERE "h"."ip" = \'10.0.0.1\' ORDER BY "h"."ip"',
         ctx,
     )
     assert physical.lower().count("provisa_subtype(") == 2
+
+
+def test_tables_of_one_schema_and_name_with_other_columns_are_known_by_neither():
+    from provisa.compiler.context import _registered_columns
+    from provisa.compiler.schema_gen import SchemaInput
+
+    def registered(at: int, source: str, *names: str) -> dict:
+        columns = [{"column_name": name, "visible_to": ["admin"]} for name in names]
+        columns.append({"column_name": "since", "native_filter_type": "query_param"})
+        return {
+            "id": at,
+            "source_id": source,
+            "schema_name": "Public",
+            "table_name": "Hosts",
+            "columns": columns,
+        }
+
+    def known(*tables: dict):
+        role = {"id": "admin", "capabilities": [], "domain_access": ["*"]}
+        si = SchemaInput(
+            tables=list(tables),
+            relationships=[],
+            column_types={},
+            naming_rules=[],
+            role=role,
+            domains=[],
+        )
+        return _registered_columns(si, {})
+
+    one = registered(1, "pg", "Id", "ip")
+    assert known(one, registered(2, "my", "id", "IP")) == {("public", "hosts"): {"id", "ip"}}
+    assert known(one, registered(2, "my", "id")) == {}
 
 
 # --- a subtyped column lands in its own form, or as its text (REQ-2337: landing is total) ----

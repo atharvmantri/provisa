@@ -1229,29 +1229,27 @@ class _Addresses(_ResultReads):
             return
         subtype = types.pop() if len(types) == 1 else "inet"
         assert subtype is not None
-        alike = self._alike(node, [*single, *among], ruled)
+        alike = self._alike(node, [*single, *among])
         for value, found in zip(single, of_single):
             if sought or found not in (None, _UNTOLD):
                 self._use(value, value, subtype, alike)
         for values in among:
             self._pick(values, subtype)
 
-    def _alike(self, node: exp.Expr, values: list[exp.Expr], ruled: bool) -> bool:
+    def _alike(self, node: exp.Expr, values: list[exp.Expr]) -> bool:
         """Whether ``node`` tests two columns for being equal whose texts are where they are."""
         equal = (exp.EQ, exp.NEQ, exp.NullSafeEQ, exp.NullSafeNEQ, exp.In)
         if not isinstance(node, equal) or len(values) != 2:
             return False
         one, other = map(self._outputs_of, values)
-        return one is not None and other is not None and self._one_text(one, other, ruled)
+        return one is not None and other is not None and self._one_text(one, other)
 
-    def _one_text(self, one: list[_Output], other: list[_Output], ruled: bool) -> bool:
-        """Whether two columns of addresses are equal where their texts are: of one type, each held
-        in PostgreSQL's canonical text (REQ-2171). Of a rule, one registered column with itself: a
-        landing writes a host's mask or leaves it out by its source."""
-        first, second = self._stored(one), self._stored(other)
-        if first is None or second is None or one[0].subtype != other[0].subtype:
-            return False
-        return first == second or not ruled
+    def _one_text(self, one: list[_Output], other: list[_Output]) -> bool:
+        """Whether two columns are equal where their texts are: each is one registered column, handed
+        on unchanged. Not two of one type: a landing writes a host's mask or leaves it out by its
+        source, so one address may have two texts."""
+        first = self._stored(one)
+        return first is not None and first == self._stored(other)
 
     def _sort(self, ordered: exp.Ordered, ruled: bool) -> None:
         key = ordered.this
@@ -1294,7 +1292,7 @@ class _Addresses(_ResultReads):
         for one, other in pairs:
             if not any(o is not None and o.subtype for o in (one, other)):
                 continue
-            if one is None or other is None or not self._one_text([one], [other], True):
+            if one is None or other is None or not self._one_text([one], [other]):
                 raise _untold(node)
 
     def _joined_by_name(self, join: exp.Join) -> list[tuple[_Output | None, _Output | None]]:

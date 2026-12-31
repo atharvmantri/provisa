@@ -226,6 +226,22 @@ _PLAIN = [
 ]  # fmt: skip
 
 
+def test_the_save_reads_a_stored_name_in_any_letter_case(monkeypatch):
+    """A stored name is read in any letter case, as where the rule is applied."""
+    rule = (
+        "id NOT IN (SELECT t.id FROM s.trips t JOIN (SELECT id, ip AS b FROM s.trips) x"
+        " ON x.id = t.id WHERE EXISTS (SELECT 1 FROM s.zones z WHERE x.b > z.name))"
+    )
+    assert "an inet or a cidr" in (_saved(monkeypatch, rule, _NAMED, rules._ADDRESS_FACTS) or "")
+    tables = rules._state(monkeypatch, rule, _TRIPS).tables
+    column = next(c for c in tables[0]["columns"] if c["column_name"] == "ip")
+    column |= {"column_name": "Ip", "subtype": "inet"}
+    refused = validate_rls_predicate(
+        "NULLIF(ip, '9.0.0.1/32') IS NOT NULL", tables[:1], tables, naming=PLAIN_NAMING
+    )
+    assert refused is not None and "an inet or a cidr" in refused
+
+
 @pytest.mark.parametrize("rule", [*_HANDED_ON, *_EXTREME, *(r for r, _ in _PLAIN)])
 def test_the_save_takes_what_is_told(monkeypatch, rule):
     assert _saved(monkeypatch, rule, _NAMED, rules._ADDRESS_FACTS) is None
@@ -318,12 +334,46 @@ async def test_a_delete_takes_only_the_rows_the_rule_keeps(monkeypatch, rule):
         assert con.execute("SELECT id FROM s.trips").fetchall() == [(2,)]
 
 
-#: A client's statement: two columns of one type are equal where their canonical texts are.
+_NOT_AMONG = [
+    "ip NOT IN (SELECT ip FROM s.trips WHERE id <> 2)",
+    "NOT (id = 1 OR ip IN (SELECT ip FROM s.trips WHERE id <> 2))",
+    "ip <> ALL(SELECT ip FROM s.trips WHERE id <> 2)",
+    f"id IN (SELECT x.a FROM {_X} WHERE x.b NOT IN (SELECT ip FROM s.trips WHERE id <> 2))",
+    "(ip IN (SELECT ip FROM s.trips WHERE id <> 2)) IS NOT NULL AND id = 2",
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", _NOT_AMONG)
+async def test_an_address_not_found_beside_a_null_is_not_known_to_be_missing(monkeypatch, rule):
+    """ClickHouse says it is missing, and would keep the row."""
+    physical = await _physical(monkeypatch, rule)
+    assert rules._duckdb(physical.copy(), _DUCKDB_NAMED) == []
+    with pytest.raises(SubtypeOperationRefused):
+        source._written(physical.copy(), "clickhouse")
+    for dialect in ("trino", "snowflake"):
+        assert source._written(physical.copy(), dialect)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "ip IN (SELECT t.ip FROM s.trips t WHERE t.id = trips.id AND t.id = 1)",
+        f"id IN (SELECT x.a FROM {_X} WHERE x.b IN (SELECT t.ip FROM s.trips t"
+        " WHERE t.id = x.a AND x.a = 1))",
+    ],
+)
+async def test_an_address_is_sought_among_the_rows_of_its_own_row(monkeypatch, rule):
+    physical = await _physical(monkeypatch, rule)
+    assert rules._duckdb(physical, _DUCKDB_NAMED) == [1]
+
+
+#: A client's statement: one registered column is equal to itself where their texts are.
 _CLIENT = [
     "SELECT t.id FROM s.trips t JOIN s.trips u ON t.ip = u.ip ORDER BY 1",
     "SELECT x.id FROM (SELECT id, ip FROM s.trips) x JOIN (SELECT id, ip FROM s.trips) y"
     " ON x.ip = y.ip ORDER BY 1",
-    "SELECT t.id FROM s.trips t JOIN s.zones z ON t.ip = z.ip ORDER BY 1",
     "SELECT id FROM s.trips WHERE ip IN (SELECT ip FROM s.trips) ORDER BY id",
     "SELECT id FROM s.trips WHERE ip = ANY(SELECT ip FROM s.trips) ORDER BY id",
     "SELECT t.id FROM s.trips t JOIN s.trips u USING (ip) ORDER BY 1",
@@ -332,19 +382,30 @@ _CLIENT = [
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("sql", _CLIENT)
-async def test_a_client_matches_addresses_by_their_canonical_text(monkeypatch, sql):
-    facts = {"subtype_columns": {("s", "trips"): {"ip": "inet"}, ("s", "zones"): {"ip": "inet"}}}
-    physical = await _physical(monkeypatch, "id > 0", _NETS, facts, sql)
-    ddl = "CREATE TABLE s.zones(id INT, ip VARCHAR);INSERT INTO s.zones SELECT id, ip FROM s.trips;"
-    assert rules._duckdb(physical.copy(), _DUCKDB + ddl) == [1, 2]
-    clickhouse = [
-        *_CLICKHOUSE,
-        "CREATE TABLE s.zones(id Int32, ip Nullable(String)) ENGINE = Memory",
-        "INSERT INTO s.zones SELECT id, ip FROM s.trips",
-    ]
-    assert rules._clickhouse(physical.copy(), clickhouse) == [1, 2]
+async def test_a_client_matches_a_column_of_addresses_with_itself(monkeypatch, sql):
+    physical = await _physical(monkeypatch, "id > 0", sql=sql)
+    assert rules._duckdb(physical.copy(), _DUCKDB) == [1, 2]
+    assert rules._clickhouse(physical.copy(), _CLICKHOUSE) == [1, 2]
     for dialect in ("trino", "snowflake"):
         assert source._written(physical.copy(), dialect)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT t.id FROM s.trips t JOIN s.zones z ON t.ip = z.ip ORDER BY 1",
+        "SELECT id FROM s.trips WHERE ip IN (SELECT ip FROM s.zones) ORDER BY id",
+    ],
+)
+async def test_a_client_matches_two_columns_of_addresses_by_the_address(monkeypatch, sql):
+    """'10.0.0.1' of one source is '10.0.0.1/32' of the other."""
+    facts = {"subtype_columns": {("s", "trips"): {"ip": "inet"}, ("s", "zones"): {"ip": "inet"}}}
+    physical = await _physical(monkeypatch, "id > 0", _NETS, facts, sql)
+    assert rules._duckdb(physical.copy(), _DUCKDB_NETS) == [2]
+    for dialect in _OTHERS:
+        with pytest.raises(SubtypeOperationRefused):
+            source._written(physical.copy(), dialect)
 
 
 @pytest.mark.asyncio

@@ -230,11 +230,13 @@ def _table_from_row(row: Mapping[str, Any]) -> _Table:
         published=_published(cols),
         parameters=tuple(c["column_name"] for c in cols if c.get("native_filter_type")),
         computed=_computed(row, stored),
-        # A row with no subtype of its own (an action's response) is of its base type.
-        subtypes={
-            c["column_name"]: c.get("subtype") for c in cols if not c.get("native_filter_type")
-        },
     )
+
+
+def _subtypes(held: list[dict]) -> dict[str, str | None]:
+    """Each column of ``held`` with its subtype; None for one of its base type, which an action's
+    response always is."""
+    return {c["column_name"]: c.get("subtype") for c in held}
 
 
 def _published(cols: list[dict]) -> dict[str, str]:
@@ -275,6 +277,7 @@ class _Registry:
     table_map: dict[str, int]
     domain_names: frozenset[str]
     tables: dict[int, _Table]
+    outside: Container[tuple[int, str]]  # RuleNaming.columns_outside_relation
 
     @classmethod
     def of(
@@ -286,17 +289,15 @@ class _Registry:
         named = [_named(row, source_catalogs, naming) for row in registry]
         table_map, domain_names = rule_table_names(named, registry)
         outside = naming.columns_outside_relation
-        tables = {
-            row["id"]: replace(
+        tables = {}
+        for row in registry:
+            held = columns_held(row["id"], row.get("columns") or [], outside)
+            tables[row["id"]] = replace(
                 _table_from_row(row),
-                held=tuple(
-                    c["column_name"]
-                    for c in columns_held(row["id"], row.get("columns") or [], outside)
-                ),
+                held=tuple(c["column_name"] for c in held),
+                subtypes=_subtypes(held),
             )
-            for row in registry
-        }
-        return cls(table_map, domain_names, tables)
+        return cls(table_map, domain_names, tables, outside)
 
     def named(self, ref: exp.Table) -> tuple[set[int], tuple[str, str] | None]:
         return rule_table_named(ref, self.table_map, self.domain_names)
@@ -311,12 +312,13 @@ class _Registry:
         ``_own_rule``). An action's response contract (REQ-1679) is no registered table: the
         map gives it no name, and it goes by the names its apply gives it, of the action's name
         (``rls.action_relation_names``)."""
-        held = (
-            frozenset(action_relation_names(row["table_name"]))
-            if of_action
-            else names_held(self.table_map, row["id"])
-        )
-        return replace(_table_from_row(row), said=held)
+        columns = row.get("columns") or []
+        if of_action:
+            said = frozenset(action_relation_names(row["table_name"]))
+        else:
+            said = names_held(self.table_map, row["id"])
+            columns = columns_held(row["id"], columns, self.outside)
+        return replace(_table_from_row(row), said=said, subtypes=_subtypes(columns))
 
 
 def _unwrap(node: exp.Expression) -> exp.Expression:
