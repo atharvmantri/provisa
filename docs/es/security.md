@@ -79,7 +79,7 @@ No puede filtrar por una columna enmascarada. `WHERE` y `HAVING` la rechazan al 
 
 ### Gobernanza de relaciones (V002) {: #relationship-governance-v002 }
 
-Un join de SQL tiene que seguir una relación registrada y aprobada, y cualquier otro join se rechaza. Cada relación lleva un motivo y una descripción que explican a personas y agentes por qué existe ese camino. Entiéndalo como una política de gobernanza más que como una frontera de seguridad. Las capas 2 a 5 se mantienen sean como sean los joins, así que saltarse la comprobación no expone nada que el rol no pudiera leer con dos consultas separadas. Los intentos de saltársela quedan registrados.
+Un join de SQL tiene que seguir una relación registrada y aprobada, y cualquier otro join se rechaza. Cada relación lleva un motivo y una descripción que explican a las personas y a la IA por qué existe ese camino. Entiéndalo como una política de gobernanza más que como una frontera de seguridad. Las capas 2 a 5 se mantienen sean como sean los joins, así que saltarse la comprobación no expone nada que el rol no pudiera leer con dos consultas separadas. Los intentos de saltársela quedan registrados.
 
 Hay dos formas de pasar V002. La primera es una capacidad: un rol con `ignore_relationships` puede unir relaciones que el catálogo no cubre. De los roles predefinidos solo la tiene `modeler`, porque su trabajo es averiguar el modelo; `analyst` no la tiene.
 
@@ -200,9 +200,9 @@ Los derechos y los datos siguen solo a los roles con los que actúa la solicitud
 
 Los roles derivados nombrados entran como calificadores. Un calificador no tiene derechos, acceso por dominio, máscaras ni filtros de filas propios, así que no es miembro de los derechos del meta-rol. Como miembro sin máscaras desenmascararía todas las columnas, y como uno que no lee ninguna tabla acabaría con cualquier OR de filtros de filas. Entra solo en las listas de roles. Una restricción de columna o entrada de máscara que nombra `region__eu` alcanza a una solicitud que nombra ese calificador junto con un rol concedido.
 
-Un agente MCP nunca actúa más allá de los roles que se le dieron. Un agente remoto solo nombra roles que posee el principal de su token. Un agente local por stdio solo nombra roles dentro del conjunto fijado en `mcp.role` (`PROVISA_MCP_ROLE`), y actúa como ese conjunto cuando no nombra ninguno; cualquier otro rol se rechaza por su nombre. Un agente local actúa en nombre del principal indicado en `mcp.principal` (`PROVISA_MCP_PRINCIPAL`), el id de usuario que lleva el token de inicio de sesión de esa persona, de modo que sus derechos acotan el rol fijado igual que acotan las consultas de esa misma persona en cualquier otro cliente. Un servidor MCP local cuya configuración no nombra ningún principal rechaza toda llamada, nombrando el ajuste; uno que nombra un principal que no está en la organización también rechaza toda llamada.
+Un cliente MCP nunca actúa más allá de los roles que se le dieron. Un cliente remoto solo nombra roles que posee el principal de su token. Un cliente local por stdio solo nombra roles dentro del conjunto fijado en `mcp.role` (`PROVISA_MCP_ROLE`), y actúa como ese conjunto cuando no nombra ninguno; cualquier otro rol se rechaza por su nombre. Un cliente local actúa en nombre del principal indicado en `mcp.principal` (`PROVISA_MCP_PRINCIPAL`), el id de usuario que lleva el token de inicio de sesión de esa persona, de modo que sus derechos acotan el rol fijado igual que acotan las consultas de esa misma persona en cualquier otro cliente. Un servidor MCP local cuya configuración no nombra ningún principal rechaza toda llamada, nombrando el ajuste; uno que nombra un principal que no está en la organización también rechaza toda llamada.
 
-Un agente pregunta con qué rol actúa mediante la herramienta MCP `describe_role`. La respuesta es ese rol y para qué sirve (un meta-rol con cada uno de sus miembros), y los roles a los que el agente puede cambiar, cada uno con su descripción. Nunca incluye una regla de filas, máscara, restricción de columna ni condición. Provisa nunca le dice a un agente por qué se redujo un resultado, y un resultado no lleva ninguna marca de "filtrado", porque los datos de un rol son toda su vista, y un motivo de lo que falta invitaría a sondearlo.
+Un cliente MCP pregunta con qué rol actúa mediante la herramienta MCP `describe_role`. La respuesta es ese rol y para qué sirve (un meta-rol con cada uno de sus miembros), y los roles a los que el cliente puede cambiar, cada uno con su descripción. Nunca incluye una regla de filas, máscara, restricción de columna ni condición. Provisa nunca le dice a un cliente por qué se redujo un resultado, y un resultado no lleva ninguna marca de "filtrado", porque los datos de un rol son toda su vista, y un motivo de lo que falta invitaría a sondearlo.
 
 ### Qué significa `+` {: #what-means }
 
@@ -438,7 +438,7 @@ La herencia de roles resuelve la cadena para las tres. Si una respuesta devuelve
 
 ## Muestreo {: #sampling }
 
-Cada rol recibe una muestra de los resultados, 100 filas de forma predeterminada, salvo que tenga la capacidad `full_results`. El tamaño se fija con la variable de entorno `PROVISA_SAMPLE_SIZE`.
+Cada rol recibe una muestra de los resultados, 100 filas de forma predeterminada, salvo que tenga la capacidad `full_results`. El tamaño se fija con `server.limits.default_row_limit` o con la variable de entorno `PROVISA_DEFAULT_ROW_LIMIT`.
 
 ## Registro de auditoría {: #audit-logging }
 
@@ -573,9 +573,9 @@ Una fuente federada mantiene sus propios logs, que Provisa no escribe ni puede a
 
 ## Estadística por MCP {: #statistics-over-mcp }
 
-Las herramientas de estadística MCP (`describe`, `correlate`, `regress`, `compare`, `forecast`) ejecutan el SQL que define un agente por la canalización gobernada con el rol del agente, así que las reglas de filas, el enmascaramiento y la redacción se aplican a lo que analizan. Las herramientas de estadística devuelven solo resultados, así que las filas detrás de un análisis nunca entran en el contexto del modelo. Es minimización de datos por defecto.
+Las herramientas de estadística MCP (`describe`, `correlate`, `regress`, `compare`, `forecast`) ejecutan el SQL que define un cliente MCP por la canalización gobernada con el rol del cliente, así que las reglas de filas, el enmascaramiento y la redacción se aplican a lo que analizan. Las herramientas de estadística devuelven solo resultados, así que las filas detrás de un análisis nunca entran en el contexto del modelo. Es minimización de datos por defecto.
 
-El control de acceso es lo que limita lo que un agente puede saber. Para mantener las identidades fuera del alcance de un agente, nombre a su rol solo en las restricciones de las columnas que no identifican a nadie; un rol que puede leer una columna puede agregarla, y los agregados sobre grupos pequeños aún pueden identificar a personas.
+El control de acceso es lo que limita lo que la IA puede saber. Para mantener las identidades fuera de su alcance, nombre el rol con el que actúa solo en las restricciones de las columnas que no identifican a nadie; un rol que puede leer una columna puede agregarla, y los agregados sobre grupos pequeños aún pueden identificar a personas.
 
 ## Cobertura de columnas sensibles {: #sensitive-column-coverage }
 

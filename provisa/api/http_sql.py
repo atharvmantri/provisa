@@ -89,6 +89,10 @@ class ObservedStatement(Begun):
         """The transport the metrics of a request of the read name (``request_facts``)."""
         return self.transport
 
+    def timed_as(self) -> str:
+        """The transport whose time limit is the request's."""
+        return f"{self.transport}_http"
+
     def hit_keeper(self, org: http_graphql.Org) -> Callable[..., bool]:
         return org.keep_encoded
 
@@ -156,7 +160,7 @@ class ObservedStatement(Begun):
         more["trace"] = kept_reads.template(
             org_id, [plan], cached=cached, transport=self.counted_as(plan)
         )
-        more["limit_s"] = _role_limit_s(role, f"{self.transport}_http")
+        more["limit_s"] = _role_limit_s(role, self.timed_as())
         # REQ-2404: a change of the rows held hot of one of them for every read ends it.
         more["tables"] = tables_read(plan)
         if cached:
@@ -292,12 +296,13 @@ class ObservedSql(ObservedStatement):
 
 @dataclass(frozen=True)
 class Written:
-    """How an answer's rows were written: each column's name, its type, and whether its values are
-    written as integers."""
+    """How an answer's rows were written: each column's name, its type, whether its values are
+    written as integers, and whether as the JSON their text holds."""
 
     names: list[str]
     types: list[str] | None
     integers: list[bool]
+    jsons: list[bool]  # REQ-1965
     #: Whether a column is an array of decimals, whose elements Python alone writes (REQ-2171).
     decimal_arrays: bool
 
@@ -354,6 +359,19 @@ def _check_hit(plan: Any) -> None:
         raise kept_reads.Pythons(f"its answer was the cache's, its route {plan.route}")
     if own := plan.session_read - _decided_by_role():
         raise kept_reads.Pythons(f"its answer is its caller's own: it reads {sorted(own)}")
+
+
+def counted_as_asked(plan: Any) -> str:
+    """The transport ``request_facts`` counts ``plan``'s statement under: its request's, else the
+    surface its audit record names."""
+    from provisa.otel_compat import request_transport
+
+    transport = request_transport()
+    if transport is not None:
+        return transport
+    if plan.audit is None:
+        raise kept_reads.Pythons("its statement is counted under no transport")
+    return plan.audit.surface
 
 
 def _same(value: object, given: object) -> bool:
@@ -557,11 +575,15 @@ def _field(
         raise kept_reads.Pythons("two of its columns have one name")
     if written.decimal_arrays:
         raise kept_reads.Pythons("one of its columns is an array of decimals")
+    if any(not isinstance(kind, int) for _oid, kind in result.libpq_columns):
+        # Written as a compiled read is (transpiler.nested_reads.row_shapes): Python's rows hold
+        # its JSON, and the statement's encoder reads columns of a type alone.
+        raise kept_reads.Pythons("one of its columns is a nested list's rows")
     return http_graphql.Field.of_statement(
         b'{"data":{"sql":',
         template_of(statement, slots),
-        plan.handles(state).get(plan.source_id).lender,
-        list(zip(names, written.integers, strict=True)),
+        kept_reads.rows_run_of(plan, state),
+        list(zip(names, written.integers, written.jsons, strict=True)),
         result.libpq_columns,
         exact=exact_decimals(),  # REQ-2171
         cut_at=cut_at(plan),

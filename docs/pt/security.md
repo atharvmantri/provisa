@@ -78,7 +78,7 @@ Você não pode filtrar por uma coluna mascarada: `WHERE` e `HAVING` a recusam j
 
 ### Governança de relacionamentos (V002) {: #relationship-governance-v002 }
 
-Um join de SQL precisa seguir um relacionamento registrado e aprovado, e qualquer outro join é recusado. Cada relacionamento traz um motivo e uma descrição que explicam a pessoas e agentes por que aquele caminho existe. Trate isso como política de governança, não como fronteira de segurança. As camadas 2 a 5 valem seja como forem os joins, então contornar a verificação não expõe nada que o papel não pudesse ler com duas consultas separadas. As tentativas de contorno ficam registradas.
+Um join de SQL precisa seguir um relacionamento registrado e aprovado, e qualquer outro join é recusado. Cada relacionamento traz um motivo e uma descrição que explicam às pessoas e à IA por que aquele caminho existe. Trate isso como política de governança, não como fronteira de segurança. As camadas 2 a 5 valem seja como forem os joins, então contornar a verificação não expõe nada que o papel não pudesse ler com duas consultas separadas. As tentativas de contorno ficam registradas.
 
 Há duas maneiras de passar pelo V002. A primeira é uma capacidade: um papel com `ignore_relationships` pode unir relações que o catálogo não cobre. Dos papéis já criados, só `modeler` a tem, porque seu trabalho é descobrir o modelo; `analyst` não tem.
 
@@ -198,9 +198,9 @@ Direitos e dados seguem apenas as funções com que a requisição age. Ter uma 
 
 Funções derivadas nomeadas entram como qualificadores. Um qualificador não tem direitos, acesso a domínios, máscaras ou filtros de linha próprios, então não é membro dos direitos da meta-função. Como membro sem máscaras, desmascararia toda coluna, e como membro que não lê nenhuma tabela, encerraria todo OR de filtros de linha. Ele entra só nas listas de funções. Uma restrição de coluna ou entrada de máscara que nomeia `region__eu` alcança uma requisição que nomeia esse qualificador junto com uma função concedida.
 
-Um agente MCP nunca age além dos papéis que lhe foram dados. Um agente remoto só nomeia papéis que o principal do seu token detém. Um agente stdio local só nomeia papéis dentro do conjunto fixado em `mcp.role` (`PROVISA_MCP_ROLE`), e age como esse conjunto quando não nomeia nenhum; qualquer outro papel é recusado pelo nome. Um agente local age em nome do principal indicado em `mcp.principal` (`PROVISA_MCP_PRINCIPAL`), o id de usuário que o token de login dessa pessoa carrega, de modo que os direitos dessa pessoa restringem o papel fixado exatamente como restringem as consultas da mesma pessoa em qualquer outro cliente. Um servidor MCP local cuja configuração não indica nenhum principal recusa toda chamada, nomeando a configuração; um que indica um principal que não está na organização também recusa toda chamada.
+Um cliente MCP nunca age além dos papéis que lhe foram dados. Um cliente remoto só nomeia papéis que o principal do seu token detém. Um cliente stdio local só nomeia papéis dentro do conjunto fixado em `mcp.role` (`PROVISA_MCP_ROLE`), e age como esse conjunto quando não nomeia nenhum; qualquer outro papel é recusado pelo nome. Um cliente local age em nome do principal indicado em `mcp.principal` (`PROVISA_MCP_PRINCIPAL`), o id de usuário que o token de login dessa pessoa carrega, de modo que os direitos dessa pessoa restringem o papel fixado exatamente como restringem as consultas da mesma pessoa em qualquer outro cliente. Um servidor MCP local cuja configuração não indica nenhum principal recusa toda chamada, nomeando a configuração; um que indica um principal que não está na organização também recusa toda chamada.
 
-Um agente pergunta com qual função age por meio da ferramenta MCP `describe_role`. A resposta é essa função e para que ela serve (uma meta-função com cada um de seus membros), e as funções para as quais o agente pode mudar, cada uma com sua descrição. Ela nunca traz uma regra de linha, máscara, restrição de coluna ou condição. O Provisa nunca diz a um agente por que um resultado foi restringido, e um resultado não traz nenhum indicador de "filtrado", porque os dados de uma função são toda a sua visão, e um motivo para o que falta convidaria a sondá-lo.
+Um cliente MCP pergunta com qual função age por meio da ferramenta MCP `describe_role`. A resposta é essa função e para que ela serve (uma meta-função com cada um de seus membros), e as funções para as quais o cliente pode mudar, cada uma com sua descrição. Ela nunca traz uma regra de linha, máscara, restrição de coluna ou condição. O Provisa nunca diz a um cliente por que um resultado foi restringido, e um resultado não traz nenhum indicador de "filtrado", porque os dados de uma função são toda a sua visão, e um motivo para o que falta convidaria a sondá-lo.
 
 ### O que `+` significa {: #what-means }
 
@@ -436,7 +436,7 @@ A herança de papéis resolve a cadeia para as três. Se uma resposta retornar u
 
 ## Amostragem {: #sampling }
 
-Todo papel recebe uma amostra dos resultados, 100 linhas por padrão, a menos que tenha a capacidade `full_results`. Defina o tamanho com a variável de ambiente `PROVISA_SAMPLE_SIZE`.
+Todo papel recebe uma amostra dos resultados, 100 linhas por padrão, a menos que tenha a capacidade `full_results`. Defina o tamanho com `server.limits.default_row_limit` ou com a variável de ambiente `PROVISA_DEFAULT_ROW_LIMIT`.
 
 ## Registro de auditoria {: #audit-logging }
 
@@ -571,9 +571,9 @@ Uma fonte federada mantém os próprios logs, que o Provisa não escreve e não 
 
 ## Estatística pelo MCP {: #statistics-over-mcp }
 
-As ferramentas de estatística do MCP (`describe`, `correlate`, `regress`, `compare`, `forecast`) executam o SQL que um agente define pelo pipeline governado com o papel do agente, então as regras de linha, o mascaramento e a ocultação se aplicam ao que analisam. As ferramentas de estatística devolvem apenas resultados, então as linhas por trás de uma análise nunca entram no contexto do modelo: minimização de dados por padrão.
+As ferramentas de estatística do MCP (`describe`, `correlate`, `regress`, `compare`, `forecast`) executam o SQL que um cliente MCP define pelo pipeline governado com o papel do cliente, então as regras de linha, o mascaramento e a ocultação se aplicam ao que analisam. As ferramentas de estatística devolvem apenas resultados, então as linhas por trás de uma análise nunca entram no contexto do modelo: minimização de dados por padrão.
 
-O controle de acesso é o que limita o que um agente pode saber. Para manter identidades fora do alcance de um agente, nomeie a função dele apenas nas restrições de colunas que não identificam ninguém; uma função que pode ler uma coluna pode agregá-la, e agregados sobre grupos pequenos ainda podem identificar pessoas.
+O controle de acesso é o que limita o que a IA pode saber. Para manter identidades fora do alcance dela, nomeie a função com que ela age apenas nas restrições de colunas que não identificam ninguém; uma função que pode ler uma coluna pode agregá-la, e agregados sobre grupos pequenos ainda podem identificar pessoas.
 
 ## Cobertura de colunas sensíveis {: #sensitive-column-coverage }
 

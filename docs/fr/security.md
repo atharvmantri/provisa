@@ -78,7 +78,7 @@ Vous ne pouvez pas filtrer sur une colonne masquée. `WHERE` et `HAVING` la refu
 
 ### Gouvernance des relations (V002) {: #relationship-governance-v002 }
 
-Une jointure SQL doit suivre une relation enregistrée et approuvée, et toute autre jointure est refusée. Chaque relation porte une raison et une description qui expliquent aux personnes et aux agents pourquoi ce chemin existe. Voyez-la comme une politique de gouvernance plutôt que comme une frontière de sécurité. Les couches 2 à 5 tiennent quelles que soient les jointures, si bien que contourner la garde n'expose rien que le rôle ne puisse lire avec deux requêtes séparées. Les tentatives de contournement sont journalisées.
+Une jointure SQL doit suivre une relation enregistrée et approuvée, et toute autre jointure est refusée. Chaque relation porte une raison et une description qui expliquent aux personnes et à l'IA pourquoi ce chemin existe. Voyez-la comme une politique de gouvernance plutôt que comme une frontière de sécurité. Les couches 2 à 5 tiennent quelles que soient les jointures, si bien que contourner la garde n'expose rien que le rôle ne puisse lire avec deux requêtes séparées. Les tentatives de contournement sont journalisées.
 
 Il y a deux façons de passer V002. La première est une capacité : un rôle qui détient `ignore_relationships` peut joindre des relations que le catalogue ne couvre pas. Parmi les rôles fournis, seul `modeler` la détient, parce que son travail consiste à établir le modèle ; `analyst` ne l'a pas.
 
@@ -198,9 +198,9 @@ Les droits et les données ne suivent que les rôles sous lesquels agit la requ�
 
 Les rôles dérivés nommés entrent comme qualificatifs. Un qualificatif n'a ni droits, ni accès aux domaines, ni masques, ni filtres de lignes propres, il n'est donc pas membre des droits du méta-rôle. Comme membre sans masques, il démasquerait chaque colonne, et comme membre qui ne lit aucune table, il mettrait fin à tout OR de filtres de lignes. Il n'entre que dans les listes de rôles. Une restriction de colonne ou une entrée de masque qui nomme `region__eu` atteint une requête qui nomme ce qualificatif à côté d'un rôle accordé.
 
-Un agent MCP n'agit jamais au-delà des rôles qui lui ont été donnés. Un agent distant ne nomme que des rôles que détient le principal de son jeton. Un agent local en stdio ne nomme que des rôles de l'ensemble fixé dans `mcp.role` (`PROVISA_MCP_ROLE`), et agit comme cet ensemble lorsqu'il n'en nomme aucun ; tout autre rôle est refusé par son nom. Un agent local agit pour le principal nommé dans `mcp.principal` (`PROVISA_MCP_PRINCIPAL`), l'identifiant utilisateur que porte le jeton de connexion de cette personne : ses droits restreignent le rôle fixé exactement comme ils restreignent les requêtes de la même personne sur tout autre client. Un serveur MCP local dont la configuration ne nomme aucun principal refuse chaque appel en nommant le réglage ; un serveur qui nomme un principal absent de l'organisation refuse lui aussi chaque appel.
+Un client MCP n'agit jamais au-delà des rôles qui lui ont été donnés. Un client distant ne nomme que des rôles que détient le principal de son jeton. Un client local en stdio ne nomme que des rôles de l'ensemble fixé dans `mcp.role` (`PROVISA_MCP_ROLE`), et agit comme cet ensemble lorsqu'il n'en nomme aucun ; tout autre rôle est refusé par son nom. Un client local agit pour le principal nommé dans `mcp.principal` (`PROVISA_MCP_PRINCIPAL`), l'identifiant utilisateur que porte le jeton de connexion de cette personne : ses droits restreignent le rôle fixé exactement comme ils restreignent les requêtes de la même personne sur tout autre client. Un serveur MCP local dont la configuration ne nomme aucun principal refuse chaque appel en nommant le réglage ; un serveur qui nomme un principal absent de l'organisation refuse lui aussi chaque appel.
 
-Un agent demande sous quel rôle il agit avec l'outil MCP `describe_role`. La réponse est ce rôle et ce à quoi il sert (un méta-rôle avec chacun de ses membres), ainsi que les rôles vers lesquels l'agent peut basculer, chacun avec sa description. Elle ne contient jamais de règle de lignes, de masque, de restriction de colonne ni de condition. Provisa ne dit jamais à un agent pourquoi un résultat a été restreint, et un résultat ne porte aucun indicateur « filtré », car les données d'un rôle sont toute sa vue, et une raison pour ce qui manque inviterait à le sonder.
+Un client MCP demande sous quel rôle il agit avec l'outil MCP `describe_role`. La réponse est ce rôle et ce à quoi il sert (un méta-rôle avec chacun de ses membres), ainsi que les rôles vers lesquels le client peut basculer, chacun avec sa description. Elle ne contient jamais de règle de lignes, de masque, de restriction de colonne ni de condition. Provisa ne dit jamais à un client pourquoi un résultat a été restreint, et un résultat ne porte aucun indicateur « filtré », car les données d'un rôle sont toute sa vue, et une raison pour ce qui manque inviterait à le sonder.
 
 ### Ce que signifie `+` {: #what-means }
 
@@ -436,7 +436,7 @@ L'héritage des rôles résout la chaîne pour les trois. Si une réponse renvoi
 
 ## Échantillonnage {: #sampling }
 
-Chaque rôle reçoit un échantillon des résultats, 100 lignes par défaut, sauf s'il détient la capacité `full_results`. La taille se règle avec la variable d'environnement `PROVISA_SAMPLE_SIZE`.
+Chaque rôle reçoit un échantillon des résultats, 100 lignes par défaut, sauf s'il détient la capacité `full_results`. La taille se règle avec `server.limits.default_row_limit` ou avec la variable d'environnement `PROVISA_DEFAULT_ROW_LIMIT`.
 
 ## Journalisation d'audit {: #audit-logging }
 
@@ -571,9 +571,9 @@ Une source fédérée tient ses propres logs, que Provisa n'écrit pas et ne peu
 
 ## Statistiques par MCP {: #statistics-over-mcp }
 
-Les outils statistiques MCP (`describe`, `correlate`, `regress`, `compare`, `forecast`) exécutent le SQL défini par un agent dans le pipeline gouverné sous le rôle de l'agent, donc les règles de lignes, le masquage et l'expurgation s'appliquent à ce qu'ils analysent. Les outils statistiques ne renvoient que des résultats, donc les lignes derrière une analyse n'entrent jamais dans le contexte du modèle. C'est la minimisation des données par défaut.
+Les outils statistiques MCP (`describe`, `correlate`, `regress`, `compare`, `forecast`) exécutent le SQL défini par un client MCP dans le pipeline gouverné sous le rôle du client, donc les règles de lignes, le masquage et l'expurgation s'appliquent à ce qu'ils analysent. Les outils statistiques ne renvoient que des résultats, donc les lignes derrière une analyse n'entrent jamais dans le contexte du modèle. C'est la minimisation des données par défaut.
 
-Le contrôle d'accès est ce qui limite ce qu'un agent peut apprendre. Pour garder les identités hors de portée d'un agent, ne nommez son rôle que dans les restrictions des colonnes qui n'identifient personne ; un rôle qui peut lire une colonne peut l'agréger, et des agrégats sur de petits groupes peuvent encore identifier des individus.
+Le contrôle d'accès est ce qui limite ce que l'IA peut apprendre. Pour garder les identités hors de sa portée, ne nommez le rôle sous lequel elle agit que dans les restrictions des colonnes qui n'identifient personne ; un rôle qui peut lire une colonne peut l'agréger, et des agrégats sur de petits groupes peuvent encore identifier des individus.
 
 ## Couverture des colonnes sensibles {: #sensitive-column-coverage }
 

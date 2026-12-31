@@ -340,6 +340,9 @@ registered_tables = Table(
     Column("class_term_id", Integer, ForeignKey("glossary_terms.id", ondelete="SET NULL")),
     # REQ-2141: derived by sync, not declared by config or grounded by a person (schema.sql).
     Column("class_term_derived", Boolean, nullable=False, server_default=false()),
+    # REQ-2141 (A SQL ALIAS IS NO CLASS): the business name the table had before its alias was first
+    # edited, which names its Class; NULL = never edited, so its business name does (schema.sql).
+    Column("class_name", Text),
     # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a person took technical off this table of
     # a technical domain, bringing it back into the ontology; the removal sticks (schema.sql).
     Column("technical_removed", Boolean, nullable=False, server_default=false()),
@@ -455,6 +458,9 @@ table_columns = Table(
     Column("path", Text),
     Column("data_type", Text),
     Column("masks", JSON, nullable=False, default=list, server_default="[]"),  # REQ-2059
+    # REQ-1922: the source columns whose masks and role restrictions a materialized view's column
+    # has been given (mv/source_rules.py); NULL where it has no rules of the view's own.
+    Column("rules_from", JSON(none_as_null=True)),
     Column("is_primary_key", Boolean, nullable=False, server_default=false()),
     # REQ-2190: the source declares the column NOT NULL, as recorded when it was registered.
     Column("not_null", Boolean, nullable=False, server_default=false()),
@@ -630,6 +636,42 @@ agent_setting_values = Table(
     Column("agent_name", Text, primary_key=True),
     Column("setting", Text, primary_key=True),
     Column("value", JSON, nullable=False),
+)
+
+# REQ-2471: what a person approved an agent to do without asking, in their own words, and the roles
+# they acted as when they gave it: the most it reaches. See the matching block in schema.sql.
+agent_approvals = Table(
+    "agent_approvals",
+    metadata,
+    Column("user_id", Text, primary_key=True),
+    Column("agent_name", Text, primary_key=True),
+    Column("text", Text, nullable=False),
+    Column("roles", JSON, nullable=False),
+    Column("given_at", DateTime(timezone=True), nullable=False),
+)
+
+# REQ-2471: what an agent did by itself for a person, and what it asks them while they are away.
+agent_own_actions = Table(
+    "agent_own_actions",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("user_id", Text, nullable=False),
+    Column("agent_name", Text, nullable=False),
+    Column("at", DateTime(timezone=True), nullable=False),
+    Column("trigger_id", Text),  # the trigger that started it; NULL in a conversation
+    Column("says", Text, nullable=False),  # what covered it, what it asks, or its closing word
+    # The change made or asked about: a command with its arguments, or a statement.
+    Column("command", Text),
+    Column("arguments", JSON(none_as_null=True)),
+    Column("statement", Text),
+    Column("reads", Text),  # the query of the rows the statement touches
+    # running | succeeded | failed | waiting | dismissed | said
+    Column("outcome", Text, nullable=False),
+    Column("error", Text),
+    Column("earlier", JSON(none_as_null=True)),  # the rows as they were, as the person may see them
+    # How the role that read them reads their table: they are shown only to a read that is the same.
+    Column("read_as", Text),
+    Index("agent_own_actions_person", "user_id", "agent_name", "at"),
 )
 
 roles = Table(
@@ -1255,6 +1297,10 @@ entities = Table(
     # have read values from, kept after it stops feeding the entity, so a value of a retired hub
     # row is still judged by the column it came from: [{ref, table_id, column_name}].
     Column("value_sources", JSON, nullable=False, server_default="[]"),
+    # REQ-2282 (amended 2026-12-27, A TEXT ENTITY IS A TERM): the type of name found in text whose
+    # names are its rows, and whether its term was created for the type (schema.sql).
+    Column("text_type", Text, unique=True),
+    Column("text_term", Boolean, nullable=False, server_default=false()),
     CheckConstraint("kind IN ('resolved', 'keyed')", name="entities_kind_check"),
     CheckConstraint("disclosure IN ('count', 'hidden')", name="entities_disclosure_check"),
     CheckConstraint(
@@ -2298,13 +2344,18 @@ scheduled_triggers = Table(
     # kind "command" (REQ-2054): the registered command it runs, as ``role``.
     Column("command", Text),
     Column("role", Text),
+    # kind "agent" (REQ-2471): the agent it starts, and the person it acts for, under the approval
+    # they gave it in advance.
+    Column("agent", Text),
+    Column("person", Text),
     Column("enabled", Boolean, nullable=False, server_default=true()),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     CheckConstraint(
         "(kind = 'sql' AND sql IS NOT NULL AND role IS NOT NULL)"
         " OR (kind = 'webhook' AND (url IS NOT NULL OR webhook_name IS NOT NULL))"
-        " OR (kind = 'command' AND command IS NOT NULL AND role IS NOT NULL)",
+        " OR (kind = 'command' AND command IS NOT NULL AND role IS NOT NULL)"
+        " OR (kind = 'agent' AND agent IS NOT NULL AND person IS NOT NULL)",
         name="scheduled_triggers_kind_fields",
     ),
     CheckConstraint(
@@ -3487,11 +3538,14 @@ reference_collections = Table(
     Column("scan_report", JSON(none_as_null=True), nullable=True),
     # REQ-2389 (amended 2026-12-18): a folder is a crawl. ``root`` is its URI when it names no
     # files source; its documents' links are followed ``depth`` links deep (0: none), only on
-    # ``follow_schemes`` and to ``follow_hosts``; ``sign_in`` is its own credentials for a drive
+    # ``follow_schemes`` and to a host ``follow_host_pattern`` matches; ``sign_in`` is its own credentials for a drive
     # (a files source's fields: database, username, password, mapping), secret references only.
     Column("depth", Integer, nullable=False, server_default="0"),
     Column("follow_schemes", JSON, nullable=False, default=list, server_default="[]"),
+    # The list of hosts a crawl was given before it took an expression: only read, so that such a crawl
+    # says it must be added again (folders.CollectionRow.follow).
     Column("follow_hosts", JSON, nullable=False, default=list, server_default="[]"),
+    Column("follow_host_pattern", Text, nullable=True),
     Column("sign_in", JSON(none_as_null=True), nullable=True),
     Column("tenant_id", Uuid),
     CheckConstraint("source_kind IN ('folder', 'github')", name="reference_collections_kind_check"),

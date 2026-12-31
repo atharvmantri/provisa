@@ -151,18 +151,20 @@ def _bindings(answer: Answer) -> list[dict[str, Any]]:
     return json.loads(answer.body)["results"]["bindings"]
 
 
+#: Every read of more than one row is ordered to the last tie: two servers may give tied rows in
+#: either order.
 READS: dict[str, str] = {
     "rows": f"SELECT ?o ?region WHERE {{ ?o a {_ORDERS} ; o:region ?region }} ORDER BY ?o",
     # Each column of every type a trip has, under the predicate it is published by.
-    "every kind of value": f"SELECT ?t ?p ?v WHERE {{ ?t a {_TRIPS} ; ?p ?v }} ORDER BY ?t ?p",
-    "nothing bound": f"SELECT ?t ?zone WHERE {{ ?t a {_TRIPS} OPTIONAL {{ ?t t:zone ?zone }} }}",
+    "every kind of value": f"SELECT ?t ?p ?v WHERE {{ ?t a {_TRIPS} ; ?p ?v }} ORDER BY ?t ?p ?v",
+    "nothing bound": f"SELECT ?t ?zone WHERE {{ ?t a {_TRIPS} OPTIONAL {{ ?t t:zone ?zone }} }} ORDER BY ?t",
     "a value written in it": "SELECT ?o WHERE { ?o o:region 'east' }",
     "a filter": ("SELECT ?t ?fare WHERE { ?t t:fare ?fare FILTER(?fare < 18.5) } ORDER BY ?fare"),
     "no row": "SELECT ?o WHERE { ?o o:region 'nowhere' }",
     "a limit": f"SELECT ?o WHERE {{ ?o a {_ORDERS} }} ORDER BY ?o LIMIT 1",
     "an aggregate": f"SELECT (COUNT(?t) AS ?n) WHERE {{ ?t a {_TRIPS} }}",
     "distinct": "SELECT DISTINCT ?region WHERE { ?o o:region ?region } ORDER BY ?region",
-    "a class": "SELECT ?o ?c WHERE { ?o a ?c . ?o o:region 'east' }",
+    "a class": "SELECT ?o ?c WHERE { ?o a ?c . ?o o:region 'east' } ORDER BY ?o ?c",
 }
 ASKS: dict[str, str] = {
     "true": f"ASK {{ ?o a {_ORDERS} }}",
@@ -650,7 +652,7 @@ def _answered_sparql() -> Any:
     from provisa.api import http_graphql, http_sparql
     from provisa.core import model_epochs
 
-    asked = http_graphql._Asked("/data/sparql", [], b"")
+    asked = http_graphql._Asked("http", "/data/sparql", [], b"")
     observed = http_sparql.ObservedSparql(
         model_epochs.current(),
         model_epochs.sources_current(),

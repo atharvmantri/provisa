@@ -101,7 +101,7 @@ def test_the_scanners_vocabulary_holds_an_entitys_column_aliases(monkeypatch):
     from provisa.entities.text import patterns as pl
 
     async def list_entities(conn):
-        return [{"name": "party", "term_id": 3}]
+        return [{"name": "party", "term_id": 3, "text_term": False}]
 
     async def entity_for_build(conn, name):
         return Entity(name="party", aliases={"big co": "bigco holdings"})
@@ -137,6 +137,9 @@ def test_the_scanners_vocabulary_holds_an_entitys_column_aliases(monkeypatch):
             class _Rows:
                 def fetchall(self):
                     return []
+
+                def scalar(self):
+                    return None
 
             return _Rows()
 

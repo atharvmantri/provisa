@@ -191,10 +191,16 @@ async def plane(monkeypatch, control_plane):
     return term_id, ids
 
 
-async def _create(term_id: int, role: str = "entity_steward") -> dict:
+async def _make(role: str, body: dict) -> dict:
+    """POST /admin/entities, its body parsed as the server parses it."""
     return await entities_router.create_entity(
-        _request(role, {"term_id": term_id})  # type: ignore[arg-type]
+        _request(role, body),  # type: ignore[arg-type]
+        entities_router.NewEntity.model_validate(body),
     )
+
+
+async def _create(term_id: int, role: str = "entity_steward") -> dict:
+    return await _make(role, {"term_id": term_id})
 
 
 async def test_a_steward_creates_an_entity_and_a_reader_lists_it(plane, monkeypatch):
@@ -483,14 +489,26 @@ async def test_a_reader_of_one_domain_sees_its_reference_and_a_count_of_the_othe
     }
     assert out["hidden_count"] == 1
     assert out["names"] == {
-        "crm": {"customers": {"email": {"alias": None, "column_alias": None}}},
+        "crm": {
+            "customers": {
+                "email": {"table_id": ids["customers"], "alias": None, "column_alias": None}
+            }
+        },
     }
     # Served by aliases, the references keep their registered keys beside the names SQL serves.
     await _alias(ids["customers"], "buyers", {"email": "email_address"})
     named = await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
     assert named["references"] == out["references"]
     assert named["names"] == {
-        "crm": {"customers": {"email": {"alias": "buyers", "column_alias": "email_address"}}},
+        "crm": {
+            "customers": {
+                "email": {
+                    "table_id": ids["customers"],
+                    "alias": "buyers",
+                    "column_alias": "email_address",
+                }
+            }
+        },
     }
 
 
@@ -808,9 +826,9 @@ async def test_creating_confirms_the_roles_it_lists_with_the_right_in_their_doma
     }
     # The Entities steward holds no right to create relationships in crm.
     with pytest.raises(ApiError) as refused:
-        await entities_router.create_entity(_request("entity_steward", body))  # type: ignore[arg-type]
+        await _make("entity_steward", body)
     assert refused.value.status_code == 403
-    assert await entities_router.create_entity(_request("crm_steward", body)) == {"name": "party"}  # type: ignore[arg-type]
+    assert await _make("crm_steward", body) == {"name": "party"}
     detail = await entities_router.get_entity(_request("crm_steward"), "party")  # type: ignore[arg-type]
     assert [(s["table_name"], s["role"]) for s in detail["sources"]] == [("customers", "name")]
 
@@ -826,9 +844,9 @@ async def test_creating_records_each_not_a_source_column_as_withdrawn(plane):
     }
     # The Entities steward holds no right to change groundings in crm: nothing is kept.
     with pytest.raises(ApiError) as refused:
-        await entities_router.create_entity(_request("entity_steward", body))  # type: ignore[arg-type]
+        await _make("entity_steward", body)
     assert refused.value.status_code == 403
-    assert await entities_router.create_entity(_request("crm_steward", body)) == {"name": "party"}  # type: ignore[arg-type]
+    assert await _make("crm_steward", body) == {"name": "party"}
     out = await entities_router.term_groundings(_request("crm_steward"), term_id)  # type: ignore[arg-type]
     [customers] = [g for g in out["groundings"] if g["table_name"] == "customers"]
     assert (customers["role"], customers["not_a_source"]) == (None, "withdrawn")
@@ -841,7 +859,7 @@ async def test_creating_refuses_a_not_a_source_column_grounded_to_no_term(plane)
         "not_sources": [{"table_id": ids["customers"], "column_name": "id"}],
     }
     with pytest.raises(ApiError) as refused:
-        await entities_router.create_entity(_request("crm_steward", body))  # type: ignore[arg-type]
+        await _make("crm_steward", body)
     assert refused.value.code == "entity.not_grounded"
     async with appmod.state.model_db.acquire() as conn:
         assert await groundings.entity_of_term(conn, term_id) is None
@@ -1401,7 +1419,7 @@ async def test_an_entity_the_build_would_refuse_is_answered_409_and_not_stored(p
         "sources": [{"table_id": ids["customers"], "column_name": "email", "role": "name"}],
     }
     with pytest.raises(ApiError) as refused:
-        await entities_router.create_entity(_request("crm_steward", body))  # type: ignore[arg-type]
+        await _make("crm_steward", body)
     assert (refused.value.status_code, refused.value.code) == (
         409,
         "model.relationship_hides_column",
@@ -1810,7 +1828,7 @@ async def test_making_an_entity_with_an_identifier_kind_without_rules_is_refused
         ],
     }
     with pytest.raises(ApiError) as refused:
-        await entities_router.create_entity(_request("crm_steward", body))  # type: ignore[arg-type]
+        await _make("crm_steward", body)
     assert (refused.value.status_code, refused.value.code) == (
         400,
         "entity.identifier_kind_without_rules",
@@ -1825,9 +1843,7 @@ async def test_making_an_entity_with_an_identifier_kind_without_rules_is_refused
         ]
     assert stored == [] and kind == "email_address"
     declared = {**body, "normalization": {"identifier": {"e164_phone": ["e164"]}}}
-    assert await entities_router.create_entity(_request("crm_steward", declared)) == {  # type: ignore[arg-type]
-        "name": "party"
-    }
+    assert await _make("crm_steward", declared) == {"name": "party"}
 
 
 async def test_an_update_dropping_an_identifier_kinds_rules_is_refused_by_name(plane):
@@ -1846,7 +1862,7 @@ async def test_an_update_dropping_an_identifier_kinds_rules_is_refused_by_name(p
             },
         ],
     }
-    await entities_router.create_entity(_request("crm_steward", body))  # type: ignore[arg-type]
+    await _make("crm_steward", body)
     with pytest.raises(ApiError) as refused:
         await entities_router.update_entity(
             _request("entity_steward", {"normalization": {"identifier": {}}}),  # type: ignore[arg-type]
@@ -2003,7 +2019,7 @@ async def test_creating_an_entity_naming_a_parameterized_column_is_refused_namin
         "sources": [{"table_id": table_id, "column_name": "email", "role": "name"}],
     }
     with pytest.raises(ApiError) as refused:
-        await entities_router.create_entity(_request("crm_steward", body))  # type: ignore[arg-type]
+        await _make("crm_steward", body)
     assert refused.value.code == "entity.table_requires_parameters"
     assert refused.value.params["table"] == "get_user_by_name"
     assert "get_user_by_name" in refused.value.detail and "username" in refused.value.detail
@@ -2119,9 +2135,7 @@ async def test_an_alias_list_without_a_score_counts_every_row(plane):
 async def test_an_entity_is_made_with_its_alias_lists(plane):
     term_id, _ids = plane
     await _nicknames_table()
-    await entities_router.create_entity(
-        _request("entity_steward", {"term_id": term_id, "alias_lists": [NICKNAMES]})  # type: ignore[arg-type]
-    )
+    await _make("entity_steward", {"term_id": term_id, "alias_lists": [NICKNAMES]})
     read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
     assert [a["alias"] for a in read["alias_lists"]] == ["crm.nicknames.nick"]
 
@@ -2455,9 +2469,7 @@ async def test_a_term_offered_for_an_entity_makes_one(served):
         [offered] = [t for t in await _entity_terms() if t["term_id"] == term_id]
         assert offered["refusal"] is None
         source = {"table_id": ids["customers"], "column_name": column, "role": role}
-        await entities_router.create_entity(
-            _request("term_steward", {"term_id": term_id, "kind": kind, "sources": [source]})  # type: ignore[arg-type]
-        )
+        await _make("term_steward", {"term_id": term_id, "kind": kind, "sources": [source]})
 
 
 async def test_the_terms_for_an_entity_name_only_the_tables_the_caller_is_served(served):

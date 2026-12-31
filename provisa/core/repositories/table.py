@@ -59,6 +59,7 @@ from provisa.core.repositories.consequences import (
 from provisa.core.repositories.integrity import (
     Dependent,
     ObjectRef,
+    TableNames,
     refuse_view_calling_agent,
     remove_parts,
     rename_view,
@@ -572,7 +573,15 @@ async def upsert(
     async with conn.transaction():
         view_sql = getattr(table, "view_sql", None)
         if view_sql:
-            loop = await view_loop(conn, table.table_name, view_sql)
+            saved = TableNames.of(
+                {
+                    "table_name": table.table_name,
+                    "alias": table.alias,
+                    "domain_id": domain_policy.table_domain_id(table.domain_id, table.table_name),
+                    "schema_name": table.schema_name,
+                }
+            )
+            loop = await view_loop(conn, table.table_name, view_sql, saved)
             if loop:
                 raise ViewLoopRefused(loop)
             await refuse_view_calling_agent(conn, table.table_name, view_sql)  # REQ-2478
@@ -1042,7 +1051,14 @@ async def _upsert(
     # table row is written. Only that registration applies the model's tags; a sync never does.
     _registered_before = (
         await conn.execute_core(
-            select(registered_tables.c.id, registered_tables.c.computed_columns).where(
+            select(
+                registered_tables.c.id,
+                registered_tables.c.computed_columns,
+                registered_tables.c.alias,
+                registered_tables.c.table_name,
+                registered_tables.c.view_sql,
+                registered_tables.c.class_name,
+            ).where(
                 registered_tables.c.source_id == table.source_id,
                 registered_tables.c.schema_name == table.schema_name,
                 registered_tables.c.table_name == table.table_name,
@@ -1050,6 +1066,19 @@ async def _upsert(
         )
     ).first()
     _first_registration = _registered_before is None
+    # REQ-2141 (A SQL ALIAS IS NO CLASS): the first edit of its alias keeps the name the table had,
+    # which its Class is proposed from.
+    if (
+        _registered_before is not None
+        and _registered_before.class_name is None
+        and (_registered_before.alias or None) != (table.alias or None)
+    ):
+        values["class_name"] = table_business_name(
+            _registered_before.alias,
+            _registered_before.table_name,
+            view=_registered_before.view_sql is not None,
+        )
+        _update_columns.append("class_name")
     table_id = await conn.upsert_returning(
         registered_tables,
         values,
@@ -1115,6 +1144,7 @@ async def _upsert(
                 table_columns.c.synthetic_rule,
                 table_columns.c.fake_why,
                 table_columns.c.masks,
+                table_columns.c.rules_from,
             ).where(table_columns.c.table_id == table_id)
         )
     ).fetchall()
@@ -1285,6 +1315,8 @@ async def _upsert(
                 column_name=col.name,
                 visible_to=_ungrant_control_plane(col.visible_to, _control_plane),
                 masks=_stored_masks[col.name],
+                # REQ-1922: kept through a save: what the column was given is not copied again.
+                rules_from=_was.rules_from if (_was := _decided.get(col.name)) else None,
                 alias=getattr(col, "alias", None),
                 description=getattr(col, "description", None),
                 data_type=_data_type,
@@ -1471,8 +1503,13 @@ async def keep_unedited(conn: "Connection", table: Table) -> Table:
 
         kept["log"] = TableLog.model_validate(kept["log"])
     # REQ-2281: who adopted an entity's records, and when, is no field of the form; a view no
-    # longer materialized is no golden record.
-    if stored["golden_record"] is not None and table.view_sql and table.materialize:
+    # longer materialized is no golden record, nor is one registered where one was removed.
+    if (
+        stored["golden_record"] is not None
+        and not stored["retired"]
+        and table.view_sql
+        and table.materialize
+    ):
         from provisa.core.models import GoldenRecord
 
         kept["golden_record"] = GoldenRecord.model_validate(stored["golden_record"])
@@ -1800,6 +1837,8 @@ async def restore(conn: "Connection", table_id: int) -> bool:  # REQ-2248
             .where(registered_tables.c.id == table_id)
             .values(**retirement.cleared())
         )
+        if row["golden_record"] is not None:  # REQ-2281: it is of its entity's Class again
+            await glossary_repo.resync_table_refs(conn, table_id)
     return True
 
 
@@ -2159,6 +2198,9 @@ async def delete(  # REQ-014, REQ-1918, REQ-2248
             .where(registered_tables.c.id == table_id)
             .values(**retirement.values(reason))
         )
+        if row["golden_record"] is not None:
+            # REQ-2281 (amended 2026-12-29): a removed adopted view leaves its entity's Class.
+            await glossary_repo.resync_table_refs(conn, table_id)
         if generated:
             await entity_views.sync(conn)
     return True

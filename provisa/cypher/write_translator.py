@@ -1244,6 +1244,9 @@ class _MatchedRowWhere:
     def is_json_property(self, expr: Any) -> bool:
         return False
 
+    def is_session_json(self, expr: Any) -> bool:
+        return False  # its node is a model table's row, never a graph session's
+
     def is_null(self, expr: Any) -> bool:
         from provisa.gql.expr_ast import Literal
 
@@ -1292,6 +1295,14 @@ class _MatchedRowWhere:
         if distinct or name.lower() in _NOT_IN_A_WRITES_WHERE:
             raise self._refused(f"{name}()")
         return exp.Anonymous(this=name, expressions=args)
+
+    def resolve_item_function(
+        self,
+        name: str,
+        item: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        kind: str,
+    ) -> exp.Expression | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        raise self._refused(f"{name}() of an item of a list of graph elements")
 
     def resolve_node_id(
         self,

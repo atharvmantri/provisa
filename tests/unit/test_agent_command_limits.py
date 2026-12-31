@@ -195,7 +195,7 @@ def test_a_change_is_put_to_the_person_only_of_a_command_the_agent_names(monkeyp
     command = {"name": "add_note", "kind": "mutation", "arguments": [], "description": "Adds."}
     monkeypatch.setattr(command_tools, "change", lambda *_: command)
     agent = SimpleNamespace(
-        name="refund_desk", served=SimpleNamespace(commands=names), called=False
+        name="refund_desk", served=SimpleNamespace(commands=names), called=False, attended=True
     )
     calls = [{"id": "1", "name": "call_command", "input": {"name": "add_note", "arguments": {}}}]
     tools = [{"name": "call_command"}]
@@ -358,14 +358,17 @@ async def test_a_lookup_ended_by_the_start_names_the_starts_timeout():
     )
 
 
-async def test_a_lookup_of_a_start_with_no_time_left_has_none():
+async def test_a_lookup_of_a_start_with_no_time_left_has_none(monkeypatch):
+    # The watchdog acts on no expiry: what it would end is this test's own wait for the lookup,
+    # and the lookup, before it has said what it has left.
+    monkeypatch.setattr(request_deadline.Deadline, "_at_expiry", lambda _: None)
     outer = request_deadline.Deadline(0.0, transport="graphql", setting="limits.graphql_timeout")
     try:
-        with contextlib.suppress(TimeoutError), request_deadline.bound(outer):
+        with request_deadline.bound(outer):
             seen = await _remaining_in_lookup()
-            assert seen["left"] == 0.0  # type: ignore[index]
     finally:
         outer.stop()
+    assert seen["left"] == 0.0  # type: ignore[index]
 
 
 async def test_a_lookup_with_no_start_deadline_has_the_mcp_timeout():

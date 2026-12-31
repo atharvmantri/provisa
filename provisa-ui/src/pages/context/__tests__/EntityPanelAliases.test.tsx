@@ -104,6 +104,8 @@ const PARTY: EntityDetail = {
   name: "party",
   term_id: 7,
   hub_table_id: -1007,
+  text_type: null,
+  definition_generated: false,
   kind: "resolved",
   definition: "Someone we deal with",
   normalization: {},
@@ -286,10 +288,10 @@ describe("EntityPanel names tables and columns as SQL serves them", () => {
       names: {
         crm: {
           get_customers: {
-            eml: { alias: "customers", column_alias: "email" },
-            nm: { alias: "customers", column_alias: null },
+            eml: { table_id: 1, alias: "customers", column_alias: "email" },
+            nm: { table_id: 1, alias: "customers", column_alias: null },
           },
-          orders: { buyer: { alias: null, column_alias: null } },
+          orders: { buyer: { table_id: null, alias: null, column_alias: null } },
         },
       },
       hidden_count: 0,

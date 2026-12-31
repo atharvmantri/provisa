@@ -27,6 +27,7 @@ from provisa.api import _entity_tables
 from provisa.api._entity_admission import ALIASED, BLOCKED, NAMED, VETOED, WEIGHED, KeptReads
 from provisa.api.admin import entities_router, entity_alias_review_router
 from provisa.api.errors import ApiError
+from provisa.auth.models import AuthIdentity
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.entities.alias_review import COLUMN, FUZZY, MENTION, Evidence
 from provisa.entities import alias_review
@@ -164,22 +165,24 @@ async def test_every_table_feeding_an_entity_is_where_its_values_come_from():
                 # REQ-2281 (amended 2026-12-14): a source its rows name that no column is known
                 # for names no table.
                 "value_sources": [{"ref": "gone.name", "table_id": None, "column_name": None}],
-            }
+            },
+            {
+                # REQ-2282 (amended 2026-12-27): an entity with no grounding, its names found in
+                # a text scanned now and in one scanned no more.
+                "name": "company",
+                "term_id": 8,
+                "alias_lists": [],
+                "value_sources": [
+                    {"ref": "text:found", "table_id": 6, "column_name": "body"},
+                    {"ref": "text:found", "table_id": 9, "column_name": "body"},
+                ],
+            },
         ],
         [
             _source(1, "crm", "name"),
             _source(2, "crm", "alias"),
             _source(3, "billing", "attribute", {"table_id": 4}),
         ],
-        [
-            {
-                "name": "company",
-                "term_id": 8,
-                # A text scanned no more, that names of it were found in.
-                "value_sources": [{"ref": "text:found", "table_id": 9, "column_name": "body"}],
-            }
-        ],
-        [6],
         # REQ-2281 (amended 2026-12-01): each entity view by its registration's id.
         {
             (HUB, "party"): 101,
@@ -508,6 +511,59 @@ async def test_a_meta_role_is_shown_hub_names_when_every_member_reads_every_sour
     assert not await shown()
 
 
+@pytest.fixture
+def acting(steward, monkeypatch):
+    """``await acting(whole, *roles)``: the review read as all of ``roles`` at once, those in
+    ``whole`` reading every source of the hub whole."""
+    reach = {"billing_steward": ["entities", "billing"], "second_steward": ["entities", "crm"]}
+    for role, domains in reach.items():
+        access = {"own_domain_access": domains, "domain_access": domains}
+        held = {"id": role, "capabilities": ["table_registration"], **access}
+        monkeypatch.setitem(appmod.state.roles, role, held)
+
+    async def read(whole: set[str], *roles: str) -> tuple[list[str], int]:
+        meta = "meta:" + "+".join(roles)
+        monkeypatch.setitem(appmod.state.meta_roles, meta, roles)
+        held = frozenset((role, steward.hub) for role in whole)
+        monkeypatch.setattr(appmod.state, "entity_held_whole", held)
+        request = _request(meta)
+        request.state.identity = AuthIdentity(
+            user_id=PERSON, email=None, display_name=None, roles=[*roles], acting_roles=[*roles]
+        )
+        out = await entity_alias_review_router.review(request)
+        return [s["alias"] for s in out["suggestions"]], out["hidden_count"]
+
+    return read
+
+
+@pytest.mark.parametrize("other", ["entity_reader", "second_steward", "billing_steward"])
+async def test_a_role_added_takes_no_suggestion_away(acting, other):
+    # REQ-2281 (amended 2026-12-30): one role that may be shown a suggestion alone is enough.
+    alone = await acting({"entity_steward"}, "entity_steward")
+    assert alone == (["A1", "A2", "A3"], 0)
+    assert await acting({"entity_steward"}, "entity_steward", other) == alone
+    assert await acting({"entity_steward"}, other, "entity_steward") == alone
+
+
+async def test_what_several_roles_read_is_not_put_together(acting):
+    # The reader of every source is no steward, so no suggestion is its to be shown.
+    seen = await acting({"entity_reader"}, "entity_steward", "entity_reader")
+    assert seen == (["A1"], 2)
+    # One steward reaches crm, the other reads the hub's names: neither alone is shown the crm
+    # name beside the hub's (A2); the second is shown the one found in text.
+    seen = await acting({"billing_steward"}, "entity_steward", "billing_steward")
+    assert seen == (["A1", "A3"], 1)
+
+
+async def test_the_hook_is_asked_as_the_role_a_suggestion_is_shown_to(steward, acting):
+    hook = steward.hooked(_Hook())
+    await acting({"entity_steward"}, "second_steward", "entity_steward")
+    assert {tuple(a.roles) for a in hook.asked} == {("second_steward",), ("entity_steward",)}
+    hook.asked.clear()
+    await acting({"entity_steward"}, "entity_reader", "entity_steward")
+    assert {tuple(a.roles) for a in hook.asked} == {("entity_steward",)}
+
+
 async def test_unmatched_rows_are_the_stewards_own_read(plane, monkeypatch):  # noqa: F811
     """Counted as the system, shown as the steward's role reads the link table, and only in the
     domains it reaches."""
@@ -811,7 +867,13 @@ async def test_found_names_of_a_text_the_steward_does_not_read_whole_are_counted
 
 async def test_found_names_are_counted_for_a_reader_who_is_no_steward(found_names):
     out = await _found("entity_reader")
-    assert out == {"can_decide": False, "choices": {}, "values": [], "hidden_count": 1}
+    assert out == {
+        "can_decide": False,
+        "choices": {},
+        "undecided": [],
+        "values": [],
+        "hidden_count": 1,
+    }
 
 
 def _exclusion(raw: str | None) -> dict:

@@ -56,7 +56,7 @@
     "edit": "編輯",
     "definitionLabel": "定義",
     "referencesTitle": "引用",
-    "refersTo": "透過 {{relationship}} 參照 {{table_name}}.{{column_name}}",
+    "refersTo": "透過 {{relationship}} 參照 <column>{{table_name}}.{{column_name}}</column>",
     "noReferences": "暫無引用。",
     "aliasesTitle": "別名",
     "noAliases": "沒有別名。",
@@ -81,8 +81,8 @@
     "aliasListCutoffLabel": "門檻",
     "aliasListCutoffNone": "無",
     "aliasListMapsTo": "配對為",
-    "aliasListScored": "按 {{score}} 評分",
-    "aliasListScoredCutoff": "按 {{score}} 評分，至少 {{cutoff}}",
+    "aliasListScored": "按 <column>{{score}}</column> 評分",
+    "aliasListScoredCutoff": "按 <column>{{score}}</column> 評分，至少 {{cutoff}}",
     "addAliasList": "新增別名清單",
     "removeAliasList": "移除別名清單",
     "exclusionsTitle": "排除項目",
@@ -191,6 +191,7 @@
       "accepted": "已新增別名：{{count}}。",
       "declined": "已拒絕別名：{{count}}。",
       "empty": "沒有別名建議。",
+      "hidden": "對您的角色隱藏：{{count}}",
       "signal": {
         "match": "配對分數",
         "similarity": "名稱相似度",
@@ -237,7 +238,15 @@
       "suggested": "建議：{{what}}",
       "aliasTarget": "{{entity}}（{{name}} 的別名）",
       "filterPlaceholder": "篩選名稱",
-      "noMatch": "沒有符合篩選條件的名稱。"
+      "noMatch": "沒有符合篩選條件的名稱。",
+      "choiceTitle": "為{{type}}選擇實體",
+      "choiceWhy": "名為「{{name}}」的詞語已存在，因此這些名稱正在等待選擇。",
+      "choiceHelp": "這些名稱會成為現有詞語的實體或獨立詞語的實體的記錄。只需選擇一次，之後的掃描都會遵循。已關閉的實體不接受新記錄。",
+      "choiceLabel": "詞語",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}})，已關閉",
+      "choiceSeparate": "新詞語：{{name}}",
+      "chosen": "此類型的名稱現在是 {{entity}} 的記錄。"
     },
     "definedTitle": "定義於",
     "newTitle": "新增實體",
@@ -249,6 +258,10 @@
     "pickNoTerm": "沒有合適的詞語？實體需要先有詞語。",
     "pickCreate": "在詞彙表中建立詞語",
     "pickCreateNamed": "在詞彙表中建立詞語「{{name}}」",
-    "goldenRelationships": "隨之建立的關聯："
+    "goldenRelationships": "隨之建立的關聯：",
+    "definitionGenerated": "自動產生",
+    "textSource": "文字中發現的名稱",
+    "textSourceOf": "在已掃描文字中發現的名稱是此實體的記錄：{{type}}。",
+    "textHandling": "文字中發現的名稱如何處理"
   }
 }

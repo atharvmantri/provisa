@@ -29,7 +29,7 @@ from provisa.compiler.naming import (
 )
 from provisa.compiler.drifted_columns import DriftedColumns, drifted
 from provisa.compiler.native_nested import NestedColumn, NestedColumns
-from provisa.compiler.native_subtype import SubtypeColumns
+from provisa.compiler.native_subtype import RegisteredColumns, SubtypeColumns
 from provisa.compiler.schema_types import physical_table_name
 import sqlglot.expressions as exp
 from graphql import GraphQLEnumType
@@ -75,8 +75,9 @@ def _lookup_column_type(
 ) -> str:
     """Look up a column's the engine data type.
 
-    Checks compile-time column_types first; falls back to schema_service
-    live the engine query when catalog/schema/table are provided.
+    Checks compile-time column_types first, then the table's computed columns (REQ-2378), whose
+    type is their expression's; falls back to schema_service live the engine query when
+    catalog/schema/table are provided.
     """
     from provisa.compiler.schema_gen import SchemaInput
 
@@ -85,6 +86,17 @@ def _lookup_column_type(
     for meta in col_metas:
         if meta.column_name == column_name:
             return meta.data_type
+    row = next(t for t in si.tables if t["id"] == table_id)
+    computed = row.get("computed_columns") or []
+    if any(c["name"] == column_name for c in computed):
+        from provisa.compiler.computed_expand import types_of
+
+        # The model alone tells it: no engine's catalog holds a computed column, and a source an
+        # engine reads only landed (a GraphQL API on Trino) has no catalog there to ask. An
+        # expression whose inputs do not tell its type (type_of is None) is compared as text, as
+        # any column of no known type is.
+        stored = [{"column_name": m.column_name, "data_type": m.data_type} for m in col_metas]
+        return types_of(row["table_name"], computed, stored)[column_name] or "varchar"
     if catalog and schema and table:
         from provisa.compiler import schema_service
 
@@ -928,6 +940,28 @@ def _columns_of_subtypes(
     return out
 
 
+def _registered_columns(
+    si: object,  # object-ok: circular-import boundary — SchemaInput imported inside function body
+    physical_map: dict[tuple[str, str], str],
+) -> RegisteredColumns:
+    """REQ-2171: the stored name of every column of each registered table that its relation holds,
+    keyed like ``_columns_of_subtypes``. Two sources' tables of one schema and name are one key: with
+    other columns, neither's are known by it."""
+    from provisa.compiler.schema_gen import SchemaInput
+    from provisa.compiler.stage2 import columns_held
+
+    assert isinstance(si, SchemaInput)
+    found: dict[tuple[str, str], set[frozenset[str]]] = {}
+    for td in si.tables:
+        key = (
+            td["schema_name"].lower(),
+            physical_table_name(physical_map, td["source_id"], td["table_name"]).lower(),
+        )
+        held = columns_held(td["id"], td.get("columns") or [], si.columns_outside_relation)
+        found.setdefault(key, set()).add(frozenset(c["column_name"].lower() for c in held))
+    return {key: names.pop() for key, names in found.items() if len(names) == 1}
+
+
 @functools.lru_cache(maxsize=4096)
 def _is_instant_type(data_type: str) -> bool:
     """Whether the stored column type ``data_type`` reads as a timestamptz. Kept per type string:
@@ -1034,6 +1068,7 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
     ctx.nested_columns = _nested_columns(si, physical_map)
     ctx.drifted_columns = _drifted_columns(si, physical_map)
     ctx.subtype_columns = _columns_of_subtypes(si, physical_map, lambda s: s.semantics is not None)
+    ctx.registered_columns = _registered_columns(si, physical_map)
     # Money too: an engine may hold it in its source's text form (transpiler.pg_money).
     ctx.read_columns = _columns_of_subtypes(
         si, physical_map, lambda s: s.base == "text" or s.semantics == "money"

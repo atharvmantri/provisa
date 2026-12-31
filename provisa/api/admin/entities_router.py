@@ -30,6 +30,7 @@ import types
 from typing import TYPE_CHECKING, Annotated, Any, cast
 
 from fastapi import APIRouter, Query, Request
+from pydantic import BaseModel
 from sqlalchemy import select
 
 from provisa.api.admin._guards import require_active_org_id
@@ -134,9 +135,13 @@ def _require_steward(request: Request) -> None:
 
 
 def _is_steward(request: Request) -> bool:
+    return stewards(getattr(request.state, "identity", None))
+
+
+def stewards(identity: Any) -> bool:
+    """Whether ``identity`` may decide what the Entities domain holds."""
     from provisa.api.app import state
 
-    identity = getattr(request.state, "identity", None)
     return right_domain_refusal(identity, state, ENTITY_RIGHT, {ENTITIES_DOMAIN_ID}) is None
 
 
@@ -459,6 +464,8 @@ def _hub_table_id(name: str) -> int | None:
 
 
 def _public(entity: dict) -> dict:
+    from provisa.entities.text.builtin import definition_generated
+
     return {
         "name": entity["name"],
         "term_id": entity["term_id"],
@@ -468,6 +475,10 @@ def _public(entity: dict) -> dict:
         # REQ-2281 (amended 2026-12-03): the kind in the term's entity block.
         "kind": entity["kind"],
         "definition": entity["definition"],
+        # REQ-2282 (amended 2026-12-27): the type of name found in text whose names are its rows,
+        # and whether its term's definition is still the one generated for that type.
+        "text_type": entity["text_type"],
+        "definition_generated": definition_generated(entity),
         "normalization": entity["normalization"],
         "canonical": entity["canonical"],
         "closed": entity["closed"],
@@ -1054,10 +1065,10 @@ def _exclusion_row(e: dict, allowed: frozenset[str] | None, reads: Any) -> dict:
 
 async def _place_aliases(
     conn: "Connection", places: "Iterable[tuple[str | None, str | None, str | None]]"
-) -> dict[tuple[str | None, str | None, str | None], dict[str, str | None]]:
-    """The names SQL serves each place's table and column by, by the place (domain, table, column).
+) -> dict[tuple[str | None, str | None, str | None], dict[str, int | str | None]]:
+    """Each place's table id and the names SQL serves its table and column by, by the place (domain, table, column).
     A link or an exclusion keeps the place it came from after the table is gone, which then has no
-    alias, as the place of a whole key's exclusion, which names none, has none."""
+    id and no alias, as the place of a whole key's exclusion, which names none, has none."""
     from provisa.core.schema_org import registered_tables
 
     wanted = set(places)
@@ -1076,7 +1087,10 @@ async def _place_aliases(
     held = {p: (ids[p[:2]], cast(str, p[2])) for p in wanted if p[:2] in ids}
     aliases = await groundings.served_aliases(conn, held.values())
     return {
-        p: aliases[held[p]] if p in held else {"alias": None, "column_alias": None} for p in wanted
+        p: {"table_id": held[p][0], **aliases[held[p]]}
+        if p in held
+        else {"table_id": None, "alias": None, "column_alias": None}
+        for p in wanted
     }
 
 
@@ -1259,8 +1273,40 @@ async def _refuse_kinds_without_rules(conn: "Connection", name: str) -> None:
             built.rules_for("identifier", g["key_space"])
 
 
+class EntityColumn(BaseModel):
+    """A column of a registered table."""
+
+    table_id: int
+    column_name: str
+
+
+class EntitySource(EntityColumn):
+    """A column that feeds the entity, and the role its values have there."""
+
+    role: str
+    key_space: str | None = None
+    separator: str | None = None
+
+
+class NewEntity(BaseModel):
+    """What an entity is made from. The rules are checked by the store, which names a bad one."""
+
+    term_id: int
+    kind: str = "resolved"
+    sources: list[EntitySource] | None = None
+    not_sources: list[EntityColumn] | None = None
+    normalization: dict[str, Any] | None = None
+    disclosure: str = "count"
+    survivorship: str = "most_complete"
+    fuzzy_threshold: Any = None
+    name_frequency_threshold: Any = None
+    blocking_keys: Any = None
+    block_size_limit: Any = None
+    alias_lists: Any = None
+
+
 @router.post("")
-async def create_entity(request: Request) -> dict:
+async def create_entity(request: Request, new: NewEntity) -> dict:
     """REQ-2281 (amended 2026-12-01): make the entity of a term, confirming the roles of the
     groundings the body lists (``sources``: table id, column, role, key space, separator) in
     the same step. Confirming a role is the right in each column's domain. Refused by name when
@@ -1274,7 +1320,8 @@ async def create_entity(request: Request) -> dict:
     from provisa.api.admin.domain_guard import table_domain
 
     _require_steward(request)
-    body = await request.json()
+    # Only what was sent: a setting left out takes its default where it is read below.
+    body = new.model_dump(exclude_unset=True)
     by = getattr(getattr(request.state, "identity", None), "user_id", None)
     listed = list(body.get("sources") or [])
     withdrawn = list(body.get("not_sources") or [])

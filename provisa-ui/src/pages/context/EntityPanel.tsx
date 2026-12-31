@@ -20,7 +20,7 @@
 // blocking, exclusions) and References (references and edges).
 
 import { useEffect, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
   ActionIcon,
@@ -35,6 +35,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
+import { commaSeparated } from "../../components/entityName";
 import { LoadingLine } from "../../components/LoadingLine";
 import { DetailTabList } from "../../components/detail/DetailTabList";
 import { Pencil, RefreshCw } from "lucide-react";
@@ -76,6 +77,7 @@ import {
 } from "../../lib/servedNames";
 import { blockingKeyLabel, identifierKinds, placeOf } from "./entityPlaces";
 import { RecordsTab } from "./RecordsTab";
+import { GeneratedBadge, TextHandlingLink } from "./textSource";
 
 const SCAN_COLOR: Record<EntityScan["state"], string> = {
   never: "gray",
@@ -154,7 +156,12 @@ function ReverseForm({
         onCancel={onCancel}
         saving={saving}
         action={
-          <Button onClick={save} loading={saving} data-testid="entity-reverse-submit">
+          <Button
+            data-changes="true"
+            onClick={save}
+            loading={saving}
+            data-testid="entity-reverse-submit"
+          >
             {t("entitiesPage.reverse")}
           </Button>
         }
@@ -205,6 +212,13 @@ function RungBadges({ testId, links }: { testId: string; links: EntityReferenceL
   );
 }
 
+/** The link to column ``column`` of table ``table``, its words filled in by a translated sentence. */
+const columnLink = (table: number, column: string) => (
+  <EntityLink kind="column" id={column} table={table}>
+    {null}
+  </EntityLink>
+);
+
 /** A grounding that is a source: a confirmed role. */
 function isSource(g: TermGrounding): boolean {
   return g.role !== null;
@@ -235,11 +249,17 @@ function ReferencedBySection({ referencing }: { referencing: TermGrounding[] }) 
                 {placeOf(g)}
               </EntityLink>{" "}
               <Text span fz="xs" c="dimmed">
-                {t("entitiesPage.refersTo", {
-                  ...g.references,
-                  table_name: servedTableName(g.references),
-                  column_name: servedColumnName(g.references),
-                })}
+                <Trans
+                  i18nKey="entitiesPage.refersTo"
+                  values={{
+                    relationship: g.references.relationship,
+                    table_name: servedTableName(g.references),
+                    column_name: servedColumnName(g.references),
+                  }}
+                  components={{
+                    column: columnLink(g.references.table_id, g.references.column_name),
+                  }}
+                />
               </Text>
             </List.Item>
           ),
@@ -295,6 +315,27 @@ function GroundingItem({ entity, g }: { entity: EntityDetail; g: TermGrounding }
   );
 }
 
+/** A column holding references, as its link; its name alone once its table is out of service. */
+function ReferencingColumn({
+  table,
+  column,
+  names,
+}: {
+  table: string;
+  column: string;
+  names: EntityReferences["names"][string][string][string];
+}) {
+  const name = (
+    <Code>{servedTableColumn({ table_name: table, column_name: column, ...names })}</Code>
+  );
+  if (names.table_id === null) return name;
+  return (
+    <EntityLink kind="column" id={column} table={names.table_id}>
+      {name}
+    </EntityLink>
+  );
+}
+
 /** The entity's references the reader may see, as counts of links per column, by domain. */
 function ReferencesSection({ entity }: { entity: EntityDetail }) {
   const { t } = useTranslation();
@@ -328,13 +369,11 @@ function ReferencesSection({ entity }: { entity: EntityDetail }) {
               {Object.entries(byTable).flatMap(([table, byColumn]) =>
                 Object.entries(byColumn).map(([column, links]) => (
                   <List.Item key={`${table}.${column}`}>
-                    <Code>
-                      {servedTableColumn({
-                        table_name: table,
-                        column_name: column,
-                        ...refs.names[domain][table][column],
-                      })}
-                    </Code>{" "}
+                    <ReferencingColumn
+                      table={table}
+                      column={column}
+                      names={refs.names[domain][table][column]}
+                    />{" "}
                     {t("entitiesPage.linkCount", { count: links.length })}{" "}
                     <RungBadges
                       testId={`entity-reference-rungs-${domain}.${table}.${column}`}
@@ -461,6 +500,7 @@ export function EntityPanel({
               </Tip>
               <Tip text={t("entitiesPage.refresh")} named>
                 <ActionIcon
+                  data-changes="true"
                   aria-label={t("entitiesPage.refresh")}
                   data-testid={`entity-refresh-${entity.name}`}
                   onClick={() => void act(() => refreshEntity(entity.name))}
@@ -520,7 +560,16 @@ export function EntityPanel({
                     </EntityLink>
                   ),
                 },
-                { label: t("entitiesPage.definitionLabel"), value: entity.definition ?? "" },
+                {
+                  label: t("entitiesPage.definitionLabel"),
+                  value: entity.definition_generated ? (
+                    <>
+                      {entity.definition} <GeneratedBadge testId="entity-definition-generated" />
+                    </>
+                  ) : (
+                    (entity.definition ?? "")
+                  ),
+                },
                 {
                   label: t("entitiesPage.disclosureLabel"),
                   value: t(`entitiesPage.disclosure.${entity.disclosure}`),
@@ -553,9 +602,21 @@ export function EntityPanel({
         <Tabs.Panel value="sources" pt="sm">
           <PanelBody>
             <PanelSection title={t("graph3d.section_source")} data-testid="entity-groundings">
-              {entity.groundings.length === 0 && entity.hidden_groundings === 0 && (
-                <Text c="dimmed" fz="sm">
-                  {t("entitiesPage.noGroundings")}
+              {entity.groundings.length === 0 &&
+                entity.hidden_groundings === 0 &&
+                entity.text_type === null && (
+                  <Text c="dimmed" fz="sm">
+                    {t("entitiesPage.noGroundings")}
+                  </Text>
+                )}
+              {/* REQ-2281 (amended 2026-12-27, ONE KIND OF ENTITY): names found in text are a
+                  source. */}
+              {entity.text_type !== null && (
+                <Text fz="sm" data-testid="entity-text-source">
+                  {t("entitiesPage.textSourceOf", {
+                    type: t(`entityTextScan.type.${entity.text_type}`),
+                  })}{" "}
+                  <TextHandlingLink testId="entity-text-handling" />
                 </Text>
               )}
               {/* Maintainer request 2026-12-08: the sources first; every grounding that is not a source
@@ -613,7 +674,13 @@ export function EntityPanel({
                         {t(`entitiesPage.survivorship.${a.survivorship}`)}
                       </Badge>{" "}
                       <Text span fz="xs" c="dimmed">
-                        {a.columns.map(servedTableColumn).join(", ")}
+                        {commaSeparated(
+                          a.columns.map((c) => (
+                            <EntityLink kind="column" id={c.column_name} table={c.table_id}>
+                              {servedTableColumn(c)}
+                            </EntityLink>
+                          )),
+                        )}
                         {a.hidden_columns > 0 &&
                           ` · ${t("entitiesPage.hiddenSources", { count: a.hidden_columns })}`}
                       </Text>
@@ -639,7 +706,9 @@ export function EntityPanel({
                     return (
                       <List.Item key={`${c.table_id}.${c.column_name}`}>
                         {g !== undefined ? (
-                          <Code>{placeOf(g)}</Code>
+                          <EntityLink kind="column" id={g.column_name} table={g.table_id}>
+                            <Code>{placeOf(g)}</Code>
+                          </EntityLink>
                         ) : (
                           <Text span fz="sm" c="dimmed">
                             {t("entitiesPage.canonicalHidden")}
@@ -705,7 +774,7 @@ export function EntityPanel({
                           {t("entitiesPage.aliasListHidden")}
                         </Text>
                       ) : (
-                        <AliasListLabel place={a.shown} cutoff={a.cutoff} />
+                        <AliasListLabel place={a.shown} cutoff={a.cutoff} list={a} />
                       )}
                     </List.Item>
                   ))}

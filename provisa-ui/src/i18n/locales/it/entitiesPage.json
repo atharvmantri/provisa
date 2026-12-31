@@ -56,7 +56,7 @@
     "edit": "Modifica",
     "definitionLabel": "Definizione",
     "referencesTitle": "Riferimenti",
-    "refersTo": "fa riferimento a {{table_name}}.{{column_name}}, tramite {{relationship}}",
+    "refersTo": "fa riferimento a <column>{{table_name}}.{{column_name}}</column>, tramite {{relationship}}",
     "noReferences": "Ancora nessun riferimento.",
     "aliasesTitle": "Alias",
     "noAliases": "Nessun alias.",
@@ -81,8 +81,8 @@
     "aliasListCutoffLabel": "Soglia",
     "aliasListCutoffNone": "Nessuna",
     "aliasListMapsTo": "corrisponde a",
-    "aliasListScored": "con punteggio da {{score}}",
-    "aliasListScoredCutoff": "con punteggio da {{score}}, almeno {{cutoff}}",
+    "aliasListScored": "con punteggio da <column>{{score}}</column>",
+    "aliasListScoredCutoff": "con punteggio da <column>{{score}}</column>, almeno {{cutoff}}",
     "addAliasList": "Aggiungi elenco di alias",
     "removeAliasList": "Rimuovi l'elenco di alias",
     "exclusionsTitle": "Esclusioni",
@@ -191,6 +191,7 @@
       "accepted": "Alias aggiunti: {{count}}.",
       "declined": "Alias rifiutati: {{count}}.",
       "empty": "Nessun suggerimento di alias.",
+      "hidden": "Nascosti al tuo ruolo: {{count}}",
       "signal": {
         "match": "Punteggio di corrispondenza",
         "similarity": "Somiglianza dei nomi",
@@ -237,7 +238,15 @@
       "suggested": "Suggerimento: {{what}}",
       "aliasTarget": "{{entity}} (alias di {{name}})",
       "filterPlaceholder": "Filtra nomi",
-      "noMatch": "Nessun nome trovato corrisponde al filtro."
+      "noMatch": "Nessun nome trovato corrisponde al filtro.",
+      "choiceTitle": "Scegli l'entità per {{type}}",
+      "choiceWhy": "Esiste già un termine chiamato \"{{name}}\", quindi questi nomi attendono una scelta.",
+      "choiceHelp": "I nomi diventano record dell'entità del termine esistente o di un termine separato. La scelta si fa una volta sola e le scansioni successive la seguono. Un'entità chiusa non accetta nuovi record.",
+      "choiceLabel": "Termine",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}}), chiusa",
+      "choiceSeparate": "Nuovo termine: {{name}}",
+      "chosen": "I nomi di questo tipo sono ora record di {{entity}}."
     },
     "definedTitle": "Definito in",
     "newTitle": "Nuova entità",
@@ -251,6 +260,10 @@
     "pickCreateNamed": "Crea il termine \"{{name}}\" nel glossario",
     "linkCount_many": "{{count}} di collegamenti",
     "savedRequested_many": "Salvato. {{count}} di modifiche di ruolo sono state inviate agli steward dei loro domini.",
-    "goldenRelationships": "Relazioni create con essa:"
+    "goldenRelationships": "Relazioni create con essa:",
+    "definitionGenerated": "Generata",
+    "textSource": "nomi trovati nel testo",
+    "textSourceOf": "I nomi trovati nel testo analizzato sono record di questa entità: {{type}}.",
+    "textHandling": "Come vengono gestiti i nomi trovati nel testo"
   }
 }

@@ -51,7 +51,9 @@ from provisa.gql.expr_ast import (
     Term,
     Variable,
 )
+from provisa.gql.parameter_conditions import with_parameters
 from provisa.gql.translator_types import (
+    WRITTEN,
     AS_NODE,
     NODE_IDENTITY,
     NODE_KEY,
@@ -188,7 +190,7 @@ def _keyed(expr: CypherExpr) -> CypherExpr:
     while isinstance(expr, Paren):
         expr = expr.inner
     if isinstance(expr, Index) and isinstance(expr.index, Literal) and expr.index.kind == "string":
-        return Property(obj=expr.obj, name=str(expr.index.value))
+        return Property(obj=expr.obj, name=str(expr.index.value), written=True)
     return expr
 
 
@@ -486,10 +488,11 @@ class TranslatorExprContext:
         # a computed object) falls through to a quoted member access on the lowered object.
         var = obj.name if isinstance(obj, exp.Column) and not obj.table else None
         t = self._t
+        written = bool(obj.meta.get(WRITTEN))
         endpoint = obj.meta.get(ENDPOINT_OF)
         if endpoint is not None:
             # startNode(r).name, endNode(r).name: the end's own column, null where r is absent.
-            return endpoint(name)
+            return endpoint(name, written)
         if obj.meta.get(virtual.MADE):
             return self._json_node_value(obj, name)  # REQ-2168: a value it was given
         if isinstance(obj, exp.Anonymous) and obj.name.lower() == AS_NODE.lower():
@@ -620,7 +623,7 @@ class TranslatorExprContext:
                 return exp.Null()
             info = t._var_table.get(var)
             if info and info[1] is not None:
-                return self._node_property(info[0], info[1], name)
+                return self._node_property(info[0], info[1], name, written)
             return _col(name, info[0] if info else var)
         if (
             isinstance(obj, exp.Column)
@@ -665,14 +668,23 @@ class TranslatorExprContext:
         return exp.column(name, table=table, quoted=True)
 
     @staticmethod
-    def _node_property(alias: str, nm: NodeMapping, name: str) -> exp.Expression:
-        """Property ``name`` of the node of table ``nm`` read under ``alias``: its column."""
+    def _node_property(
+        alias: str, nm: NodeMapping, name: str, written: bool = False
+    ) -> exp.Expression:
+        """Property ``name`` of the node of table ``nm`` read under ``alias``: its column.
+        ``written``: the Cypher statement names it so, by a name that is never a parameter
+        column's stored one (REQ-2518)."""
         if name == NODE_KEY_PROPERTY:
             return node_key(alias, nm)
         sql_alias = nm.properties.get(name)
         if sql_alias:
             return _col(sql_alias, alias)
-        parameter = nm.parameter_column(name)
+        if written:
+            shared = nm.shared_parameter(name)
+            if shared is not None:
+                # Another spelling of a name that is a parameter and a column: the column.
+                return _col(nm.properties[shared[0]], alias)
+        parameter = nm.written_parameter(name) if written else nm.parameter_column(name)
         if parameter is not None:
             # REQ-1986: the parameter's column, which the statement's binding step
             # assigns by equality or IN and refuses under any other condition.
@@ -843,7 +855,7 @@ class TranslatorExprContext:
         if isinstance(expr, Property):
             held = self.map_itself(expr.obj)
             if held is not expr.obj:
-                return Property(obj=held, name=expr.name)
+                return dataclasses.replace(expr, obj=held)
         return expr
 
     def _bound_name(self, held: exp.Expression) -> str | None:
@@ -1167,6 +1179,29 @@ class TranslatorExprContext:
             return False
         held = self.property_type(exp.column(expr.obj.name), expr.name)
         return held is not None and held.lower() == "json"
+
+    def is_session_json(self, expr: CypherExpr) -> bool:
+        """Whether ``expr`` is a graph session's property held as JSON (REQ-2176), or a variable a
+        WITH binds to one: never a map, which a session stores none of, so what has parts there
+        is a point."""
+        from provisa.gql.expr_ast import Paren, Property
+        from provisa.gql.label_map import is_session_node
+        from provisa.gql.translator_union import union_labels
+
+        while isinstance(expr, Paren):
+            expr = expr.inner
+        if isinstance(expr, Variable):
+            return expr.name in self._t._session_json_vars and expr.name not in self._over
+        if not (isinstance(expr, Property) and isinstance(expr.obj, Variable)):
+            return False
+        if not self.is_json_property(expr):
+            return False
+        domain = self._t._domain_nodes.get(expr.obj.name)
+        if domain is not None:
+            labels = [self._t._lm.nodes[n] for n in union_labels(self._t._lm, domain)]
+            return all(is_session_node(nm) for nm in labels if expr.name in nm.properties)
+        nm = self._t._var_table.get(expr.obj.name, (None, None))[1]
+        return isinstance(nm, NodeMapping) and is_session_node(nm)
 
     def element_list_kind(self, expr: CypherExpr) -> str | None:
         return self._t._element_list_kind(expr)
@@ -1523,6 +1558,9 @@ class TranslatorExprContext:
             # A variable held under another name (a node a WITH carries as its rows) is lowered
             # to that name, and says which variable it is.
             var = args[0].meta.get(VARIABLE_OF, var)
+        elif args and args[0].meta.get(VARIABLE_OF) in self._t._union_columns:
+            # A node of a union of labels' rows, held as a WITH's columns: no one column is it.
+            var = args[0].meta[VARIABLE_OF]
         result = None
         if var is not None:
             result = self._graph_scalar_fn(name, var)
@@ -1634,12 +1672,15 @@ class TranslatorExprContext:
             return _anon("cardinality", held) if name == "length" else held
         nm = (t._var_table.get(var) or (None, None))[1]
         if name == "length":
+            if var in t._path_vars and t._path_vars[var][2] and var in t._walk_hops:
+                # A walk of the model counts its hops (#309). Its relationships counted would be
+                # their rows' columns, which the relationship guard reads as two rows compared.
+                return t._walk_hops[var].copy()
             if var in t._path_vars and var in t._walk_trails:
                 # A path of a session's pattern of several hops: its relationships, counted.
                 return _anon("cardinality", t._walk_trails[var][1].copy())
-            # A recursive walk counts its hops (#309); shortestPath reads the same column.
-            recursive = var in t._path_vars and t._path_vars[var][2]
-            if t._shortestpath_hops_col is not None or recursive:
+            # A recursive walk counts its hops (#309).
+            if var in t._path_vars and t._path_vars[var][2]:
                 return _col("hops", "_t")
             steps = t._path_steps.get(var)
             hops = 1 if steps is None else len(steps[1])
@@ -1657,8 +1698,10 @@ class TranslatorExprContext:
                 alias = t._var_table[var][0]
                 return model_labels(t._lm, nm, node_identity(alias, nm))
             # A node matched with no label: the label of the table its row is from.
-            if var in t._domain_nodes:
-                return exp.Array(value_constructor=False, expressions=[_col("__label", var)])
+            if var in t._domain_nodes or var in t._union_columns:
+                # Its union's row, or the WITH's carrying it.
+                held_in = t._var_table.get(var, (var, None))[0]
+                return exp.Array(value_constructor=False, expressions=[_col("__label", held_in)])
             if var in t._all_rels_node_vars:
                 # An end of a read of every relationship: the label its JSON names, none where it
                 # names none (a session node with no label).
@@ -1681,7 +1724,7 @@ class TranslatorExprContext:
                 )
             return None
         if name == "keys":
-            if nm is None and var in t._domain_nodes:
+            if nm is None and (var in t._domain_nodes or var in t._union_columns):
                 return self._union_keys(var)
             if nm is None and var in t._all_rels_node_vars:
                 # An end of a read of every relationship: those its value holds set.
@@ -1810,7 +1853,9 @@ class TranslatorExprContext:
         return _anon("JSON_EXTRACT", _col(NODE_COLUMN, alias), exp.Literal.string("$.properties"))
 
     def resolve_element_properties(self, name: str) -> exp.Expression | None:
-        if name in self._t._domain_nodes and self._t._var_table.get(name, (name, None))[1] is None:
+        t = self._t
+        of_union = name in t._domain_nodes or name in t._union_columns
+        if of_union and t._var_table.get(name, (name, None))[1] is None:
             return self._union_properties(name)
         if name in self._t._all_rels_rel_vars:
             # A relationship of a read of every relationship: its own properties, held beside
@@ -1962,11 +2007,11 @@ class TranslatorExprContext:
                 )
             )
             # What a property read of it resolves against (resolve_property).
-            node.meta[ENDPOINT_OF] = lambda name: guarded(
+            node.meta[ENDPOINT_OF] = lambda name, written: guarded(
                 oriented_rel(
                     endpoints,
                     either_way,
-                    lambda ends: self._node_property(*end_of(ends), name),
+                    lambda ends: self._node_property(*end_of(ends), name, written),
                 )
             )
             return node
@@ -1977,7 +2022,9 @@ class TranslatorExprContext:
             if node_info and node_info[1] is not None:
                 node = t._build_node_object_expr(node_alias, node_info[1])
                 end_alias, end_nm = node_info[0], node_info[1]
-                node.meta[ENDPOINT_OF] = lambda name: self._node_property(end_alias, end_nm, name)
+                node.meta[ENDPOINT_OF] = lambda name, written: self._node_property(
+                    end_alias, end_nm, name, written
+                )
                 return node
             return exp.Column(this=exp.Star(), table=exp.to_identifier(node_alias))
         if var in t._all_rels_rel_vars:
@@ -2013,7 +2060,7 @@ class TranslatorExprContext:
         alias, nm = info
         if nm is not None:
             return _col(LABELS_COLUMN, alias) if is_session_node(nm) else None
-        if var in self._t._labels_unions:
+        if LABELS_COLUMN in self._t._union_columns.get(var, ()):
             # Its union's row, or the WITH's carrying it.
             return _col(LABELS_COLUMN, alias)
         return None
@@ -2087,7 +2134,7 @@ class TranslatorExprContext:
                 row_label = _anon(
                     "JSON_EXTRACT_SCALAR", exp.column(var), exp.Literal.string("$.label")
                 )
-            elif domain is not None and var is not None:
+            elif var is not None and (domain is not None or var in self._t._union_columns):
                 # Its union's row, or the WITH's carrying it.
                 row_label = _col("__label", info[0] if info else var)
             else:
@@ -2274,7 +2321,9 @@ class TranslatorExprContext:
         # each value encoded to JSON, as a map literal's are, so a map of several types is one.
         for prop in node.properties:
             keys.append(exp.Literal.string(prop))
-            vals.append(_anon("to_json", self.resolve_property(exp.column(node.var), prop)))
+            read = exp.column(node.var)
+            read.meta[WRITTEN] = True
+            vals.append(_anon("to_json", self.resolve_property(read, prop)))
         if node.all_props and nm is not None:
             for prop in sorted(nm.properties.keys()):
                 keys.append(exp.Literal.string(prop))
@@ -2362,7 +2411,10 @@ class TranslatorExprContext:
                 # As its JSON: the answer decodes each (GraphVarKind.JSON_LIST).
                 else _anon("to_json", element)
             )
-            pred = ExprLowering(self).lower(node.predicate) if node.predicate is not None else None
+            pred = None
+            if node.predicate is not None:
+                condition = with_parameters(node.predicate, t.shared_parameter)
+                pred = ExprLowering(self).lower(condition)
             if bound_id is not None:
                 same = exp.EQ(this=node_identity(tgt_alias, tgt_nm), expression=bound_id)
                 pred = same if pred is None else exp.And(this=same, expression=pred)

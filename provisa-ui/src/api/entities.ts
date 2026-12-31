@@ -230,6 +230,10 @@ export interface EntitySummary {
   hub_table_id: number;
   kind: EntityKind;
   definition: string | null;
+  /** REQ-2282: the type of name found in text (person, ...) whose names are records of it. */
+  text_type: string | null;
+  /** The definition is the one generated for that type, which no steward has edited. */
+  definition_generated: boolean;
   normalization: EntityNormalization;
   canonical: EntityCanonical[];
   /** Only the canonical sources mint hub rows. */
@@ -387,10 +391,14 @@ export interface EntityReferenceLink {
 /** An entity's references the caller may see, by domain, table and column; the rest a count. */
 export interface EntityReferences {
   references: Record<string, Record<string, Record<string, EntityReferenceLink[]>>>;
-  /** The names SQL serves those tables and columns by, under the same keys; null where none is set. */
+  /** The names SQL serves those tables and columns by, under the same keys; null where none is set.
+   * ``table_id``: the table; null once it is out of service. */
   names: Record<
     string,
-    Record<string, Record<string, { alias: string | null; column_alias: string | null }>>
+    Record<
+      string,
+      Record<string, { table_id: number | null; alias: string | null; column_alias: string | null }>
+    >
   >;
   hidden_count: number;
 }
@@ -479,6 +487,8 @@ export interface GoldenRecords {
   views: GoldenRecordView[];
   hidden_count: number;
   domains: string[];
+  /** Those of `domains` where adopting them becomes a request (REQ-2516). */
+  request_domains: string[];
   /** The entity has records to adopt: its stored ones, whatever this server has refreshed. */
   built: boolean;
 }
@@ -496,6 +506,8 @@ export const adoptGoldenRecords = (
       domain_id: string;
       table_name: string;
       relationships: GoldenRelationship[];
+      /** What was asked for in its place, where the caller may not make it: nothing is made. */
+      request: { code: string; message: string; params: Record<string, unknown> } | null;
     }>("adoptGoldenRecords", `/admin/entities/${encodeURIComponent(name)}/golden`, json(body)),
   );
 

@@ -14,6 +14,7 @@ import { Navigate, useLocation, useSearchParams } from "react-router-dom";
 import type { TFunction } from "i18next";
 import { Alert, Code, Group, Stack, Table, Tabs, Text } from "@mantine/core";
 import { Plus } from "lucide-react";
+import { commaSeparated, entityName } from "../../components/entityName";
 import { PageLoading } from "../../components/PageLoading";
 import {
   fetchEntities,
@@ -71,6 +72,13 @@ function feedingDomains(sources: EntitySource[]): string[] {
   return [...new Set(sources.map((s) => s.domain_id))].sort();
 }
 
+/** What feeds an entity: its domains, and the names found in text where they are a source of it. */
+const feedingText = (t: TFunction, e: EntitySummary): string =>
+  [
+    ...feedingDomains(e.sources),
+    ...(e.text_type === null ? [] : [t("entitiesPage.textSource")]),
+  ].join(", ");
+
 /** What an entity's feeding cell says of its tables: how many it reads, where it reads any. */
 function tableCountText(t: TFunction, e: EntitySummary): string {
   if (e.sources.length === 0) return "";
@@ -83,7 +91,7 @@ function rowTexts(t: TFunction, e: EntitySummary): (string | null)[] {
     e.name,
     e.definition,
     e.owner,
-    feedingDomains(e.sources).join(", "),
+    feedingText(t, e),
     ...e.sources.map((s) => s.table_name),
     tableCountText(t, e),
     e.hidden_sources > 0 ? t("entitiesPage.hiddenSources", { count: e.hidden_sources }) : null,
@@ -485,7 +493,10 @@ function EntitiesTab({
                   <Table.Td>{e.owner ?? ""}</Table.Td>
                   <Table.Td>
                     <Text fz="sm">
-                      {feedingDomains(e.sources).join(", ")}
+                      {commaSeparated([
+                        ...feedingDomains(e.sources).map((d) => entityName("domain", d)),
+                        ...(e.text_type === null ? [] : [t("entitiesPage.textSource")]),
+                      ])}
                       {tableCountText(t, e)}
                     </Text>
                     {e.hidden_sources > 0 && (

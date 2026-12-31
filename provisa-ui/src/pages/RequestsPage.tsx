@@ -9,6 +9,7 @@
 // permission from the copyright holder.
 
 import { ListOrdered } from "lucide-react";
+import { domainNames } from "../components/entityName";
 import { DetailFields } from "../components/detail/DetailFields";
 import { PanelActions, SplitPane } from "../components/list/SplitPane";
 import { useRememberedDetail } from "../components/list/useDetailParam";
@@ -419,6 +420,7 @@ export function RequestsPage() {
               </Button>
             )}
             <Button
+              data-changes="true"
               onClick={() => {
                 // A person's own request is simply taken back; the server records that it was.
                 if (isPersonal(row)) void decline(row.id, "withdrawn");
@@ -447,6 +449,7 @@ export function RequestsPage() {
               >
                 <span style={{ display: "inline-flex" }}>
                   <Button
+                    data-changes="true"
                     ref={approveMounted(row.id)}
                     onClick={() => (isImprovement(row) ? setAccepting(row.id) : doApprove(row.id))}
                     disabled={busy || row.approve_refusal !== null}
@@ -521,6 +524,16 @@ export function RequestsPage() {
     </>
   );
 
+  // REQ-2516: what a request to materialize a view asks, and where the right to is needed.
+  const materializeFields = (row: CreationRequest) => {
+    if (row.request_type !== "materialized_view") return [];
+    const asked = (row.payload as Record<string, unknown>)._asked as string;
+    return [
+      { label: t("materializeRequest.asks"), value: t(`materializeRequest.${asked}`) },
+      { label: t("materializeRequest.domains"), value: domainNames(row.domains) },
+    ];
+  };
+
   const payloadField = (row: CreationRequest) => ({
     label: t("requestsPage.colPayload"),
     value: (
@@ -577,7 +590,7 @@ export function RequestsPage() {
                   ? (kind) => void answer(() => setRequestKind(row.id, kind))
                   : null,
               )
-            : [payloadField(row)]),
+            : [...materializeFields(row), payloadField(row)]),
         ]}
       />
     </Stack>
@@ -658,7 +671,12 @@ export function RequestsPage() {
               endRejecting();
             }}
             action={
-              <Button onClick={doReject} loading={busy} data-testid="requests-reject-confirm">
+              <Button
+                data-changes="true"
+                onClick={doReject}
+                loading={busy}
+                data-testid="requests-reject-confirm"
+              >
                 {t("requestsPage.confirm")}
               </Button>
             }

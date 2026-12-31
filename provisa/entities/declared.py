@@ -30,7 +30,12 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
-from provisa.core.schema_org import entity_groundings, glossary_term_refs, glossary_terms
+from provisa.core.schema_org import (
+    entity_groundings,
+    glossary_term_refs,
+    glossary_terms,
+    registered_tables,
+)
 from provisa.entities import groundings, store
 from provisa.entities.reading import in_one_reading
 from provisa.entities.model import (
@@ -38,6 +43,7 @@ from provisa.entities.model import (
     ENTITIES_DOMAIN_ID,
     KEY_ROLE,
     SUPERSEDED_ROLES,
+    WITHDRAWN_ROLE,
 )
 
 if TYPE_CHECKING:
@@ -134,6 +140,13 @@ async def _ground(
             entity,
             f"column {grounding.column!r} of table {grounding.table!r} is grounded to no term",
         )
+    if grounding.role == WITHDRAWN_ROLE:
+        # REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): the choice is recorded where the
+        # column is grounded.
+        if grounding.term is not None and held != target:
+            await groundings.move_grounding(conn, table_id, grounding.column, target)
+        await groundings.remove_role(conn, table_id, grounding.column, by=None)
+        return
     if held != target:
         await groundings.move_grounding(conn, table_id, grounding.column, target)
     await groundings.confirm_role(
@@ -206,6 +219,10 @@ async def declare(conn: "Connection", term: str, decl: "EntityBlockConfig") -> s
         if held is not None:
             # Before the groundings: an identifier kind is confirmed against the entity's rules.
             await store.update_entity(conn, entity, **settings)
+            # REQ-2282 (amended 2026-12-27): a declaration naming no type leaves the one this
+            # environment's own scans made the entity of.
+            if decl.text_type is not None:
+                await store.set_text_type(conn, entity, decl.text_type, text_term=decl.text_term)
         for grounding in decl.groundings:
             await _ground(conn, entity, term_id, grounding, tables[grounding.table], near)
         if held is None:
@@ -220,6 +237,8 @@ async def declare(conn: "Connection", term: str, decl: "EntityBlockConfig") -> s
                 blocking_keys=decl.blocking_keys,
                 block_size_limit=settings["block_size_limit"],
                 kind=decl.kind,
+                text_type=decl.text_type,
+                text_term=decl.text_term,
                 by=None,
             )
             if created != entity:
@@ -248,7 +267,23 @@ async def declare(conn: "Connection", term: str, decl: "EntityBlockConfig") -> s
         raise
     except ValueError as exc:
         raise EntityDeclarationRefused(entity, str(exc)) from exc
+    await _settle_adopted(conn, entity)
     return entity
+
+
+async def _settle_adopted(conn: "Connection", entity: str) -> None:
+    """REQ-2281 (amended 2026-12-29, ADOPTION ADMITS THE ENTITY TO THE MODEL): ground each view
+    adopting ``entity`` by the entity as now declared; a configuration registers its views first."""
+    from provisa.core.repositories import glossary as glossary_repo
+
+    adopted = await conn.execute_core(
+        select(registered_tables.c.id, registered_tables.c.golden_record)
+        .where(registered_tables.c.golden_record.is_not(None))
+        .order_by(registered_tables.c.id)
+    )
+    for view in adopted.fetchall():
+        if view.golden_record["entity"] == entity:
+            await glossary_repo.resync_table_refs(conn, view.id)
 
 
 # -- reading back ----------------------------------------------------------------------------------
@@ -367,6 +402,8 @@ async def declared(conn: "Connection", name_of: dict[int, str]) -> dict[int, dic
                 closed=bool(entity["closed"]),
                 attribute_survivorship=entity["attribute_survivorship"],
                 alias_lists=await _alias_lists(conn, entity),
+                text_type=entity["text_type"],
+                text_term=entity["text_term"],
             )
         )
         out[int(entity["term_id"])] = decl.model_dump(exclude_defaults=True)

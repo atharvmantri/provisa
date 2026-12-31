@@ -56,7 +56,7 @@
     "edit": "Editar",
     "definitionLabel": "Definição",
     "referencesTitle": "Referências",
-    "refersTo": "faz referência a {{table_name}}.{{column_name}}, por {{relationship}}",
+    "refersTo": "faz referência a <column>{{table_name}}.{{column_name}}</column>, por {{relationship}}",
     "noReferences": "Ainda não há referências.",
     "aliasesTitle": "Aliases",
     "noAliases": "Nenhum alias.",
@@ -81,8 +81,8 @@
     "aliasListCutoffLabel": "Limite",
     "aliasListCutoffNone": "Nenhum",
     "aliasListMapsTo": "corresponde como",
-    "aliasListScored": "pontuado por {{score}}",
-    "aliasListScoredCutoff": "pontuado por {{score}}, no mínimo {{cutoff}}",
+    "aliasListScored": "pontuado por <column>{{score}}</column>",
+    "aliasListScoredCutoff": "pontuado por <column>{{score}}</column>, no mínimo {{cutoff}}",
     "addAliasList": "Adicionar lista de aliases",
     "removeAliasList": "Remover a lista de aliases",
     "exclusionsTitle": "Exclusões",
@@ -191,6 +191,7 @@
       "accepted": "Aliases adicionados: {{count}}.",
       "declined": "Aliases rejeitados: {{count}}.",
       "empty": "Nenhuma sugestão de alias.",
+      "hidden": "Ocultas para a sua função: {{count}}",
       "signal": {
         "match": "Pontuação da correspondência",
         "similarity": "Semelhança dos nomes",
@@ -237,7 +238,15 @@
       "suggested": "Sugestão: {{what}}",
       "aliasTarget": "{{entity}} (alias de {{name}})",
       "filterPlaceholder": "Filtrar nomes",
-      "noMatch": "Nenhum nome encontrado corresponde ao filtro."
+      "noMatch": "Nenhum nome encontrado corresponde ao filtro.",
+      "choiceTitle": "Escolher a entidade para {{type}}",
+      "choiceWhy": "Já existe um termo chamado \"{{name}}\", portanto estes nomes aguardam uma escolha.",
+      "choiceHelp": "Os nomes se tornam registros da entidade do termo existente ou de um termo separado. A escolha é feita uma vez e as varreduras seguintes a respeitam. Uma entidade fechada não aceita novos registros.",
+      "choiceLabel": "Termo",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}}), fechada",
+      "choiceSeparate": "Novo termo: {{name}}",
+      "chosen": "Os nomes deste tipo agora são registros de {{entity}}."
     },
     "definedTitle": "Definido em",
     "newTitle": "Nova entidade",
@@ -251,6 +260,10 @@
     "pickCreateNamed": "Criar o termo \"{{name}}\" no glossário",
     "linkCount_many": "{{count}} de vínculos",
     "savedRequested_many": "Salvo. {{count}} de alterações de papel foram enviadas aos stewards dos seus domínios.",
-    "goldenRelationships": "Relacionamentos criados com ela:"
+    "goldenRelationships": "Relacionamentos criados com ela:",
+    "definitionGenerated": "Gerada",
+    "textSource": "nomes encontrados no texto",
+    "textSourceOf": "Os nomes encontrados no texto analisado são registros desta entidade: {{type}}.",
+    "textHandling": "Como os nomes encontrados no texto são tratados"
   }
 }

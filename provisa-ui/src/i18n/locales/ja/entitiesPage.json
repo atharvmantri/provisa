@@ -56,7 +56,7 @@
     "edit": "編集",
     "definitionLabel": "定義",
     "referencesTitle": "参照",
-    "refersTo": "{{relationship}} により {{table_name}}.{{column_name}} を参照",
+    "refersTo": "{{relationship}} により <column>{{table_name}}.{{column_name}}</column> を参照",
     "noReferences": "参照はまだありません。",
     "aliasesTitle": "別名",
     "noAliases": "別名はありません。",
@@ -81,8 +81,8 @@
     "aliasListCutoffLabel": "カットオフ",
     "aliasListCutoffNone": "なし",
     "aliasListMapsTo": "一致する値",
-    "aliasListScored": "スコア: {{score}}",
-    "aliasListScoredCutoff": "スコア: {{score}}、{{cutoff}} 以上",
+    "aliasListScored": "スコア: <column>{{score}}</column>",
+    "aliasListScoredCutoff": "スコア: <column>{{score}}</column>、{{cutoff}} 以上",
     "addAliasList": "別名リストを追加",
     "removeAliasList": "別名リストを削除",
     "exclusionsTitle": "除外",
@@ -191,6 +191,7 @@
       "accepted": "追加した別名: {{count}}",
       "declined": "却下した別名: {{count}}",
       "empty": "別名の提案はありません。",
+      "hidden": "あなたのロールには非表示: {{count}}",
       "signal": {
         "match": "一致スコア",
         "similarity": "名前の類似度",
@@ -237,7 +238,15 @@
       "suggested": "提案: {{what}}",
       "aliasTarget": "{{entity}} ({{name}} の別名)",
       "filterPlaceholder": "名前を絞り込む",
-      "noMatch": "絞り込みに一致する名前はありません。"
+      "noMatch": "絞り込みに一致する名前はありません。",
+      "choiceTitle": "{{type}} のエンティティを選択",
+      "choiceWhy": "「{{name}}」という用語が既に存在するため、これらの名前は選択を待っています。",
+      "choiceHelp": "名前は、既存の用語のエンティティ、または別の用語のエンティティのレコードになります。選択は一度だけ行い、以降のスキャンはそれに従います。閉じたエンティティに新しいレコードは追加できません。",
+      "choiceLabel": "用語",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}})、クローズ",
+      "choiceSeparate": "新しい用語: {{name}}",
+      "chosen": "このタイプの名前は {{entity}} のレコードになりました。"
     },
     "definedTitle": "定義箇所",
     "newTitle": "新しいエンティティ",
@@ -249,6 +258,10 @@
     "pickNoTerm": "合う用語がありませんか？エンティティにはまず用語が必要です。",
     "pickCreate": "用語集に用語を作成",
     "pickCreateNamed": "用語集に用語「{{name}}」を作成",
-    "goldenRelationships": "同時に作成されたリレーションシップ:"
+    "goldenRelationships": "同時に作成されたリレーションシップ:",
+    "definitionGenerated": "自動生成",
+    "textSource": "テキストから検出された名前",
+    "textSourceOf": "スキャンしたテキストから検出された名前は、このエンティティのレコードです: {{type}}。",
+    "textHandling": "テキストから検出された名前の扱い"
   }
 }

@@ -44,7 +44,12 @@ import {
 } from "../../components/agent-widgets/DataWidgets";
 import { GraphWidget, RecordWidget } from "../../components/agent-widgets/EntityWidgets";
 import type { PageValues } from "../../components/agent-widgets/pageValues";
-import { chartKept, type ChartChoices, sourceOf } from "../../components/agent-widgets/pageValues";
+import {
+  chartKept,
+  tableKept,
+  type ChartChoices,
+  sourceOf,
+} from "../../components/agent-widgets/pageValues";
 import { PartOfRows, RowsChart, type RowsResult } from "../../components/agent-widgets/RowsChart";
 import { SideFold } from "../../components/collapsible/SideFold";
 import { HowAnswered } from "../nl/HowAnswered";
@@ -111,13 +116,17 @@ const SHIPPED: Readonly<Record<string, string>> = {
   summary: "agents.summary",
 };
 
-/** A result in its card, marked while the person has not seen what changed in it. */
+/** A result in its card, marked while the person has not seen what changed in it. What it draws may
+ *  put controls at the right end of the card's heading row. */
 function ResultCard({
   block,
   of,
   children,
-}: BlockProps & { children: (result: AgentResultValue) => ReactNode }) {
+}: BlockProps & {
+  children: (result: AgentResultValue, controls: HTMLElement | null) => ReactNode;
+}) {
   const { t } = useTranslation();
+  const [controls, setControls] = useState<HTMLElement | null>(null);
   const name = String(block.parameters.result);
   const result = of.version?.results[name];
   const changed = of.changed.has(name);
@@ -145,9 +154,10 @@ function ResultCard({
             {t("agents.changed")}
           </Badge>
         )}
+        <div ref={setControls} style={{ display: "contents" }} />
       </Group>
       {result ? (
-        children(result)
+        children(result, controls)
       ) : (
         <Text size="sm" c="dimmed">
           {t("agents.nothingYet")}
@@ -327,7 +337,11 @@ function TableBlock(props: BlockProps) {
     <ResultCard {...props}>
       {(r) => (
         <>
-          <ResultTable result={{ columns: (r as RowsResult).columns, rows: r.value }} />
+          <ResultTable
+            result={{ columns: (r as RowsResult).columns, rows: r.value }}
+            madeBy={r.made_by}
+            {...tableKept(props.of, props.block)}
+          />
           <PartOfRows result={r} />
         </>
       )}
@@ -343,9 +357,10 @@ function NumberBlock(props: BlockProps) {
 function ChartBlock(props: BlockProps) {
   return (
     <ResultCard {...props}>
-      {(r) => (
+      {(r, controls) => (
         <RowsChart
           result={r as RowsResult}
+          controls={controls}
           tableSwitch={props.block.parameters.table_switch === true}
           {...chartKept(props.of, props.block)}
         />

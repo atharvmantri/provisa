@@ -259,8 +259,10 @@ async def _store_statement(engine, statement: exp.Expr, reason: str) -> list:
     DuckDB). ``reason``: what the statement is for (REQ-2302). Returns its rows."""
     broker = _mv_store_broker(engine)
     if broker is not None:
-        sql = statement.sql(dialect="duckdb")
-        return await _in_executor(lambda: broker.execute(sql))
+        from provisa.federation.store_changes import written_by  # noqa: PLC0415
+
+        sql, written = statement.sql(dialect="duckdb"), written_by(statement)
+        return await _in_executor(lambda: broker.execute(sql, written=written))
     return (await run_as_system(engine, statement, reason)).rows
 
 

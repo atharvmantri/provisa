@@ -23,7 +23,7 @@ import {
 } from "../../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import { JoinCanvas } from "../JoinCanvas";
-import type { SqlCanvasModel } from "../../../api/admin";
+import type { SqlCanvasModel, SqlJoinType } from "../../../api/admin";
 import type { ListedTable } from "../../../types/admin";
 import { CARD_HEADER_H, CARD_W } from "../../../components/canvas/geometry";
 
@@ -58,8 +58,8 @@ function drawn(
 ): SqlCanvasModel {
   return {
     tables: [
-      { alias: "i", tableId: 2 },
-      { alias: "p", tableId: 1 },
+      { alias: "i", tableId: 2, group: 0, unjoined: false },
+      { alias: "p", tableId: 1, group: 0, unjoined: false },
     ],
     joins: [
       {
@@ -72,8 +72,9 @@ function drawn(
         type,
       },
     ],
+    joinTypes: [type as SqlJoinType],
     columns,
-    star: [],
+    expressions: [],
     metric: null,
     also: [{ kind: "where", sql: "WHERE p.price > 1000" }],
     editable: true,
@@ -96,7 +97,14 @@ function Page({ initial }: { initial: string }) {
   const [sql, setSql] = useState(initial);
   return (
     <>
-      <JoinCanvas tables={[inquiries, pets]} metrics={[]} sql={sql} onSqlChange={setSql} active />
+      <JoinCanvas
+        tables={[inquiries, pets]}
+        metrics={[]}
+        sql={sql}
+        onSqlChange={setSql}
+        domains={null}
+        active
+      />
       <textarea data-testid="editor" value={sql} onChange={(e) => setSql(e.target.value)} />
     </>
   );
@@ -110,6 +118,74 @@ const col = (alias: string, column: string) =>
 beforeEach(() => {
   canvasApi.read.mockReset();
   canvasApi.edit.mockReset();
+});
+
+describe("REQ-2429 an expression of one table is a row of its card", () => {
+  const PRICED = {
+    alias: "p",
+    name: "dear",
+    reads: "p.price > 1000",
+    sql: "p.price > 1000 AS dear",
+  };
+  const LOUD = { alias: "p", name: null, reads: "UPPER(p.breed_name)", sql: "UPPER(p.breed_name)" };
+  const both = `SELECT ${PRICED.sql}, ${LOUD.sql} FROM pets p`;
+  const holding = (...expressions: SqlCanvasModel["expressions"]): SqlCanvasModel => ({
+    ...SCENARIO_DRAWN,
+    expressions,
+    also: [],
+  });
+  const rows = (alias: string) =>
+    within(screen.getByTestId(`canvas-table-card-${alias}`)).queryAllByTestId(
+      "canvas-table-card-expression",
+    );
+
+  it("draws it ticked below its table's columns, by its name or else its SQL", async () => {
+    canvasApi.read.mockResolvedValue(holding(PRICED, LOUD));
+    render(<Page initial={both} />);
+    await screen.findByTestId("canvas-table-card-p");
+    expect(rows("i")).toEqual([]);
+    const [named, unnamed] = rows("p");
+    expect(named).toHaveTextContent(/^dearp\.price > 1000$/);
+    expect(named).toHaveAttribute("title", PRICED.sql);
+    expect(named).toHaveAttribute("aria-checked", "true");
+    expect(unnamed).toHaveTextContent(/^UPPER\(p\.breed_name\)$/);
+    const last = col("p", "breed_name");
+    expect(last.compareDocumentPosition(named)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    // Not among the table's columns, and the card is as tall as all its rows.
+    const card = screen.getByTestId("canvas-table-card-p");
+    expect(within(card).getByTestId("canvas-table-card-all")).toHaveTextContent("(1 of 3)");
+    expect(card).toHaveStyle({ height: `${CARD_HEADER_H + 27 * 6}px` });
+    expect(screen.queryByTestId("join-canvas-also")).toBeNull();
+  });
+
+  it("takes each out of the statement when unticked, one edit after the other", async () => {
+    const one = `SELECT ${LOUD.sql} FROM pets p`;
+    canvasApi.read.mockResolvedValue(holding(PRICED, LOUD));
+    canvasApi.edit
+      .mockResolvedValueOnce({ sql: one, canvas: holding(LOUD) })
+      .mockResolvedValueOnce({ sql: "SELECT FROM pets p", canvas: holding() });
+    render(<Page initial={both} />);
+    await screen.findByTestId("canvas-table-card-p");
+    const [named, unnamed] = rows("p");
+    fireEvent.click(named);
+    fireEvent.keyDown(unnamed, { key: " " });
+    await waitFor(() => expect(rows("p")).toEqual([]));
+    expect(canvasApi.edit.mock.calls).toEqual([
+      [both, { op: "removeExpression", alias: "p", sql: PRICED.sql }],
+      [one, { op: "removeExpression", alias: "p", sql: LOUD.sql }],
+    ]);
+  });
+
+  it("takes no join: a line let go on one makes no edit", async () => {
+    canvasApi.read.mockResolvedValue(holding(PRICED));
+    render(<Page initial={both} />);
+    await screen.findByTestId("canvas-table-card-i");
+    const from = within(screen.getByTestId("canvas-table-card-i"));
+    fireEvent.mouseDown(from.getByTestId("canvas-table-card-connect-id"));
+    fireEvent.mouseUp(rows("p")[0]);
+    await new Promise((done) => setTimeout(done, 0));
+    expect(canvasApi.edit).not.toHaveBeenCalled();
+  });
 });
 
 describe("REQ-2429 the Canvas shows the SQL", () => {
@@ -139,11 +215,18 @@ describe("REQ-2429 the Canvas shows the SQL", () => {
     const sql = "SELECT j.hub_key FROM pet_store.pet_store_entity_links j";
     const read = (alias: string) => ({
       ...drawn([]),
-      tables: [{ alias, tableId: 3 }],
+      tables: [{ alias, tableId: 3, group: 0, unjoined: false }],
       joins: [],
     });
     const canvas = (
-      <JoinCanvas tables={[links]} metrics={[]} sql={sql} onSqlChange={() => undefined} active />
+      <JoinCanvas
+        tables={[links]}
+        metrics={[]}
+        sql={sql}
+        onSqlChange={() => undefined}
+        domains={null}
+        active
+      />
     );
     canvasApi.read.mockResolvedValue(read("j"));
     const { unmount } = render(canvas);
@@ -269,14 +352,18 @@ describe("REQ-2429 the Canvas shows the SQL", () => {
       clientY: 100,
     });
     await waitFor(() =>
-      expect(canvasApi.edit).toHaveBeenLastCalledWith(SCENARIO, { op: "addTable", tableId: 1 }),
+      expect(canvasApi.edit).toHaveBeenLastCalledWith(SCENARIO, {
+        op: "addTable",
+        tableId: 1,
+        type: "inner",
+      }),
     );
   });
 
   it("a table dropped on a scrolled canvas sits where it was dropped", async () => {
     const onlyI: SqlCanvasModel = {
       ...SCENARIO_DRAWN,
-      tables: [{ alias: "i", tableId: 2 }],
+      tables: [{ alias: "i", tableId: 2, group: 0, unjoined: false }],
       joins: [],
     };
     canvasApi.read.mockImplementation(async (sql: string) =>
@@ -306,7 +393,12 @@ describe("REQ-2429 the Canvas shows the SQL", () => {
       (sql: string) =>
         new Promise<SqlCanvasModel>((resolve) => {
           if (sql === SCENARIO) release = resolve;
-          else resolve({ ...SCENARIO_DRAWN, tables: [{ alias: "p", tableId: 1 }], joins: [] });
+          else
+            resolve({
+              ...SCENARIO_DRAWN,
+              tables: [{ alias: "p", tableId: 1, group: 0, unjoined: false }],
+              joins: [],
+            });
         }),
     );
     render(<Page initial={SCENARIO} />);

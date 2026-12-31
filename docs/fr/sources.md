@@ -386,7 +386,9 @@ Un dossier partagé sans chiffrement doit être monté avec des verrous qui atte
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
 
-Toute source `files` peut aussi déclarer un `crawl` dans son mapping, avec les mêmes réglages que ceux listés sous [Wikipedia](#wikipedia). La source lit alors d'abord des pages web et dépose chaque tableau de données HTML et chaque fichier de données lié dans son répertoire sous forme de table.
+Toute source `files` peut aussi déclarer un `crawl` dans son mapping, avec les mêmes réglages que ceux listés sous [Wikipedia](#wikipedia). La source lit alors d'abord des pages web et dépose chaque tableau de données HTML et chaque fichier CSV, TSV, Excel, JSON, DOCX ou PPTX lié dans son répertoire sous forme de table. Un crawl ne dépose pas de fichiers Parquet. Téléchargez le fichier et enregistrez-le comme source `parquet`.
+
+Une source `files` ne lit pas un fichier Parquet dont une colonne est compressée avec Brotli, pas plus que les sources `files` et `parquet` du moteur Trino. La source est refusée en nommant le fichier et la colonne, et l'est aussi celle dont Provisa ne peut pas ouvrir les fichiers Parquet pour les vérifier. Écrivez le fichier avec zstd ou snappy, ou enregistrez-le comme source `parquet` sur le moteur DuckDB.
 
 #### Classeurs Excel {: #excel-workbooks }
 
@@ -618,7 +620,7 @@ Enregistrez ensuite les tables voulues sur l'écran Register Table habituel. Cha
 
 #### Wikipedia {: #wikipedia }
 
-Wikipedia parcourt les pages que vous nommez. Chaque tableau de données d'une page, et chaque fichier CSV, TSV, Excel, JSON ou Parquet lié, devient une table de la source. Comme Kaggle, elle s'enregistre comme source `files` avec un `crawl` dans son mapping. L'ajouter n'enregistre rien. Un steward enregistre les tables voulues via l'écran normal Register Table.
+Wikipedia parcourt les pages que vous nommez. Chaque tableau de données d'une page, et chaque fichier CSV, TSV, Excel ou JSON lié, devient une table de la source. Comme Kaggle, elle s'enregistre comme source `files` avec un `crawl` dans son mapping. L'ajouter n'enregistre rien. Un steward enregistre les tables voulues via l'écran normal Register Table.
 
 **Champs de configuration.**
 
@@ -663,7 +665,7 @@ Seuls les tableaux que les éditeurs marquent comme tableaux de données (`table
 | `generate_tables_from_html` | non défini | Si les tableaux HTML deviennent des tables |
 | `html_table_min_rows` | `2` | Nombre minimal de lignes d'un tableau |
 | `html_table_max_rows` | non défini | Nombre maximal de lignes d'un tableau |
-| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json`, `parquet` | Types de fichiers liés qui deviennent des tables |
+| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json` | Types de fichiers liés qui deviennent des tables |
 | `html_cache_ttl` | `1 days` | Durée de conservation d'un parcours |
 | `max_html_size` | non défini | Plus grande page lue, par exemple `10MB` |
 | `max_data_file_size` | non défini | Plus grand fichier de données lu, par exemple `100MB` |
@@ -1903,7 +1905,7 @@ Les requêtes Cypher doivent utiliser des accès aux propriétés dans la clause
 
 Déclarez une source `neo4j` et ses tables en YAML. Chaque table exige un `query_template` (le Cypher qui produit ses lignes) et des colonnes typées. La clé `query_template` est invalide pour tout autre type de source.
 
-Une source exige `host`, `port` et `database`. Les lignes sont récupérées en envoyant `{"statements": [{"statement": <cypher>}]}` en POST à `/db/<database>/tx/commit` (l'API de transaction HTTP de Neo4j). Une réponse avec une liste `errors` non vide est traitée comme une requête échouée, pas comme un résultat vide.
+Une source exige `host`, `port` et `database`. Définissez `federation_hints: {use_https: "true"}` pour la joindre en HTTPS ; sans ce réglage, les requêtes et les identifiants qu'elles portent passent en http non chiffré. Les lignes sont récupérées en envoyant `{"statements": [{"statement": <cypher>}]}` en POST à `/db/<database>/tx/commit` (l'API de transaction HTTP de Neo4j). Une réponse avec une liste `errors` non vide est traitée comme une requête échouée, pas comme un résultat vide.
 
 Chaque colonne exige `data_type`. Le chargeur fait correspondre les types de configuration au type de colonne d'API utilisé au moment de la requête :
 

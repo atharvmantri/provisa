@@ -47,6 +47,7 @@ from provisa.transpiler import (
     duckdb_quantified,
     function_macros,
     json_standard,
+    keyword_calls,
     null_order,
     opengauss_bytea_like,
     opengauss_regexp,
@@ -101,6 +102,7 @@ from provisa.transpiler.pg_literals import (
 )
 from provisa.transpiler.pg_input_refusals import refuse_past_inputs
 from provisa.transpiler.polyfill.duckdb_literals import refuse_past_stamps
+from provisa.transpiler.shortest_steps import each_step_read_once
 from provisa.transpiler import row_sample
 from provisa.transpiler.row_fields import answered_rows_named
 from provisa.transpiler.to_char import to_char_tree
@@ -227,6 +229,8 @@ def trino_lowered(
     """:func:`transpile_to_trino`'s tree, every step taken, ready to be written (:func:`written`).
     A tree ``pg_sql`` is this call's and is changed in place."""
     tree, said = _statement(pg_sql)
+    if generated:
+        tree = each_step_read_once(said, tree, "trino")
     tree = rewrite_correlated_subqueries_for_trino(tree)
     tree, _identify = _lowered(
         tree,
@@ -265,6 +269,7 @@ def _trino_rewrites(tree: exp.Expr) -> exp.Expr:
     tree = _nested_json_for_trino(tree)
     tree = _rewrite_regex_backreferences_for_trino(tree)
     tree = _rewrite_json_size_for_trino(tree)
+    tree = _parsed_json_items_for_trino(tree)
     return _rewrite_to_json_for_trino(tree)
 
 
@@ -340,8 +345,8 @@ def _json_order_key(
     openCypher's orderability (Cypher Manual, "Ordering and comparison of values"; openCypher 9
     spec, "Orderability"), ascending: MAP, NODE, RELATIONSHIP, LIST, PATH, STRING, BOOLEAN,
     NUMBER, then null last. A node, a relationship and a path are each a JSON object, told from a
-    map by the keys the result assembler (gql/assembler.py) and Bolt packstream
-    (bolt/packstream.py: _is_node_dict, _is_rel_dict, _is_path_dict) recognise them by. An
+    map by the keys the result assembler (gql/assembler.py) and the PackStream
+    encoder (rust/encoders/packstream, Values::dict) recognise them by. An
     object's field is read by ``field``; ``number`` is the value as a number, null for any other
     kind (by default its TRY_CAST to a double)."""
     first = exp.Anonymous(
@@ -836,6 +841,47 @@ def rewrite_prometheus_labels_for_trino(
                 this=exp.Column(this=exp.to_identifier("labels"), table=column.args.get("table")),
                 expressions=[exp.Literal.string(column.name)],
             )
+        )
+    return tree
+
+
+def _is_json_object_text(node: object) -> bool:
+    """Whether ``node`` is a JSON object as Trino's JSON_OBJECT answers it, which is text, or that
+    object where a condition holds and null elsewhere."""
+    if isinstance(node, exp.Case):
+        values = [branch.args["true"] for branch in node.args["ifs"]]
+        values += [node.args["default"]] if node.args.get("default") is not None else []
+        given = [v for v in values if not isinstance(v, exp.Null)]
+        return bool(given) and all(_is_json_object_text(v) for v in given)
+    return isinstance(node, exp.JSONObject) or (
+        isinstance(node, exp.Anonymous) and node.name.upper() == "JSON_OBJECT"
+    )
+
+
+def _parsed_json_items_for_trino(tree: exp.Expr) -> exp.Expr:
+    """Each JSON object of a list cast to JSON[] (a path's nodes and relationships, REQ-348) parsed:
+    Trino's JSON_OBJECT is text, and its CAST of text to JSON is a JSON string, not the object. An
+    item is the object, or a column the statement names one by."""
+    lists = [
+        cast.this
+        for cast in tree.find_all(exp.Cast)
+        if isinstance(cast.this, exp.Array)
+        and cast.to.this == exp.DataType.Type.ARRAY
+        and [t.this for t in cast.to.expressions] == [exp.DataType.Type.JSON]
+    ]
+    if not lists:
+        return tree
+    named = {a.alias for a in tree.find_all(exp.Alias) if _is_json_object_text(a.this)}
+    for items in lists:
+        items.set(
+            "expressions",
+            [
+                exp.ParseJSON(this=item)
+                if _is_json_object_text(item)
+                or (isinstance(item, exp.Column) and item.name in named)
+                else item
+                for item in items.expressions
+            ],
         )
     return tree
 
@@ -1729,6 +1775,13 @@ def postgres_try_casts(tree: exp.Expr) -> exp.Expr:  # REQ-778
         return exp.Case(ifs=[exp.If(this=valid, true=cast)])
 
     return tree.transform(_lowered)
+
+
+def postgres_respect_nulls(tree: exp.Expr) -> exp.Expr:
+    """``tree`` for a PostgreSQL server, which has no RESPECT NULLS: each is left out, as the semantic
+    SQL keeps it (``semantic_dialect``). A window function there respects nulls, so it means the
+    same without it."""
+    return tree.transform(lambda node: node.this if isinstance(node, exp.RespectNulls) else node)
 
 
 def postgres_empty_arrays(tree: exp.Expr) -> exp.Expr:
@@ -2840,6 +2893,32 @@ def _traced(target_dialect: str, result: str) -> None:
     trace_stage(f"transpile.{target_dialect}", result)
 
 
+class JoinGroupRefused(ValueError):  # REQ-039, REQ-263
+    """A parenthesised join group with no flat form, or in a FROM with a condition that reads a name
+    from outside its join, on ClickHouse. It would read a name of the group's (``trips.fare``) as a
+    column of a relation around the statement, and a name of the row around as one of a relation
+    beside the join."""
+
+    sqlstate = "0A000"  # feature_not_supported
+
+    def __init__(self) -> None:
+        super().__init__(
+            "this parenthesised join has no form on ClickHouse: join each table with no "
+            "parentheses, and qualify each column of an ON by a table that join reads"
+        )
+
+
+def _groups_unparenthesised(tree: exp.Expr) -> None:  # REQ-039, REQ-263
+    """Each join group of ``tree`` with no alias as the flat join it is, in place, or refused:
+    ClickHouse reads one as ``(SELECT * FROM ..)``."""
+    from provisa.compiler.join_groups import groups_flattened, groups_left, groups_pair_every_row
+
+    groups_flattened(tree)
+    if groups_left(tree):
+        raise JoinGroupRefused
+    groups_pair_every_row(tree)
+
+
 def _lowered(
     tree: exp.Expr,
     said: str,
@@ -2858,6 +2937,11 @@ def _lowered(
     # REQ-2236: the statement as given, whose columns pgwire describes (a NULL column's type on
     # ClickHouse, typed_null_columns): the steps below change the tree in place.
     before = hash(tree)
+    # REQ-2204: first, while each call still holds the name it is called by.
+    tree = keyword_calls.named_as_called(said, tree, target_dialect, _is_a_value)
+    said, before = _said_now(tree, said, before)
+    if generated:
+        tree = each_step_read_once(said, tree, target_dialect)
     # REQ-2320: an operation of a natively array column, as any other array's from here.
     tree = resolve_native_arrays(said, tree, target_dialect)
     said, before = _said_now(tree, said, before)
@@ -2867,6 +2951,13 @@ def _lowered(
         from provisa.transpiler.polyfill.instants import refuse_past_range
 
         refuse_past_range(said, tree)
+        _groups_unparenthesised(tree)
+        # REQ-263: a CTE read through a column alias list, which ClickHouse ignores on a name,
+        # read by place before any step reads its columns by name.
+        from provisa.transpiler.clickhouse_column_lists import placed
+
+        tree = placed(tree)
+        said, before = _said_now(tree, said, before)
     # REQ-2167: a call ClickHouse answers in DuckDB's form, held out of what follows.
     tree, ported = polyfill_ported.held_out(said, tree, target_dialect, generated=generated)
     # From here each step's mention test reads what the steps before it wrote (REQ-913:
@@ -2992,10 +3083,12 @@ def _lowered(
         # REQ-2204: a PostgreSQL collation the engine compares by already means no change there.
         tree = collations_as_compared(tree)
     if target_dialect == "clickhouse":
-        from provisa.transpiler import clickhouse_ordered_aggregates
+        from provisa.transpiler import clickhouse_comma_joins, clickhouse_ordered_aggregates
 
         # REQ-2167, REQ-2474: an ordered string_agg or array_agg, for its aggregates take no order.
         tree = clickhouse_ordered_aggregates.ordered(tree)
+        # REQ-2167: a RIGHT or FULL JOIN after a comma, which it reads left to right.
+        tree = clickhouse_comma_joins.ordered(tree)
         # REQ-2171: its instants and its refusals as PostgreSQL's, whatever wrote them.
         tree = clickhouse_semantics(tree)
     if engine_kind == opengauss_bytea_like.KIND and opengauss_bytea_like.mentioned(said):
@@ -3078,6 +3171,8 @@ def _lowered(
         # Here and not in identifies(), which a source's statement, read by stored case, reads too.
         for name in tree.find_all(exp.Identifier):
             name.set("quoted", True)
+    # REQ-039: last, so a keyword any step wrote names no column of the engine's.
+    tree = keyword_calls.as_calls(tree, target_dialect, _only_numbers)
     _tells_no_mark(said, tree, target_dialect)
     return tree, identify
 
@@ -3162,6 +3257,8 @@ def _postgres_forms(said: str, tree: exp.Expr) -> exp.Expr:
         tree = postgres_json_text_lists(tree)
     if "ARRAY[]" in said.upper():
         tree = postgres_empty_arrays(tree)
+    if "RESPECT NULLS" in said.upper():
+        tree = postgres_respect_nulls(tree)
     if distinct_rows.DISTINCT_ROWS in said:
         tree = distinct_rows.compared_as_jsonb(tree)
     return tree

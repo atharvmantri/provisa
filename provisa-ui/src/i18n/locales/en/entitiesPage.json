@@ -56,7 +56,7 @@
     "edit": "Edit",
     "definitionLabel": "Definition",
     "referencesTitle": "References",
-    "refersTo": "refers to {{table_name}}.{{column_name}}, by {{relationship}}",
+    "refersTo": "refers to <column>{{table_name}}.{{column_name}}</column>, by {{relationship}}",
     "noReferences": "No references yet.",
     "aliasesTitle": "Aliases",
     "noAliases": "No aliases.",
@@ -81,8 +81,8 @@
     "aliasListCutoffLabel": "Cutoff",
     "aliasListCutoffNone": "None",
     "aliasListMapsTo": "matches as",
-    "aliasListScored": "scored by {{score}}",
-    "aliasListScoredCutoff": "scored by {{score}}, at least {{cutoff}}",
+    "aliasListScored": "scored by <column>{{score}}</column>",
+    "aliasListScoredCutoff": "scored by <column>{{score}}</column>, at least {{cutoff}}",
     "addAliasList": "Add alias list",
     "removeAliasList": "Remove alias list",
     "exclusionsTitle": "Exclusions",
@@ -191,6 +191,7 @@
       "accepted": "Aliases added: {{count}}.",
       "declined": "Aliases declined: {{count}}.",
       "empty": "No alias suggestions.",
+      "hidden": "Hidden from your role: {{count}}",
       "signal": {
         "match": "Match score",
         "similarity": "Name similarity",
@@ -237,7 +238,15 @@
       "suggested": "Suggested: {{what}}",
       "aliasTarget": "{{entity}} (alias of {{name}})",
       "filterPlaceholder": "Filter names",
-      "noMatch": "No found name matches the filter."
+      "noMatch": "No found name matches the filter.",
+      "choiceTitle": "Choose the entity for {{type}}",
+      "choiceWhy": "A term named \"{{name}}\" already exists, so these names wait for a choice.",
+      "choiceHelp": "The names become records of the existing term's entity, or of a separate term. The choice is made once and later scans follow it. A closed entity takes no new records.",
+      "choiceLabel": "Term",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}}), closed",
+      "choiceSeparate": "New term: {{name}}",
+      "chosen": "Names of this type are now records of {{entity}}."
     },
     "definedTitle": "Defined in",
     "newTitle": "New entity",
@@ -249,6 +258,10 @@
     "pickNoTerm": "No term fits? An entity needs a term first.",
     "pickCreate": "Create a term in the glossary",
     "pickCreateNamed": "Create the term \"{{name}}\" in the glossary",
-    "goldenRelationships": "Relationships made with it:"
+    "goldenRelationships": "Relationships made with it:",
+    "definitionGenerated": "Generated",
+    "textSource": "names found in text",
+    "textSourceOf": "Names found in scanned text are records of this entity: {{type}}.",
+    "textHandling": "How names found in text are handled"
   }
 }

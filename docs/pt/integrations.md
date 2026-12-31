@@ -81,11 +81,14 @@ A navegação no esquema (`getTables`, `getColumns`, chaves primárias e estrang
 
 Baixe [provisa-jdbc.jar](https://provisa.dev/dl/jdbc) (sempre a versão mais recente) e adicione-o ao caminho de driver da sua ferramenta.
 
-URL JDBC:
+A URL JDBC indica o endereço HTTP do servidor. Se o servidor tiver um endereço `https://`, coloque-o depois de `jdbc:provisa:`:
 
-```yaml
-jdbc:provisa://<host>:8815
+```text
+jdbc:provisa:https://<host>
+jdbc:provisa://<host>:8001
 ```
+
+A segunda forma é HTTP sem criptografia. Sem porta na URL, o driver supõe que o Flight está em 8815. Com uma URL https, a conexão Flight também usa TLS, e o driver verifica o certificado e o nome de host do servidor.
 
 A autenticação usa as propriedades JDBC padrão `user` / `password`. O driver as troca por um token de sessão e o envia em cada requisição; um login recusado faz a conexão falhar com o status e o motivo do servidor. O Provisa deriva a função da identidade que fez login. A propriedade opcional `role` (ou `?role=` na URL) pede para agir como uma função que o usuário tem, ou um conjunto delas separado por vírgulas; uma função que o usuário não tem é recusada. Em uma implantação sem provedor de autenticação não há login, e o nome de usuário é tomado como a função solicitada.
 
@@ -95,14 +98,14 @@ A autenticação usa as propriedades JDBC padrão `user` / `password`. O driver 
 
 1. Manage → Drivers → Install Provisa JDBC
 2. Connect → Other Databases (JDBC)
-3. URL: `jdbc:provisa://localhost:8815`
+3. URL: `jdbc:provisa://localhost:8001`
 4. Digite seu usuário e senha quando solicitado
 
 **DBeaver** (o caminho JDBC; o caminho pgwire está acima)
 
 1. Database → New Connection → JDBC
 2. Driver: adicione `provisa-jdbc.jar`
-3. URL: `jdbc:provisa://localhost:8815`
+3. URL: `jdbc:provisa://localhost:8001`
 4. Digite seu usuário e senha na aba Authentication
 
 **Power BI.** Use o gateway ODBC com a ponte Provisa JDBC-ODBC (incluída no instalador).
@@ -564,7 +567,7 @@ Métricas se projetam dentro do campo raiz `_aggregate` como um bloco `metrics`.
 O texto da definição (`description`, `ai_context`) aparece na documentação de introspecção do GraphQL, então
 ferramentas cientes de esquema e geração de código o captam automaticamente.
 
-### MCP (agentes de IA) {: #mcp-ai-agents }
+### MCP (clientes de IA) {: #mcp-ai-agents }
 
 Duas ferramentas expõem métricas a clientes MCP:
 
@@ -573,7 +576,7 @@ Duas ferramentas expõem métricas a clientes MCP:
 - **`query_metric`.** Aceita um nome de métrica mais uma lista de dimensões e chama o caminho de
   SQL semântico do compilador, retornando o resultado agregado.
 
-Agentes que chamam `list_metrics` antes de construir uma consulta selecionam uma métrica governada pelo nome
+Clientes de IA que chamam `list_metrics` antes de construir uma consulta selecionam uma métrica governada pelo nome
 em vez de escrever SQL de agregação manualmente. O campo `ai_context` é o lugar para colocar o
 texto de definição que orienta a seleção correta.
 

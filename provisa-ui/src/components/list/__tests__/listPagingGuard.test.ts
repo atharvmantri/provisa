@@ -86,7 +86,6 @@ const NEEDS_NO_PAGER: Record<string, string> = {
   "components/sql-modeling/ResultsPanel.tsx": "a query's rows, paged by the results grid itself",
   "components/telemetry/TraceDetailsModal.tsx": "one row per field of a span",
   "pages/commands/CommandBindings.tsx": "one row per binding language",
-  "pages/nl/ResultTable.tsx": "the first and last few rows of an answer, never all of them",
   "pages/security/RoleCapabilities.tsx": "one row per right the product defines",
   "pages/sources/LogFields.tsx": "a preview of 20 rows",
   "pages/sql/AnalyzePanes.tsx": "the operators of one query plan, read as a tree",

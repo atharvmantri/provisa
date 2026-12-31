@@ -377,6 +377,7 @@ CREATE TABLE IF NOT EXISTS table_columns (
     fake_stable  BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-1494
     fake_stable_version INTEGER,  -- REQ-1494: the portable definition version a stable fake is pinned to
     synthetic_rule TEXT,  -- REQ-1494, REQ-1939: laid over the fake, for synthetic generation
+    rules_from JSONB,  -- REQ-1922: the source columns a materialized view's column's rules were copied from
     fake_why JSONB,  -- REQ-2094: why the column's fake and synthetic rule are what they are
     embedding    BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-421, REQ-1919
     embedding_model TEXT,  -- REQ-421
@@ -1341,6 +1342,9 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS class_term_id INTEGER
 -- configuration declared it or a person grounded it. A derived grounding whose term is not
 -- curated is a draft: the config export does not state it and it goes with its table.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS class_term_derived BOOLEAN NOT NULL DEFAULT FALSE;
+-- REQ-2141 (A SQL ALIAS IS NO CLASS): the business name the table had before its alias was first
+-- edited: its Class is proposed from that name, whatever the alias says since. NULL = never edited.
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS class_name TEXT;
 -- REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): TRUE when a person took technical off this
 -- table of a technical domain, bringing it back into the ontology; the removal sticks.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS technical_removed BOOLEAN NOT NULL DEFAULT FALSE;
@@ -1532,6 +1536,11 @@ ALTER TABLE entities DROP COLUMN IF EXISTS crosswalks;
 -- have read values from, kept after it stops feeding the entity, so a value of a retired hub row is
 -- still judged by the column it came from: [{ref, table_id, column_name}].
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS value_sources JSONB NOT NULL DEFAULT '[]';
+-- REQ-2282 (amended 2026-12-27, A TEXT ENTITY IS A TERM): the type of name found in text (person,
+-- organization, ...) whose names are the entity's rows, one entity a type at most. text_term: its
+-- term was created for the type, so the term's name is not searched for in prose.
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS text_type TEXT UNIQUE;
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS text_term BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- REQ-2281 (amended 2026-12-01): the role of a column grounding (glossary_term_refs) of a term
 -- that feeds an entity, confirmed by a steward of the column's domain. A name or identifier is
@@ -1669,12 +1678,12 @@ CREATE TABLE IF NOT EXISTS entity_row_keys (
     PRIMARY KEY (entity, locator)
 );
 
--- REQ-2282 (amended 2026-12-02): a name the statistical model found for a built-in text entity
--- (text_person, text_organization, ...; its type handled 'review' or 'add'): normalized by its
--- type's name rules, with its display form, the model's best confidence, how many texts it was
--- found in and a few of them. An 'add' name is approved at once; a 'review' name waits in the
--- review list. An approved name is a name observation the text entity's hub resolves
--- (build.found_observations), marked found by the model here.
+-- REQ-2282: a name the statistical model found, under its type's key (text_person,
+-- text_organization, ...; its type handled 'review' or 'add'): normalized by its type's name rules,
+-- with its display form, the model's best confidence, how many texts it was found in and a few of
+-- them. An 'add' name is approved at once, which keeps it as its type; a 'review' name waits in the
+-- review list. (Amended 2026-12-27) An approved name is a row of the entity its type's names are
+-- rows of (entities.text_type), which resolved_to names.
 CREATE TABLE IF NOT EXISTS text_entity_names (
     entity        TEXT NOT NULL,
     norm_value    TEXT NOT NULL,
@@ -1700,7 +1709,7 @@ CREATE TABLE IF NOT EXISTS text_entity_names (
 -- not known, so it is shown to nobody until a scan finds it again.
 ALTER TABLE text_entity_names ADD COLUMN IF NOT EXISTS text_recorded BOOLEAN NOT NULL DEFAULT FALSE;
 -- REQ-2282 (amended 2026-12-26): what a steward made of the name. alias_of: another name of its
--- own type, normalized, whose row it is. resolved_to: the table-based entities it was given to,
+-- own type, normalized, whose row it is. resolved_to: the entities it was given to,
 -- each {"entity"} (a row of its own there) or {"entity", "alias", "canonical"} (a steward's alias).
 ALTER TABLE text_entity_names ADD COLUMN IF NOT EXISTS alias_of TEXT;
 ALTER TABLE text_entity_names ADD COLUMN IF NOT EXISTS resolved_to JSONB NOT NULL DEFAULT '[]';
@@ -1929,6 +1938,34 @@ CREATE TABLE IF NOT EXISTS agent_setting_values (
     value      JSONB NOT NULL,
     PRIMARY KEY (user_id, agent_name, setting)
 );
+-- REQ-2471: what a person approved an agent to do without asking, in their own words, and the roles
+-- they acted as when they gave it. No foreign key, for the reason above.
+CREATE TABLE IF NOT EXISTS agent_approvals (
+    user_id    TEXT NOT NULL,
+    agent_name TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    roles      JSONB NOT NULL,
+    given_at   TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (user_id, agent_name)
+);
+-- REQ-2471: what an agent did by itself for a person, and what it asks them while they are away.
+CREATE TABLE IF NOT EXISTS agent_own_actions (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    agent_name TEXT NOT NULL,
+    at         TIMESTAMPTZ NOT NULL,
+    trigger_id TEXT,                   -- the trigger that started it; NULL in a conversation
+    says       TEXT NOT NULL,          -- what covered it, what it asks, or its closing word
+    command    TEXT,
+    arguments  JSONB,
+    statement  TEXT,
+    reads      TEXT,                   -- the query of the rows the statement touches
+    outcome    TEXT NOT NULL,          -- running | succeeded | failed | waiting | dismissed | said
+    error      TEXT,
+    earlier    JSONB,                  -- the rows as they were, as the person may see them
+    read_as    TEXT                    -- how the role that read them reads their table
+);
+CREATE INDEX IF NOT EXISTS agent_own_actions_person ON agent_own_actions (user_id, agent_name, at);
 ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS agent_name TEXT;
 DO $$ BEGIN
     ALTER TABLE tag_assignments ADD CONSTRAINT tag_assignments_agent_name_fkey
@@ -2530,13 +2567,15 @@ CREATE TABLE IF NOT EXISTS scheduled_triggers (
     cron          TEXT,                   -- when: a schedule, or (REQ-2054) on_table/on_event
     on_table      TEXT,                   -- REQ-2054: "source_id.schema.table" it fires on
     on_event      TEXT,                   -- REQ-2054: change | error | quarantine
-    kind          TEXT NOT NULL,          -- 'webhook' | 'sql' | 'command'
+    kind          TEXT NOT NULL,          -- 'webhook' | 'sql' | 'command' | 'agent'
     url           TEXT,                   -- webhook: the URL it calls (a config trigger)
     webhook_name  TEXT,                   -- webhook: the org's tracked webhook, resolved at fire time
     args          JSONB NOT NULL DEFAULT '{}',
     sql           TEXT,                   -- sql: the statement (REQ-1003/1004)
     command       TEXT,                   -- command (REQ-2054): the registered command it runs
     role          TEXT,                   -- sql, command: the role of this org it runs as
+    agent         TEXT,                   -- agent (REQ-2471): the agent it starts
+    person        TEXT,                   -- agent: who it acts for, under their approval
     enabled       BOOLEAN NOT NULL DEFAULT TRUE,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -2544,6 +2583,7 @@ CREATE TABLE IF NOT EXISTS scheduled_triggers (
         (kind = 'sql' AND sql IS NOT NULL AND role IS NOT NULL)
         OR (kind = 'webhook' AND (url IS NOT NULL OR webhook_name IS NOT NULL))
         OR (kind = 'command' AND command IS NOT NULL AND role IS NOT NULL)
+        OR (kind = 'agent' AND agent IS NOT NULL AND person IS NOT NULL)
     ),
     CONSTRAINT scheduled_triggers_when CHECK (
         (cron IS NOT NULL AND on_table IS NULL)
@@ -2553,6 +2593,8 @@ CREATE TABLE IF NOT EXISTS scheduled_triggers (
 ALTER TABLE scheduled_triggers ADD COLUMN IF NOT EXISTS on_table TEXT;
 ALTER TABLE scheduled_triggers ADD COLUMN IF NOT EXISTS on_event TEXT;
 ALTER TABLE scheduled_triggers ADD COLUMN IF NOT EXISTS command TEXT;
+ALTER TABLE scheduled_triggers ADD COLUMN IF NOT EXISTS agent TEXT;
+ALTER TABLE scheduled_triggers ADD COLUMN IF NOT EXISTS person TEXT;
 -- REQ-2054: a trigger on a table has no cron, and a command trigger joined the kinds. A row of a
 -- table that predates these has a cron and no on_table, which the new checks accept.
 ALTER TABLE scheduled_triggers ALTER COLUMN cron DROP NOT NULL;
@@ -2561,6 +2603,7 @@ ALTER TABLE scheduled_triggers ADD CONSTRAINT scheduled_triggers_kind_fields CHE
     (kind = 'sql' AND sql IS NOT NULL AND role IS NOT NULL)
     OR (kind = 'webhook' AND (url IS NOT NULL OR webhook_name IS NOT NULL))
     OR (kind = 'command' AND command IS NOT NULL AND role IS NOT NULL)
+    OR (kind = 'agent' AND agent IS NOT NULL AND person IS NOT NULL)
 );
 DO $$ BEGIN
     ALTER TABLE scheduled_triggers ADD CONSTRAINT scheduled_triggers_when CHECK (
@@ -3724,7 +3767,9 @@ CREATE TABLE IF NOT EXISTS reference_collections (
     -- REQ-2389: a crawl's link depth, the schemes and hosts it follows, its own sign-in
     depth            INTEGER NOT NULL DEFAULT 0,
     follow_schemes   JSONB NOT NULL DEFAULT '[]',
+    -- the list of hosts a crawl was given before it took an expression; only read
     follow_hosts     JSONB NOT NULL DEFAULT '[]',
+    follow_host_pattern TEXT,
     sign_in          JSONB,
     tenant_id        UUID
 );
@@ -3732,6 +3777,7 @@ CREATE TABLE IF NOT EXISTS reference_collections (
 ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS depth INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS follow_schemes JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS follow_hosts JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS follow_host_pattern TEXT;
 ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS sign_in JSONB;
 
 CREATE TABLE IF NOT EXISTS reference_documents (

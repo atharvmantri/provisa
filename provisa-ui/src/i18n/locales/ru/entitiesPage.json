@@ -56,7 +56,7 @@
     "edit": "Изменить",
     "definitionLabel": "Определение",
     "referencesTitle": "Ссылки",
-    "refersTo": "ссылается на {{table_name}}.{{column_name}}, по связи {{relationship}}",
+    "refersTo": "ссылается на <column>{{table_name}}.{{column_name}}</column>, по связи {{relationship}}",
     "noReferences": "Ссылок пока нет.",
     "aliasesTitle": "Псевдонимы",
     "noAliases": "Псевдонимов нет.",
@@ -81,8 +81,8 @@
     "aliasListCutoffLabel": "Порог",
     "aliasListCutoffNone": "Нет",
     "aliasListMapsTo": "совпадает как",
-    "aliasListScored": "оценка по {{score}}",
-    "aliasListScoredCutoff": "оценка по {{score}}, не ниже {{cutoff}}",
+    "aliasListScored": "оценка по <column>{{score}}</column>",
+    "aliasListScoredCutoff": "оценка по <column>{{score}}</column>, не ниже {{cutoff}}",
     "addAliasList": "Добавить список псевдонимов",
     "removeAliasList": "Удалить список псевдонимов",
     "exclusionsTitle": "Исключения",
@@ -191,6 +191,7 @@
       "accepted": "Добавлено псевдонимов: {{count}}.",
       "declined": "Отклонено псевдонимов: {{count}}.",
       "empty": "Предложенных псевдонимов нет.",
+      "hidden": "Скрыто от вашей роли: {{count}}",
       "signal": {
         "match": "Оценка совпадения",
         "similarity": "Сходство имён",
@@ -237,7 +238,15 @@
       "suggested": "Предложение: {{what}}",
       "aliasTarget": "{{entity}} (псевдоним для {{name}})",
       "filterPlaceholder": "Фильтр имён",
-      "noMatch": "Ни одно найденное имя не соответствует фильтру."
+      "noMatch": "Ни одно найденное имя не соответствует фильтру.",
+      "choiceTitle": "Выберите сущность для типа «{{type}}»",
+      "choiceWhy": "Термин «{{name}}» уже существует, поэтому эти имена ждут выбора.",
+      "choiceHelp": "Имена станут записями сущности существующего термина или отдельного термина. Выбор делается один раз, последующие сканирования следуют ему. Закрытая сущность не принимает новых записей.",
+      "choiceLabel": "Термин",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}}), закрыта",
+      "choiceSeparate": "Новый термин: {{name}}",
+      "chosen": "Имена этого типа теперь являются записями сущности {{entity}}."
     },
     "definedTitle": "Определено в",
     "newTitle": "Новая сущность",
@@ -253,6 +262,10 @@
     "linkCount_many": "Связей: {{count}}",
     "savedRequested_few": "Сохранено. Изменений ролей отправлено стюардам доменов: {{count}}.",
     "savedRequested_many": "Сохранено. Изменений ролей отправлено стюардам доменов: {{count}}.",
-    "goldenRelationships": "Созданные вместе с ним связи:"
+    "goldenRelationships": "Созданные вместе с ним связи:",
+    "definitionGenerated": "Сгенерировано",
+    "textSource": "имена, найденные в тексте",
+    "textSourceOf": "Имена, найденные в просканированном тексте, являются записями этой сущности: {{type}}.",
+    "textHandling": "Как обрабатываются имена, найденные в тексте"
   }
 }

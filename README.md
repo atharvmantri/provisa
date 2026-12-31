@@ -212,9 +212,9 @@ Masked columns are refused in `WHERE` and `HAVING` clauses. Otherwise a caller c
 
 ### Relationship governance
 
-In SQL, a JOIN condition must match a registered, approved relationship between the tables, and an unapproved join is refused. Each relationship carries a readable reason and description, which tell people and autonomous agents why the path exists. This is governance policy. It isn't a hard security boundary. Layers 2 to 5 hold whatever the join looks like, so a deliberate workaround exposes nothing the role couldn't reach with two separate queries, and every attempt is logged for audit.
+In SQL, a JOIN condition must match a registered, approved relationship between the tables, and an unapproved join is refused. Each relationship carries a readable reason and description, which tell people and AI why the path exists. This is governance policy. It isn't a hard security boundary. Layers 2 to 5 hold whatever the join looks like, so a deliberate workaround exposes nothing the role couldn't reach with two separate queries, and every attempt is logged for audit.
 
-No invalid join ever runs on your data. Roles are governed by default, and opting out means deliberately granting the `ignore_relationships` right to a role you trust. An agent's OAuth token maps to a role, so an agent gets the same layers a person does. Data catalogs with a context layer tell an agent what it should do; Provisa enforces what it can do.
+No invalid join ever runs on your data. Roles are governed by default, and opting out means deliberately granting the `ignore_relationships` right to a role you trust. An AI client's OAuth token maps to a role, so the client gets the same layers a person does. Data catalogs with a context layer tell AI what it should do; Provisa enforces what it can do.
 
 ---
 
@@ -300,8 +300,13 @@ curl -X POST https://provisa.example.com/data/graphql \
 Download [provisa-jdbc.jar](https://provisa.dev/dl/jdbc) (always the latest release) and add it to your BI tool's driver path.
 
 ```text
-jdbc:provisa://localhost:8815
+# Provisa installed on this machine
+jdbc:provisa://localhost:8000?flight_port=8815
+# a server with an https address
+jdbc:provisa:https://provisa.example.com
 ```
+
+The URL names the API's port, where the driver signs in. `flight_port` is the Arrow Flight port, where results stream from. With an https address, both connections use TLS.
 
 Authenticate with your Provisa username and password, and the server assigns your role.
 

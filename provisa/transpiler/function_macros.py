@@ -47,6 +47,7 @@ import sqlglot.expressions as exp
 from sqlglot.dialects.dialect import Dialect
 from provisa.transpiler.node_names import pg_type_name
 
+from provisa.compiler.join_groups import joins_kept
 from provisa.core.pg_error import MARK, PostgresError, raised_in
 from provisa.core.pg_range import (
     MULTIRANGE_TYPES,
@@ -93,6 +94,7 @@ from provisa.transpiler.polyfill.regex import said_text
 from provisa.transpiler.form_templates import decimal, fill, template
 from provisa.transpiler.pg_literals import literal_input as postgres_literal
 from provisa.transpiler.pg_literals import values_cast
+from provisa.transpiler.pg_syntax import CALLED_AS
 
 
 class FunctionRefused(ValueError):
@@ -554,7 +556,7 @@ _VOLATILE = frozenset(
 )  # fmt: skip
 
 
-def _is_volatile(value: exp.Expr) -> bool:
+def is_volatile(value: exp.Expr) -> bool:
     return any(
         isinstance(node, (exp.Rand, exp.Uuid))
         or (isinstance(node, exp.Anonymous) and node.name.lower() in _VOLATILE)
@@ -565,7 +567,7 @@ def _is_volatile(value: exp.Expr) -> bool:
 def _repeats_volatile(named: list[str], params: tuple[str, ...], args: list[exp.Expr]) -> bool:
     """Whether a form names twice (``named``: each parameter it names, as often as it does) a
     parameter whose argument differs each time it is evaluated."""
-    return any(named.count(p) > 1 and _is_volatile(a) for p, a in zip(params, args))
+    return any(named.count(p) > 1 and is_volatile(a) for p, a in zip(params, args))
 
 
 def _held_once(
@@ -1402,7 +1404,7 @@ def _past_the_edge(node: exp.Expr, dialect: str) -> exp.Expr | None:
         values = {"v": node.this, "n": count}
         key = (type(node), True)
     present = [value for value in values.values() if value is not None]
-    if safe or any(_is_volatile(value) for value in present):
+    if safe or any(is_volatile(value) for value in present):
         return None
 
     def bound(part: exp.Expr) -> exp.Expr:
@@ -1596,6 +1598,7 @@ def inline(tree: exp.Expr, dialect: str, *, generated: bool) -> exp.Expr:
     except (pg_forms_json.NoForm, pg_forms_textsearch.NoForm) as refused:
         raise FunctionRefused(refused.called, dialect) from refused
 
+    @joins_kept
     def rewrite(node: exp.Expr) -> exp.Expr:
         if isinstance(node, exp.WithinGroup):
             if isinstance(node.this, (exp.PercentileCont, exp.PercentileDisc)):
@@ -1780,6 +1783,8 @@ def column_name(node: exp.Expr) -> str:
     if figured == "?column?":
         return figured  # an operator: sqlglot reads regexp_like(a, b) as a ~ b too
     target = node.expression if isinstance(node, exp.Dot) else node  # pg_catalog.f(...)
+    if CALLED_AS in target.meta:
+        return figured
     call = _call(target)
     return figured if call is None else _CALLED.get(call[0], call[0])
 

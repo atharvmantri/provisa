@@ -17,10 +17,11 @@ removals. The second WRITES that model, and it is not this module's: the merged 
 redo and a pull go through. So a merge cannot land a model a deploy would refuse, and there is one
 place a model is written into an environment.
 
-IDENTITY IS THE PATH (REQ-1526). Two environments holding the same table hold it at the same path
--- its domain and its business name -- whatever serial each schema happened to hand it. Matching by
-the storage key instead matched two DIFFERENT tables that had drawn the same serial in their own
-schemas, and merged one over the other.
+IDENTITY IS THE PATH (REQ-1526), never the serial a schema happened to hand a row: matching by that
+matched two DIFFERENT tables that had drawn the same one in their own schemas, and merged one over
+the other. A registered table's path follows its alias and its domain, so one the two environments
+hold at two paths -- one source, schema and table name -- is first addressed as the source addresses
+it (:mod:`provisa.core.env_identity`): the merge renames it.
 
 WHAT A MERGE DOES NOT MOVE is what no load moves: bindings never travel (REQ-1491), an
 identity-only row is never removed, and the seeded classes -- roles and who holds them -- are the
@@ -51,14 +52,17 @@ from provisa.core.env_conflicts import Conflict
 from provisa.core.env_copy import TableDelta, _copy_settings
 from provisa.core.env_deploy import (
     AgentChangeRight,
+    MaterializeRight,
     PROJECTED,
     DeployDelta,
+    DeployError,
     _domain_id_of,
     in_scope,
     land,
     table_of,
 )
 from provisa.core.env_files import domain_path, kind_path
+from provisa.core.env_identity import problems_of, readdressed, renames, repointed
 from provisa.core.env_project import COMMANDS_DIR, KIND_DIRS, project
 from provisa.core.environments import PROD, org_schema
 from provisa.core.repositories import retirement
@@ -162,9 +166,11 @@ async def merge_model(
     removals: bool = False,
     selection: list[str] | None = None,
     agent_right: AgentChangeRight | None = None,
+    view_right: MaterializeRight | None = None,
 ) -> MergeReport:
     """Merge ``source_env``'s model into ``target_env``. One transaction: whole or not at all.
-    ``agent_right`` is asked for every agent the merge changes in the target (REQ-2465)."""
+    ``agent_right`` is asked for every agent the merge changes in the target (REQ-2465), and
+    ``view_right`` for the views it materializes there (REQ-2516)."""
     async with db.acquire() as conn, conn.transaction():
         return await _merge(
             conn,
@@ -175,6 +181,7 @@ async def merge_model(
             selection,
             apply=True,
             agent_right=agent_right,
+            view_right=view_right,
         )
 
 
@@ -188,6 +195,7 @@ async def _merge(
     *,
     apply: bool,
     agent_right: AgentChangeRight | None = None,
+    view_right: MaterializeRight | None = None,
 ) -> MergeReport:
     src_schema = org_schema(org_id, source_env)
     dst_schema = org_schema(org_id, target_env)
@@ -223,6 +231,7 @@ async def _merge(
         _base(org_id, source_env, target_env),
         apply=apply,
         agent_right=agent_right,
+        view_right=view_right,
     )
     # The settings are the model's too, and a scoped merge carries the objects it named alone.
     settings = (
@@ -321,8 +330,14 @@ def merged_tree(
     retired; and a domain the merge would remove is retired as its delete retires it, only when no
     live object holds it (:func:`_retire_domains`). A retirement the source holds travels as any
     other change to its file.
+
+    A table a ``chosen`` file is, which the target holds at another path, is renamed: the target's
+    own is moved there, and what refers to it follows. :class:`DeployError` names what cannot.
     """
     stamp = retirement.stamped(why, by)
+    brought = {p: source[p] for p in chosen if p in source}
+    moves = renames(brought, target)
+    held, target = target, readdressed(target, moves, brought)
     merged = dict(target)
     domains: list[str] = []
     for path in chosen:
@@ -336,6 +351,8 @@ def merged_tree(
                 domains.append(path)
             else:
                 del merged[path]
+    if moves and (problems := problems_of(held, moves, brought, merged)):
+        raise DeployError(problems)
     _retire_domains(merged, source, domains, stamp)
     return merged
 
@@ -446,11 +463,11 @@ def _move_retired_domain(
         body = merged.pop(old)
         merged.setdefault(new, body)
     for p, body in merged.items():
-        merged[p] = _repointed(body, moved, domain, key)
+        merged[p] = _rekeyed(repointed(body, moved), domain, key)
 
 
-def _repointed(value: Any, moved: dict[str, str], domain: str, key: str) -> Any:
-    """``value`` with each moved table path and each reference to ``domain`` by id re-pointed."""
+def _rekeyed(value: Any, domain: str, key: str) -> Any:
+    """``value`` with each reference to ``domain`` by id re-pointed to ``key``."""
     if isinstance(value, dict):
         out: dict[str, Any] = {}
         for k, v in value.items():
@@ -459,12 +476,10 @@ def _repointed(value: Any, moved: dict[str, str], domain: str, key: str) -> Any:
             elif k in _DOMAIN_LISTS and isinstance(v, list):
                 out[k] = [key if m == domain else m for m in v]
             else:
-                out[k] = _repointed(v, moved, domain, key)
+                out[k] = _rekeyed(v, domain, key)
         return out
     if isinstance(value, list):
-        return [_repointed(v, moved, domain, key) for v in value]
-    if isinstance(value, str):
-        return moved.get(value, value)
+        return [_rekeyed(v, domain, key) for v in value]
     return value
 
 
@@ -504,7 +519,10 @@ def _chosen(
     """The paths the merge acts on, and those among them the selection required without naming."""
     if selection is None:
         return set(source) | set(target), []
-    named = set(selection)
+    # A table named by the target's own path for it is the one the source holds at another.
+    moves = renames(source, target)
+    renamed = set(moves.values())
+    named = {p if p in source else moves.get(p, p) for p in selection}
     for path in sorted(named):
         if path not in source and path not in target:
             raise MergeSelectionError(
@@ -522,8 +540,10 @@ def _chosen(
         path = queue.pop()
         for needed in sorted(requirements(path, source[path], source)):
             # What the target already holds is not carried for the selection's sake: the selection
-            # said which objects to bring, and the target's own version of the rest stays.
-            if needed in target or needed in chosen or needed not in source:
+            # said which objects to bring, and the target's own version of the rest stays. A table it
+            # holds at another path is not held at this one, whatever is: its rename is carried.
+            held = needed in target and needed not in renamed
+            if held or needed in chosen or needed not in source:
                 continue
             chosen.add(needed)
             pulled_in.append(needed)
