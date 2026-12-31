@@ -106,9 +106,12 @@ def test_the_python_client_answers_a_table_and_a_data_frame(instance):
     assert ran["table"].num_rows == 7
     assert list(ran["df"].columns) == ["name", "price"]
     assert ran["df"].to_dict("list") == ran["table"].to_pydict()
+    cheap = _run(instance, "Query parameters", ran)["cheap"]
+    assert sorted(cheap.to_pydict()["name"]) == ["Cat 1", "Cat 2", "Rabbit 1"]
+    assert ran["cheap_df"].to_dict("list") == cheap.to_pydict()
 
 
-def test_a_raw_ticket_binds_its_params_and_is_written_batch_by_batch(
+def test_a_raw_ticket_is_read_whole_and_written_batch_by_batch(
     instance, monkeypatch, tmp_path, capsys
 ):
     monkeypatch.chdir(tmp_path)
@@ -139,10 +142,11 @@ def test_a_role_without_full_results_is_told_its_answer_was_cut(
     ran["ticket"] = flight.Ticket(json.dumps({"query": query, "role": "pet_analyst"}).encode())
     _run(instance, _BATCHES, ran)
     (said,) = json.loads(capsys.readouterr().out)["provisa_warnings"]
-    assert said["code"].startswith("statement.rows_cut")
+    assert said["code"] == "statement.rows_cut"
     assert said["params"]["limit"] == pq.read_table("pets.parquet").num_rows == 100
     limits = _section("Get every row")
-    assert f"`{said['code']}`" in limits and "at most 100 rows" in limits
+    assert re.findall(r"`(statement\.\w+)`", limits) == [said["code"]]
+    assert "at most 100 rows" in limits
 
 
 def test_every_value_has_the_arrow_type_the_page_gives_it(instance):

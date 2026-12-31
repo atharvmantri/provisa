@@ -301,7 +301,7 @@
     "settingsHelp": "Waarden die de werkwijze van de agent veranderen zonder hem te bewerken, zoals hoeveel detail hij geeft. Elke waarde houdt de standaardwaarde tot die wordt gewijzigd.",
     "setterHelp": "Als iedereen dit zelf instelt, geldt de keuze alleen voor die persoon, en een programma kan de waarde doorgeven bij het aanroepen van de agent. Anders geldt de standaardwaarde hier voor iedereen.",
     "viewsHelp": "Resultaten toont wat de agent bijhoudt, en Chat toont het hele gesprek. Automatisch biedt beide aan als de agent resultaten heeft of zijn pagina gegevens toont, en anders alleen Chat.",
-    "stepHelp": "Eén ding dat de agent doet om te antwoorden. Een nieuwe agent heeft één stap waarin het AI-model al het werk doet met de instructies, tools en instellingen van de agent. Hier kunt u de leverancier en het model van die stap kiezen; in dit formulier kunt u geen stappen toevoegen, verplaatsen of verwijderen.",
+    "stepHelp": "Eén ding dat de agent doet om te antwoorden. Stappen worden op volgorde uitgevoerd en elke stap kan de rijen van eerdere stappen gebruiken. Een nieuwe agent heeft één stap, waarin het AI-model al het werk doet. Wil je de stappen zelf bepalen, verwijder die dan en voeg query's, commando's en teksten toe. Voorlopig moet een stap die het model doet de enige zijn.",
     "stepProviderHelp": "De AI-dienst die deze stap uitvoert. Kies er een als deze agent een ander model nodig heeft dan de rest van uw organisatie.",
     "stepModelHelp": "De naam van het model, zoals de leverancier die schrijft. Als de leverancier zijn modellen niet vermeldt, typt u de naam.",
     "imageFromHelp": "Provisa kan een staafdiagram tekenen uit een resultaat van de agent dat rijen bevat, of een commando dat de agent mag aanroepen kan de afbeelding teruggeven.",
@@ -316,6 +316,21 @@
     "parameter_basisHelp": "Toont waarop elke schatting berust, als de agent dat aangeeft.",
     "parameter_targetHelp": "Wat de knop gebruikt: de vraag die hij stuurt, de naam van het commando dat hij uitvoert of het adres in Provisa van de pagina die hij opent.",
     "liveWaiting": "Geef de agent een naam, een domein en ten minste één rol om hier zijn pagina te zien.",
-    "mcpAddress": "MCP-adres"
+    "mcpAddress": "MCP-adres",
+    "addStep": "Stap toevoegen",
+    "stepNameHint": "Latere stappen nemen er waarden uit over onder deze naam.",
+    "stepSqlHint": "Deze leest alleen. Schrijf $1, $2… waar een waarde komt.",
+    "stepCommandHint": "Een van de commando's die de agent mag aanroepen.",
+    "stepTextHelp": "Schrijf {{asked}} voor een waarde die bij de vraag wordt gevraagd. Schrijf {{figure}} voor de kolom total in de eerste rij van het resultaat sales.",
+    "stepGivesHelp": "Het resultaat van de agent dat deze stap levert. Laat het leeg bij een query of commando waarvan alleen een latere stap de rijen gebruikt.",
+    "givenTyped": "Hier ingevuld",
+    "givenFromAsk": "Bij de vraag gevraagd",
+    "givenFromStep": "Een eerdere stap",
+    "givenMissing": "Niet meer beschikbaar",
+    "givenNone": "Niets",
+    "givenValue": "Waarde",
+    "givenRow": "Rij",
+    "givenHelp": "Vul een waarde in, of neem die uit wat wordt gevraagd, uit een instelling of uit de rijen van een eerdere stap.",
+    "argumentUnknown": "Het commando accepteert dit argument niet."
   }
 }

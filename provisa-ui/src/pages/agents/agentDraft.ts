@@ -23,6 +23,7 @@ import type {
 } from "../../api/agents";
 import { allInheritingRoles, type RoleNode } from "../../components/restrictedToRoles";
 import { NO_HINTS } from "../commands/hints";
+import { stepSaved } from "./stepDraft";
 import type { AgentResultValue, ResultsVersion } from "../../hooks/useMcpChat";
 
 /** The form's sections, one tab each, the same read and edited. */
@@ -129,11 +130,7 @@ export function asSaved(agent: AgentDefinition): AgentDefinition {
         ? null
         : { ...contract, ask: contract.ask.map(trimmed) },
     settings: agent.settings.map(trimmed) as AgentSetting[],
-    plan: agent.plan.map((step) =>
-      step.does === "model" && step.provider !== undefined
-        ? { ...step, model: step.model?.trim() }
-        : step,
-    ),
+    plan: agent.plan.map(stepSaved),
   };
 }
 

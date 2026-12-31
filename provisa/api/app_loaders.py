@@ -350,8 +350,8 @@ def catalog_name_for_source(  # REQ-1730
     (prometheus, whose rows Trino scrapes directly; google_sheets is the same case, ATTACH_R).
 
     REQ-2491 (4): ``federation_hints`` are the source's own (None: its kind holds none). A Neo4j
-    source has a Trino catalog only when they ask for it to be read live; one read as a copy has
-    none, and is named under the materialize-store catalog as (2) names it.
+    or SPARQL source has a Trino catalog only when they ask for it to be read live; one read as a
+    copy has none, and is named under the materialize-store catalog as (2) names it.
     """
     from provisa.codesource.languages import served_by_code
     from provisa.compiler.naming import org_prefixed_catalog
