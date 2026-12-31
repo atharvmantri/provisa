@@ -70,8 +70,10 @@ def _related(sources: list[dict], ids: dict = _IDS, registered: list[dict] = [])
             for s in sources
         },
     )
-    crossing = [r["id"] for r in rels if r["id"].startswith("entity-cross:")]
-    assert len(set(crossing)) == len(crossing)
+    # All but a table's own to its hub: relationships.relationship_id leaves its domain out, so two
+    # domains' same-named tables share one. The UI matches that id (relationshipQueries.ts).
+    ids_ = [r["id"] for r in rels if not r["id"].startswith("entity:")]
+    assert len(set(ids_)) == len(ids_)
     fields = [(r["source_table_id"], r["graphql_field"]) for r in rels]
     assert len(set(fields)) == len(fields), sorted(fields)
     return rels
