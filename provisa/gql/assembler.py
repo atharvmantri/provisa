@@ -119,8 +119,9 @@ def take_overrun(rows: list[dict]) -> list[dict]:  # REQ-348
         if row[key]:
             from provisa.core import settings_registry
 
-            # A shortest path search that stopped short carries the hops it searched, negated.
-            searched = -int(row[key])
+            # 1 is a walk cut there; a shortest path search that stopped short carries one more
+            # than the hops it searched (_Translator._cut_column).
+            searched = int(row[key]) - 1
             raise PathDepthExceeded(
                 searched if searched > 0 else settings_registry.value("graph.depth_limit")
             )

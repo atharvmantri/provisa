@@ -173,6 +173,14 @@ def _key(nm: NodeMapping, alias: str) -> Any:
     return PathFunctionsMixin._path_key(nm, alias, len(nm.key_columns) > 1)
 
 
+def _keyed(nm: NodeMapping, alias: str) -> Any:
+    """That ``alias``, a row of ``nm``'s, has its key. A step joins the last by that key, which a
+    role may read masked, where every row would be the one node or none: a masked column in a
+    condition is refused by name (sql_validator V005), so such a role is refused, not answered
+    paths the data does not hold (REQ-603)."""
+    return exp.not_(exp.Is(this=_key(nm, alias), expression=exp.null()))
+
+
 def _table(nm: NodeMapping, alias: str) -> Any:
     return exp.alias_(
         exp.Table(
@@ -200,6 +208,8 @@ class _Search:
     #: Whether a step keeps every way to a node that takes no relationship twice, whatever nearer
     #: step reached it: a condition on the path may be met by a longer one alone.
     trails: bool = False
+    #: Whether the ends are of two labels (shortest_by_length).
+    between: bool = False
     ctes: list[tuple[str, Any]] = dataclasses.field(default_factory=list)
     #: The hops into each step, by its CTE's name.
     into: dict[str, Any] = dataclasses.field(default_factory=dict)
@@ -252,6 +262,8 @@ class _Search:
         ).from_(_table(side.start, "_seed"))
         if side.seed_filter is not None:
             seed.where(side.seed_filter.copy(), copy=False)
+        if self.between:
+            seed.where(_keyed(side.start, "_seed"), copy=False)
         columns: tuple[str, ...] = ("end_id", "cur_id")
         if side.trail is not None:
             held = [node_json("_seed", side.start)] if side.holds_reached else []
@@ -285,6 +297,8 @@ class _Search:
             )
         )
         way = _apply_hop(way, rel, "_cur", far, "_nxt", _table(far, "_nxt"))
+        if self.between:
+            way.where(_keyed(far, "_nxt"), copy=False)
         if self.trails:
             edge_key = self.edge(rel, hops, near, far)
             way.select(
@@ -382,7 +396,7 @@ def _tells_short(t: Any) -> bool:
     return (
         t._answers
         and t._call_of is None
-        and not ast.union_parts
+        and not ast.modifiers_of_whole
         and not ast.order_by
         and ast.construct is None
     )
@@ -465,11 +479,13 @@ def shortest_by_length(
     from_src = _labels_by_step(src_nm.type_name, rels, most)
     from_tgt = _labels_by_step(tgt_nm.type_name, back, most)
 
-    def useful(at: list[set[str]], other: list[set[str]]) -> list[set[str]]:
+    def useful(at: list[set[str]], other: list[set[str]], most: int) -> list[set[str]]:
         # At a label the other end is within the hops left of, whatever way the search takes.
-        return [labels & set().union(*other[: most - n + 1]) for n, labels in enumerate(at)]
+        return [
+            labels & set().union(*other[: most - n + 1]) for n, labels in enumerate(at[: most + 1])
+        ]
 
-    src_at, tgt_at = useful(from_src, from_tgt), useful(from_tgt, from_src)
+    src_at, tgt_at = useful(from_src, from_tgt, most), useful(from_tgt, from_src, most)
     if not src_at[0] or not tgt_at[0]:
         return None  # no relationships lead from the one label to the other in so many hops
     walks = sum(1 for name, _ in t._recursive_ctes if name.startswith("_traverse_"))
@@ -485,7 +501,7 @@ def shortest_by_length(
         rel_named or any(reads_trail(held, clause.variable) for held in t._reads())
     )
     trails = conditional or least > 1
-    search = _Search(t, function.lower() == "allshortestpaths", trails)
+    search = _Search(t, function.lower() == "allshortestpaths", trails, between)
     both = src_filter is not None and tgt_filter is not None and not trails
     from_start = _Side(
         name=f"_near{walk}_",
@@ -522,7 +538,18 @@ def shortest_by_length(
     if between:
         written = _searched(search, steps_of, min(most, limit))
         if written < most and (written < max(least, 1) or not _tells_short(t)):
-            raise _too_many_routes(function, src_nm, tgt_nm, written, least)
+            # The longest hop limit a statement holds: one leaves out what leads nowhere in it.
+            holds = written
+            while holds < min(most, limit):
+                start = dataclasses.replace(from_start, at=useful(from_src, from_tgt, holds + 1))
+                end = dataclasses.replace(from_end, at=useful(from_tgt, from_src, holds + 1))
+                steps = [
+                    (start if side is from_start else end, n) for side, n in steps_of(holds + 1)
+                ]
+                if not _fits(search, steps):
+                    break
+                holds += 1
+            raise _too_many_routes(function, src_nm, tgt_nm, holds, least)
     elif not _fits(search, steps_of(most)):
         return None
     steps = steps_of(written)

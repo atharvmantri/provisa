@@ -2028,9 +2028,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
     def _cut_column(self) -> "exp.Expr":
         """REQ-2135: 1 when any path bounded by the depth limit was cut there, else 0."""
         self._graph_vars[CUT_COLUMN] = GraphVarKind.CUT
-        # A shortest path search that stopped short says after how many hops (take_overrun).
+        # A shortest path search that stopped short says after how many hops, one more than them
+        # so that 1 is a walk cut at the depth limit (take_overrun).
         ifs = [
-            exp.If(this=check, true=exp.Literal.number(-check.meta[SEARCHED]))
+            exp.If(this=check, true=exp.Literal.number(check.meta[SEARCHED] + 1))
             for check in self._cut_checks
             if SEARCHED in check.meta
         ]
@@ -2058,7 +2059,15 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 for name in _answered_names(result)
             )
         ).where(exp.or_(*(check.copy() for check in short)))
-        both = exp.Union(this=_in_subquery(result, "_found"), expression=told, distinct=False)
+        found: list[exp.Expr] = []
+        for name in _answered_names(result):
+            column = exp.column(name.copy(), table="_found")
+            column.meta[ELEMENTS_BUILT] = True  # built by the rows it is read from
+            found.append(column)
+        rows = exp.select(*found).from_(
+            exp.alias_(exp.Subquery(this=result), alias="_found", table=True)
+        )
+        both = exp.Union(this=rows, expression=told, distinct=False)
         both.set("with_", with_)
         return both
 
@@ -2427,9 +2436,13 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             # Each part of a UNION orders, skips and limits its own rows before they are put
             # together (openCypher): its keys read its own variables, which the UNION has not.
             result = self._apply_order_limit(result, order_exprs)
+            told = self._told_when_short(result)
             if self._ast.union_parts:
-                result = self._fold_union_parts(_as_union_part(result, "_ub_first"))
-        return self._told_when_short(result)
+                # A part of two SELECTs is one relation, led by its own WITH.
+                part = _as_union_part if told is result else _in_subquery
+                told = self._fold_union_parts(part(told, "_ub_first"))
+            result = told
+        return result
 
     def _mark_json_maps(self, result: "exp.Select | exp.Union") -> None:
         """REQ-345: name each returned column that holds map literals, so the answer decodes their

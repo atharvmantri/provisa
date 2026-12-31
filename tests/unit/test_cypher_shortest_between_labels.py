@@ -27,6 +27,7 @@ from collections.abc import Callable
 import duckdb
 import pytest
 
+from provisa.compiler.sql_validator import _check_masked_in_predicate
 from provisa.cypher.parser import parse_cypher
 from provisa.gql import shortest_by_length
 from provisa.gql.assembler import take_overrun
@@ -34,6 +35,7 @@ from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap, JunctionMapping, NodeMapping, RelationshipMapping
 from provisa.gql.translator import cypher_to_sql
 from provisa.gql.translator_types import CypherTranslateError, PathDepthExceeded
+from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler.transpile import transpile
 from tests.unit.shortest_path_graphs import Path, answered
 from tests.unit.test_cypher_shortest_path_guard import _guard, _model
@@ -478,3 +480,51 @@ def test_a_search_between_labels_passes_the_relationship_guard(
     )
     tree, _, _ = cypher_to_sql(parse_cypher(query), lm, {})
     assert _guard(tree, ctx, gov) == [], tree.sql(dialect="postgres")
+
+
+def test_a_search_that_stops_short_in_any_part_of_a_union_fails_by_name(monkeypatch) -> None:
+    monkeypatch.setattr(shortest_by_length, "_MOST_READS", 9)
+    _, con = _chain(7)
+    found = _ZIGZAG.format("AND b.id = 1")
+    short = _ZIGZAG.format("AND b.id = 4")
+    for between in ("UNION", "UNION ALL"):
+        for query in (f"{short} {between} {found}", f"{found} {between} {short}"):
+            with pytest.raises(PathDepthExceeded):
+                _rows(con, query)
+        assert {r["b"] for r in _rows(con, f"{found} {between} {found}")} == {1}
+    # One that returns the path, as a drop on the graph does.
+    path = "MATCH p = allShortestPaths((a:A)-[:OWNS*]-(b:B)) WHERE a.id = 1 AND b.id = {} RETURN p"
+    with pytest.raises(PathDepthExceeded):
+        _rows(con, f"{path.format(1)} LIMIT 5 UNION ALL {path.format(4)} LIMIT 5")
+    assert len(_rows(con, f"{path.format(1)} LIMIT 5 UNION ALL {path.format(1)} LIMIT 5")) == 2
+
+
+@pytest.mark.parametrize(("masked", "table_id"), [("Staff", 1), ("Depts", 2)])
+@pytest.mark.parametrize("where", ["", "WHERE length(p) >= 2"])
+@pytest.mark.parametrize("arrow", ["->", "-"])
+def test_a_role_that_reads_a_key_masked_is_refused_by_name(
+    masked: str, table_id: int, where: str, arrow: str
+) -> None:
+    """A step joins the last by the node's key: masked, every row would be one node, or none."""
+    ctx, gov, lm = _model()
+    query = f"MATCH p = allShortestPaths((a:Staff)-[:WORKS_IN|HEADED_BY*..3]{arrow}(b:Depts)) {where} RETURN length(p)"
+    tree, _, _ = cypher_to_sql(parse_cypher(query), lm, {})
+    assert _check_masked_in_predicate(tree, gov) == []
+    rule = MaskingRule(mask_type=MaskType.constant, value=0)
+    gov.masking_rules = {(table_id, "id"): (rule, "integer")}
+    said = _check_masked_in_predicate(tree, gov)
+    assert {v.code for v in said} == {"V005"}, masked
+    assert any(".id is masked" in v.message for v in said)
+    # A masked foreign key is joined on as its relationship joins it, by its real value (REQ-603).
+    gov.masking_rules = {(1, "dept_id"): (rule, "integer")}
+    gov.join_keys = {(1, 2, "dept_id", "id"), (2, 1, "id", "dept_id")}
+    assert _check_masked_in_predicate(tree, gov) == []
+
+
+def test_the_one_route_there_is_answers_a_role_that_reads_a_key_masked() -> None:
+    _, gov, lm = _model()
+    query = "MATCH p = shortestPath((a:Staff)-[:WORKS_IN*..3]->(b:Depts)) RETURN length(p)"
+    tree, _, _ = cypher_to_sql(parse_cypher(query), lm, {})
+    rule = MaskingRule(mask_type=MaskType.constant, value=0)
+    gov.masking_rules = {(2, "id"): (rule, "integer")}
+    assert _check_masked_in_predicate(tree, gov) == []
