@@ -96,10 +96,6 @@ CREATE SCHEMA s;
 CREATE TABLE s.trips(id INT, ip VARCHAR);
 INSERT INTO s.trips VALUES (1, '9.0.0.1'), (2, '10.0.0.1');
 """
-_ADDRESS_CLICKHOUSE = [
-    "CREATE TABLE s.trips(id Int32, ip String) ENGINE = Memory",
-    "INSERT INTO s.trips VALUES (1, '9.0.0.1'), (2, '10.0.0.1')",
-]
 #: Each keeps trip 1: as text '10.0.0.1' is before '9.0.0.5', as an address it is after.
 _RENAMED = [
     "id NOT IN (SELECT x.a FROM (SELECT t.id AS a, t.ip AS b FROM s.trips t) AS x"
@@ -199,13 +195,14 @@ _ELEMENTS = [("NOT IN", "= ANY(ARRAY['10.0.0.1/32'])"), ("IN", "<> ALL(ARRAY['10
 @pytest.mark.asyncio
 @pytest.mark.parametrize("dialect", ["duckdb", "clickhouse"])
 async def test_a_renamed_address_is_sought_among_addresses(monkeypatch, dialect):
-    """Two canonical texts of one type are equal where the addresses are."""
+    """One column may hold two texts of one address, so a rule does not match it by its text."""
     rule = _SOUGHT.format(test="IN", sought="IN (SELECT ip FROM s.trips WHERE id = 1)")
     physical = await rules._physical(monkeypatch, rule, rules._ADDRESS, rules._ADDRESS_FACTS)
     if dialect == "duckdb":
         assert rules._duckdb(physical, _ADDRESS_DUCKDB) == [1]
     else:
-        assert rules._clickhouse(physical, _ADDRESS_CLICKHOUSE) == [1]
+        with pytest.raises(SubtypeOperationRefused):
+            source._written(physical, dialect)
 
 
 @pytest.mark.asyncio

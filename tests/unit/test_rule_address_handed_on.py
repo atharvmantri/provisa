@@ -249,6 +249,11 @@ def test_the_save_takes_what_is_told(monkeypatch, rule):
     assert _saved(monkeypatch, rule, _NAMED, rules._ADDRESS_FACTS) is None
 
 
+def test_the_save_reads_a_written_list_joined_by_a_column_of_its_own(monkeypatch):
+    rule = "id IN (SELECT v.a FROM ((VALUES (1, TRUE)) AS v(a, b) JOIN s.zones z ON v.b))"
+    assert _saved(monkeypatch, rule, _NAMED, rules._ADDRESS_FACTS) is None
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("rule", "ids"), _PLAIN)
 async def test_what_is_no_comparison_of_addresses_runs_as_it_is(monkeypatch, rule, ids):
@@ -451,9 +456,6 @@ async def test_a_client_matches_a_column_of_addresses_with_itself(monkeypatch, s
          [1, 2]),
         ("SELECT t.id FROM s.trips t, unnest(ARRAY[1, 2]) AS v(a) WHERE t.id = v.a ORDER BY 1",
          [1, 2]),
-        # A join group that begins with the list, joined by a column of it.
-        ("SELECT t.id FROM ((VALUES (1, TRUE)) AS v(a, b) JOIN s.trips t ON v.b) WHERE t.id = v.a",
-         [1]),
     ],
 )  # fmt: skip
 async def test_a_client_reads_a_written_list_beside_addresses(monkeypatch, sql, ids):
