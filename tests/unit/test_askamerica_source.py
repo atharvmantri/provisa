@@ -1570,12 +1570,21 @@ async def test_a_single_schema_sibling_is_landed_from_its_one_schema_as_before(s
     source = Source(id="my-src", type=SourceType(stype))
     replica = pr.ConnectorReplica(source, connect=connect)
     replica.endpoint = lambda timeout=None: pr.PortPair(5440, "127.0.0.1", 5540)  # type: ignore[method-assign]
+    asked: list[set[str]] = []
+
+    def refuse_files(tables):  # what the started server's record answers for a file inside the path
+        asked.append(set(tables))
+        return True
+
+    replica.refuse_files = refuse_files  # type: ignore[method-assign]
     await replica.load(SimpleNamespace(schema_name="anything", table_name="t", landing_filter=None))
     await replica.load_keys(SimpleNamespace(schema_name="anything", table_name="t"), ["id"], [(1,)])
     assert statements == [
         'SELECT * FROM "my_src"."t"',
         'SELECT * FROM "my_src"."t" WHERE "id" = ANY($1)',
     ]
+    # A files source's file is asked of before and after each of the two reads, no other sibling's.
+    assert asked == ([{"t"}] * 4 if stype == "files" else [])
 
 
 # -- the key and what it resolves to are never written anywhere a reader could find them -------
