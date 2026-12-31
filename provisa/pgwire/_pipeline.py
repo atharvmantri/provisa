@@ -8114,7 +8114,7 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
             await prepare_engine_residency(state, plan)  # REQ-1661/REQ-1865
         statement = engine_statement(plan, engine)
         # An engine that lends takes no session properties (native_backend.execute_sync).
-        if plan.tier_caps is None and engine.lends(statement):
+        if plan.tier_caps is None and engine.lends(statement, streamed=plan.rows_pulled):
             return await _lent_plan_rows(plan, state, statement)
         permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
         try:

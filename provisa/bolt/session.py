@@ -1897,10 +1897,12 @@ class BoltSession:
             return
         from provisa.api.http_graphql import failure_of
 
+        from provisa.core.json_refusal import non_finite_refusal
+
         exc = failure_of(failure)()
         if not isinstance(exc, Exception):
             raise exc
-        self._fail(what, exc)
+        self._fail(what, non_finite_refusal(exc) or exc)
 
     def _pull_rows(self, n: int) -> None:
         log.debug(

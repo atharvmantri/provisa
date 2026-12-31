@@ -298,7 +298,6 @@ def _reads_batches(plan: Any, state: Any) -> bool:
     wake are the buffered terminal's (``_execute_plan``). A replica to wait for is waited for here
     as it does (:func:`_from_cursor`)."""
     from provisa.core import request_deadline
-    from provisa.core.json_refusal import NON_FINITE
     from provisa.executor.drivers.postgresql import PostgreSQLDriver
     from provisa.compiler.limits import role_max_query_time_ms
     from provisa.federation.model_answers import answers_in_force
@@ -324,9 +323,8 @@ def _reads_batches(plan: Any, state: Any) -> bool:
     if outer is None or (role_ms is not None and role_ms / 1000.0 < outer.remaining()):
         return False
     if plan.route == Route.ENGINE:
-        # A float element the engine refuses to write as JSON is refused by name there (REQ-1965).
-        return state.federation_engine.dialect == "postgres" and NON_FINITE not in plan.physical_sql
-    if plan.route != Route.DIRECT or NON_FINITE in plan.sql:
+        return state.federation_engine.dialect == "postgres"
+    if plan.route != Route.DIRECT:
         return False
     if state.foreign_regions:  # asked of a DIRECT read before it runs (REQ-1661)
         return False
@@ -346,6 +344,7 @@ async def _from_cursor(
     """:func:`read` of the batches of ``plan``'s cursor, taken to their end: its audit record is
     written, its permits given back and what its limits cut said before the answer is."""
     from provisa.audit.pipeline import failed_status
+    from provisa.core.json_refusal import non_finite_refusal
     from provisa.executor.plan_stats import record_plan_execution
     from provisa.otel_compat import annotate_request
     from provisa.federation.model_answers import answers_in_force
@@ -384,6 +383,9 @@ async def _from_cursor(
         # short is where the log holds that it started (REQ-2410).
         if isinstance(exc, Exception) or plan.audit.start is not None:
             await finalize_audit(plan, failed_status(exc), state)
+        refused = non_finite_refusal(exc)
+        if refused is not None:
+            raise refused from exc  # REQ-1965: told by its name, as the buffered terminal tells it
         raise
     count = sum(map(len, batches))
     annotate_request(db__row_count=count)  # REQ-1910

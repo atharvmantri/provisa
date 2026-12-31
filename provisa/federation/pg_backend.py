@@ -105,10 +105,10 @@ class PgBackend(NativeEngineBackend):
 
     keeps_reads = True  # REQ-2404: lent_read
 
-    def lends(self, state: Any, statement: BoundStatement) -> bool:
+    def lends(self, state: Any, statement: BoundStatement, *, streamed: bool = False) -> bool:
         """REQ-2404: whether ``statement`` is read on a connection the engine's read pool lends,
         as a direct PostgreSQL read is (``PgFederationRuntime.lends``)."""
-        return self._runtime_for(state).lends(statement)
+        return self._runtime_for(state).lends(statement, streamed=streamed)
 
     def lent_read(self, state: Any, statement: BoundStatement) -> Any:
         """REQ-2404: ``statement`` (one :meth:`lends`) read as a direct PostgreSQL read is, each

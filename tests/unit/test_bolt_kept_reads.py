@@ -52,8 +52,7 @@ _MANY = "MATCH (m:Many) RETURN m.id AS id, m.label AS label ORDER BY id"
 _ONE = "MATCH (m:Many {id: $id}) RETURN m.id AS id, m.label AS label"
 #: A bookmark is its transaction's own.
 _BOOKMARK = re.compile(rb"provisa:[0-9a-f]{32}")
-#: Not read from a cursor by Python's path, which looks at each value of its JSON first (REQ-1965).
-_PYTHONS = [q for q in _PACKED if "AS m ORDER BY p.id" in q]
+_KINDS = [q for q in _PACKED if ":Rides)" not in q]
 _VERSIONS = pytest.mark.parametrize("version", [(5, 4), (4, 4)], ids=["bolt5", "bolt4"])
 
 
@@ -96,6 +95,15 @@ def _serving(postgres: Any, on: str, database: str, **more: Any) -> Iterator[Wor
         app="tests.bolt_answer_main:app",
         federation_engine="pg" if on == "engine" else "duckdb",
         relationships=graph.RELATIONSHIPS,
+        rls_rules=[
+            graph.RULE,
+            {
+                "description": "Test rule.",
+                "table_id": "trips",
+                "role_id": "masked",
+                "filter": "id <> 3",
+            },
+        ],
         # One connection: a read that kept it would leave the next without.
         sources=[
             sales,
@@ -146,11 +154,13 @@ def _said(client: Client, tag: int, *fields: Any) -> list[bytes]:
 
 
 def _made_kept(boot: WorkerBoot, client: Client, query: str, **given: Any) -> None:
-    """Reads are kept from here on, and this one is."""
+    """Reads are kept from here on, and this one is answered from the kept one. Python's first
+    answer to a person begins their graph session, which is known to hold nothing once read again
+    (REQ-2176)."""
     _keep(boot, True)
-    _whole(client, query, given)
-    _whole(client, query, given)
-    assert _keep(boot, True) == 1, _state(boot)["why"]
+    for _ in range(4):
+        _whole(client, query, given)
+    assert _keep(boot, True) >= 2, _state(boot)["why"]
 
 
 @_VERSIONS
@@ -179,7 +189,7 @@ def test_a_repeat_of_each_statement_is_answered_from_its_kept_plan(server, role,
 def test_a_kept_read_of_each_kind_of_value_is_the_one_python_gives(server, role, version):
     wrong = []
     with Client(server, role, version) as client:
-        for query in [q for q in _PACKED if ":Rides)" not in q]:
+        for query in _KINDS:
             _keep(server, False)
             python = _whole(client, query, {})
             _keep(server, True)
@@ -187,7 +197,7 @@ def test_a_kept_read_of_each_kind_of_value_is_the_one_python_gives(server, role,
             served = _keep(server, False)
             if kept != [python] * 3:
                 wrong.append((query, "differs", python, kept))
-            if served < 2 and query not in _PYTHONS:
+            if served < 2:
                 wrong.append((query, served, _state(server)["why"]))
     assert not wrong, "\n\n".join(str(w)[:1500] for w in wrong)
 
@@ -283,12 +293,11 @@ def test_an_answer_half_read_gives_its_connection_back_and_records_what_was_give
     right, on a source of one connection, and no statement of the first runs on."""
     in_transaction, end = _ENDS[how]
     recorded = []
-    with Client(server, "org_admin", (5, 4)) as first:
-        _made_kept(server, first, _MANY)
     for keep in (False, True):
-        _keep(server, keep)
-        records = Records(server)
         with Client(server, "org_admin", (5, 4)) as client:
+            _made_kept(server, client, _MANY)
+            _keep(server, keep)
+            records = Records(server)
             if in_transaction:
                 client.said(msg.BEGIN, {})
             assert client.said(msg.RUN, _MANY, {}, {})[-1][1] == msg.SUCCESS
@@ -296,11 +305,13 @@ def test_an_answer_half_read_gives_its_connection_back_and_records_what_was_give
             if end is not None:
                 assert client.said(*end)[-1][1] in (msg.SUCCESS, msg.FAILURE)
         recorded += records.take(1)
+        assert _keep(server, True) == int(keep)
         with Client(server, "org_admin", (5, 4)) as client:
-            _, whole, _ = _whole(client, _MANY, {})
-        assert [unpack(r[2:])[0] for r in whole] == list(range(1, 2501))
-        records.take(1)
-    assert _keep(server, False) == 2
+            for _ in range(2):
+                _, whole, _ = _whole(client, _MANY, {})
+                assert [unpack(r[2:])[0] for r in whole] == list(range(1, 2501))
+        assert _keep(server, False) == 1
+        records.take(2)
     assert recorded[0] == recorded[1]
     assert recorded[1]["row_count"] == 10
     with psycopg.connect(postgres.dsn(_database(on)), autocommit=True) as conn:
@@ -442,20 +453,29 @@ def test_nodes_first_seen_by_a_kept_read_get_their_numbers(server, postgres, on)
     assert left[0] == left[1]
 
 
-def test_what_a_graph_session_holds_is_python_to_read(server):
-    """REQ-2176: a node the caller created is one of their next read's."""
-    query = "MATCH (n:Cities) RETURN n.id AS id, n.name AS name ORDER BY id"
-    with Client(server, "org_admin", (5, 4)) as client:
+def test_a_number_json_has_no_form_for_is_refused_as_python_refuses_it(server, postgres, on):
+    """REQ-1965: a node is read as JSON, whose source refuses the number by name."""
+    query = "MATCH (t:Trips) RETURN t ORDER BY t.id"
+    answers, recorded = [], []
+    with (
+        psycopg.connect(postgres.dsn(_database(on)), autocommit=True) as conn,
+        Client(server, "org_admin", (5, 4)) as client,
+    ):
         _made_kept(server, client, query)
-        _whole(client, "CREATE (:Cities {id: 99, name: 'mine'})", {})
+        conn.execute("UPDATE public.trips SET distance = 'NaN' WHERE id = 2")
         try:
-            _keep(server, True)
-            _, records, _ = _whole(client, query, {})
-            assert _keep(server, True) == 0
-            assert [99, "mine"] in [unpack(r[2:]) for r in records]
+            for keep in (False, True):
+                _keep(server, keep)
+                records = Records(server)
+                answers.append(_whole(client, query, {}))
+                recorded += records.take(1)
         finally:
-            _whole(client, "MATCH (n:Cities {id: 99}) DETACH DELETE n", {})
+            conn.execute("UPDATE public.trips SET distance = NULL WHERE id = 2")
             _keep(server, False)
+    assert b"json.non_finite_number" in answers[0]
+    assert answers[0] == answers[1]
+    assert recorded[0]["status_code"] == 422
+    assert recorded[0] == recorded[1]
 
 
 def test_a_value_that_is_not_like_the_kept_one_is_answered_as_python_answers_it(server):
@@ -547,3 +567,18 @@ def test_a_revocation_holds_within_five_seconds_on_an_open_connection(secured, g
             assert began - saved < 5
             client.said(msg.PULL, {"n": -1})
     _keep(secured, False)
+
+
+def test_what_a_graph_session_holds_is_python_to_read(secured):
+    """REQ-2176: once the caller has made a node, their reads are read with their graph session."""
+    _signed_in(secured, "bolt-maker", "analyst")
+    query = "MATCH (n:Cities) RETURN n.id AS id, n.name AS name ORDER BY id"
+    with _SignedIn(secured, "bolt-maker", (5, 4)) as client:
+        _made_kept(secured, client, query)
+        before = _whole(client, query, {})
+        _whole(client, "CREATE (:Note {text: 'mine'})", {})
+        _keep(secured, True)
+        assert _whole(client, query, {}) == before
+        _, records, _ = _whole(client, "MATCH (n:Note) RETURN n.text AS text", {})
+        assert [unpack(r[2:]) for r in records] == [["mine"]]
+        assert _keep(secured, False) == 0

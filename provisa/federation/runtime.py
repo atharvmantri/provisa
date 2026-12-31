@@ -450,11 +450,12 @@ class EngineRuntime:  # REQ-825, REQ-840
             result = self._backend.execute_sync(self._state, bound, session_hints=session_hints)
         return answer(result, authorization)
 
-    def lends(self, statement: "BoundStatement") -> bool:
+    def lends(self, statement: "BoundStatement", *, streamed: bool = False) -> bool:
         """REQ-2404: whether the engine reads ``statement`` on a connection its read pool lends
         as a direct PostgreSQL source's pool does, the compiled adapter's kept reads too
-        (:meth:`execute_engine_lent`)."""
-        return self._backend.lends(self._state, statement)
+        (:meth:`execute_engine_lent`). ``streamed``: its reader takes the rows as they come, so
+        they may be more than one batch."""
+        return self._backend.lends(self._state, statement, streamed=streamed)
 
     def execute_engine_lent(
         self,

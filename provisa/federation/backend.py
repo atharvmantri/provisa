@@ -1286,11 +1286,11 @@ class EngineBackend:
             f"live ENGINE-terminal execution for engine {self.engine.name!r} is not wired"
         )
 
-    def lends(self, state: Any, statement: BoundStatement) -> bool:
+    def lends(self, state: Any, statement: BoundStatement, *, streamed: bool = False) -> bool:
         """REQ-2404: whether ``statement`` is read on a connection lent as a direct PostgreSQL
         source's is (:meth:`lent_read`), which the compiled adapter can be lent too. Only
         PostgreSQL's engine lends one."""
-        del state, statement
+        del state, statement, streamed
         return False
 
     def lent_read(self, state: Any, statement: BoundStatement) -> Any:

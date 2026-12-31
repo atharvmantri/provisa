@@ -70,7 +70,8 @@ def _observed_when_told(message: bytes) -> Any:
 
 def _counted_kept(self: Any, message: bytes) -> Any:
     answered, failure = _run_kept(self, message)
-    _counted["kept"] += answered
+    if answered:
+        _counted["kept"] += 1
     return answered, failure
 
 
