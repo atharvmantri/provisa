@@ -29,7 +29,7 @@ import random
 from collections import Counter
 from dataclasses import dataclass
 
-import networkx as nx
+from provisa.graph_analytics.arrays import View
 
 
 @dataclass(frozen=True)
@@ -174,15 +174,16 @@ def _moved(
     return moves.community
 
 
-def _first_level(graph: nx.MultiDiGraph) -> _Level:
-    number = {node: i for i, node in enumerate(graph)}
-    links = Counter((number[s], number[t]) for s, t in graph.edges())
-    return _Level([{node} for node in graph], {ends: float(n) for ends, n in links.items()})
+def _first_level(graph: View) -> _Level:
+    links = {
+        (source, target): float(count)
+        for source, led_to in enumerate(graph.counted())
+        for target, count in led_to.items()
+    }
+    return _Level([{node} for node in graph], links)
 
 
-def louvain(
-    graph: nx.MultiDiGraph, max_levels: int, max_iterations: int, tolerance: float
-) -> Communities:
+def louvain(graph: View, max_levels: int, max_iterations: int, tolerance: float) -> Communities:
     """Each node moved to a neighbour's community while modularity rises, then the same over the
     graph of the communities, until no two of them join. A graph none of whose nodes join answers
     one level, each node a community."""
@@ -253,7 +254,7 @@ def _refined(
 
 
 def leiden(
-    graph: nx.MultiDiGraph,
+    graph: View,
     max_levels: int,
     gamma: float,
     theta: float,
@@ -284,14 +285,14 @@ def leiden(
     return Communities(levels, modularities, False)
 
 
-def label_propagation(graph: nx.MultiDiGraph, max_iterations: int) -> Propagated:
+def label_propagation(graph: View, max_iterations: int) -> Propagated:
     """Each node takes the label most of its relationships lead to, the lowest of those that tie,
     until none changes. A label is the position in the projection of the node it began as."""
-    targets = {node: Counter(v for _, v in graph.out_edges(node)) for node in graph}
-    labels = {node: i for i, node in enumerate(graph)}
+    targets = graph.counted()
+    labels = list(range(len(targets)))
     for iteration in range(1, max_iterations + 1):
         changed = False
-        for node, led_to in targets.items():
+        for node, led_to in enumerate(targets):
             votes: Counter[int] = Counter()
             for other, count in led_to.items():
                 votes[labels[other]] += count
@@ -300,5 +301,5 @@ def label_propagation(graph: nx.MultiDiGraph, max_iterations: int) -> Propagated
                 changed = changed or label != labels[node]
                 labels[node] = label
         if not changed:
-            return Propagated(labels, iteration, True)
-    return Propagated(labels, max_iterations, False)
+            return Propagated(dict(zip(graph, labels)), iteration, True)
+    return Propagated(dict(zip(graph, labels)), max_iterations, False)
