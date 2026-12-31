@@ -215,6 +215,33 @@ class TestLiveSQLAlchemyDialect:
         rows = result.fetchall()
         assert isinstance(rows, list)
 
+    def test_a_value_is_bound_and_cannot_change_the_statement(self, connection):
+        """REQ-1937: the values are sent beside the statement, so a quote in one ends nothing."""
+        from sqlalchemy import text
+
+        orders = text("SELECT id FROM sa__orders WHERE region = :region AND id > :after")
+        found = connection.execute(orders, {"region": "us-east", "after": 0}).fetchall()
+        assert found
+        for value in ("us-east' OR '1'='1", "O'Brien", None):
+            assert connection.execute(orders, {"region": value, "after": 0}).fetchall() == []
+
+    def test_a_decimal_and_a_date_are_read_as_their_types(self, connection):
+        import datetime as dt
+        from decimal import Decimal
+
+        cursor = connection.connection.dbapi_connection.cursor()
+        cursor.execute(
+            "SELECT id FROM sa__orders WHERE amount = :amount", {"amount": Decimal("19.99")}
+        )
+        assert cursor.fetchall()
+        for value, other in (
+            (dt.date(2026, 1, 2), "DATE '2026-01-02'"),
+            (dt.datetime(2026, 1, 2, 3, 4, 5), "TIMESTAMP '2026-01-02 03:04:05'"),
+        ):
+            query = f"SELECT id FROM sa__orders WHERE :v = {other}"
+            cursor.execute(query, {"v": value})
+            assert cursor.fetchall(), query
+
     def test_rls_applied_for_role(self, engine):
         """Connections with a role header use the role in the request pipeline."""
         from sqlalchemy import create_engine, text
