@@ -1341,6 +1341,19 @@ async def _kept_engine_form(
     return await planned(DecisionSlot(memo, _ENGINE_FORM, (state.federation_engine,), under), build)
 
 
+def _name_kept_copies_by_schema(tree: Any, source_catalogs: set[str], engine: Any) -> None:
+    """On an engine whose SQL names no catalog, each API source's kept copy ``tree`` reads
+    (``engine_cache.cache_location``: under the engine's own store) is named by its schema alone,
+    in place: it is landed in that schema, and the catalog fold (REQ-1730) is for a source's
+    tables. ``source_catalogs`` are the catalogs a statement names anything else by."""
+    if engine.engine.catalog_qualified:
+        return
+    for table in tree.find_all(sqlglot.exp.Table):
+        catalog = table.catalog
+        if catalog and catalog not in source_catalogs and engine.names_its_store(catalog):
+            table.set("catalog", None)
+
+
 async def _kept_physical(
     memo: dict[str, Any], exec_sql: str, state: Any, derive: Callable[[], Awaitable[Any]]
 ) -> tuple[Any, str]:
@@ -5694,6 +5707,7 @@ async def route_governed(
         from provisa.api.data.materialization import _lookup_gql_remote_table as _lookup_gql
         import sqlglot.expressions as _exp
 
+        _name_kept_copies_by_schema(_tree, _known_cats_pgwire, state.federation_engine)
         try:
             for _tbl in _tree.find_all(_exp.Table):
                 if _tbl.catalog and _tbl.catalog not in _known_cats_pgwire:
@@ -10337,6 +10351,7 @@ async def _route_compiled(
         import sqlglot.expressions as _exp2
         from provisa.api.data.materialization import _lookup_gql_remote_table as _lookup_gql2
 
+        _name_kept_copies_by_schema(_tree2, _known_cats, state.federation_engine)
         try:
             for _tbl2 in _tree2.find_all(_exp2.Table):
                 if _tbl2.catalog and _tbl2.catalog not in _known_cats:

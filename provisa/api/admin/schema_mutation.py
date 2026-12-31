@@ -3530,8 +3530,8 @@ async def _set_table_withdrawn(
 def _reached(input: Any, password_ref: str) -> Any:  # a codesource.builtin.Reached, or None
     """REQ-2486, REQ-2487: where a source being saved is reached, of a type whose built-in code
     is written from it (Trino, Elasticsearch; REQ-2491: Pinot, its broker named in its
-    federation hints, gRPC, its namespace, TLS and import paths in them, and Qdrant and Neo4j,
-    checked at their save); None for another."""
+    federation hints, gRPC, its namespace, TLS and import paths in them, and Qdrant, Neo4j
+    and SPARQL, checked at their save); None for another."""
     from provisa.codesource.builtin import reached_of
 
     row = {
