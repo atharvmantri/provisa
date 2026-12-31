@@ -102,6 +102,7 @@ from provisa.transpiler.pg_literals import (
 )
 from provisa.transpiler.pg_input_refusals import refuse_past_inputs
 from provisa.transpiler.polyfill.duckdb_literals import refuse_past_stamps
+from provisa.transpiler.shortest_steps import each_step_read_once
 from provisa.transpiler import row_sample
 from provisa.transpiler.row_fields import answered_rows_named
 from provisa.transpiler.to_char import to_char_tree
@@ -228,6 +229,8 @@ def trino_lowered(
     """:func:`transpile_to_trino`'s tree, every step taken, ready to be written (:func:`written`).
     A tree ``pg_sql`` is this call's and is changed in place."""
     tree, said = _statement(pg_sql)
+    if generated:
+        tree = each_step_read_once(said, tree, "trino")
     tree = rewrite_correlated_subqueries_for_trino(tree)
     tree, _identify = _lowered(
         tree,
@@ -266,6 +269,7 @@ def _trino_rewrites(tree: exp.Expr) -> exp.Expr:
     tree = _nested_json_for_trino(tree)
     tree = _rewrite_regex_backreferences_for_trino(tree)
     tree = _rewrite_json_size_for_trino(tree)
+    tree = _parsed_json_items_for_trino(tree)
     return _rewrite_to_json_for_trino(tree)
 
 
@@ -837,6 +841,47 @@ def rewrite_prometheus_labels_for_trino(
                 this=exp.Column(this=exp.to_identifier("labels"), table=column.args.get("table")),
                 expressions=[exp.Literal.string(column.name)],
             )
+        )
+    return tree
+
+
+def _is_json_object_text(node: object) -> bool:
+    """Whether ``node`` is a JSON object as Trino's JSON_OBJECT answers it, which is text, or that
+    object where a condition holds and null elsewhere."""
+    if isinstance(node, exp.Case):
+        values = [branch.args["true"] for branch in node.args["ifs"]]
+        values += [node.args["default"]] if node.args.get("default") is not None else []
+        given = [v for v in values if not isinstance(v, exp.Null)]
+        return bool(given) and all(_is_json_object_text(v) for v in given)
+    return isinstance(node, exp.JSONObject) or (
+        isinstance(node, exp.Anonymous) and node.name.upper() == "JSON_OBJECT"
+    )
+
+
+def _parsed_json_items_for_trino(tree: exp.Expr) -> exp.Expr:
+    """Each JSON object of a list cast to JSON[] (a path's nodes and relationships, REQ-348) parsed:
+    Trino's JSON_OBJECT is text, and its CAST of text to JSON is a JSON string, not the object. An
+    item is the object, or a column the statement names one by."""
+    lists = [
+        cast.this
+        for cast in tree.find_all(exp.Cast)
+        if isinstance(cast.this, exp.Array)
+        and cast.to.this == exp.DataType.Type.ARRAY
+        and [t.this for t in cast.to.expressions] == [exp.DataType.Type.JSON]
+    ]
+    if not lists:
+        return tree
+    named = {a.alias for a in tree.find_all(exp.Alias) if _is_json_object_text(a.this)}
+    for items in lists:
+        items.set(
+            "expressions",
+            [
+                exp.ParseJSON(this=item)
+                if _is_json_object_text(item)
+                or (isinstance(item, exp.Column) and item.name in named)
+                else item
+                for item in items.expressions
+            ],
         )
     return tree
 
@@ -2895,6 +2940,8 @@ def _lowered(
     # REQ-2204: first, while each call still holds the name it is called by.
     tree = keyword_calls.named_as_called(said, tree, target_dialect, _is_a_value)
     said, before = _said_now(tree, said, before)
+    if generated:
+        tree = each_step_read_once(said, tree, target_dialect)
     # REQ-2320: an operation of a natively array column, as any other array's from here.
     tree = resolve_native_arrays(said, tree, target_dialect)
     said, before = _said_now(tree, said, before)

@@ -201,6 +201,7 @@ describe.each([false, true])("what a metric's panel names (read-only: %s)", (rea
         reasonPolicy: "optional",
         expiresPolicy: "hidden",
         paramPolicy: "none",
+        sensitive: false,
         paramValues: [],
         requiresCitation: false,
         citations: [],
