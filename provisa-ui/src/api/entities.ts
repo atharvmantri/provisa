@@ -391,10 +391,14 @@ export interface EntityReferenceLink {
 /** An entity's references the caller may see, by domain, table and column; the rest a count. */
 export interface EntityReferences {
   references: Record<string, Record<string, Record<string, EntityReferenceLink[]>>>;
-  /** The names SQL serves those tables and columns by, under the same keys; null where none is set. */
+  /** The names SQL serves those tables and columns by, under the same keys; null where none is set.
+   * ``table_id``: the table; null once it is out of service. */
   names: Record<
     string,
-    Record<string, Record<string, { alias: string | null; column_alias: string | null }>>
+    Record<
+      string,
+      Record<string, { table_id: number | null; alias: string | null; column_alias: string | null }>
+    >
   >;
   hidden_count: number;
 }
