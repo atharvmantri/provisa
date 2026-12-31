@@ -603,8 +603,8 @@ async def _as_governed(
 
 def _registration(view: ServedTable, sql: str, role_ids: list[str]) -> Any:
     """The registration of ``view``, each column granted to every role of ``role_ids``. A key map
-    is public (REQ-1959): its readers are named by what they read of its two domains, and need not
-    reach the Entities domain it is a table of."""
+    is public (REQ-1959): its readers are named by what they read of the two link tables, which may
+    themselves be published to a role that does not reach the domain."""
     from provisa.core.column_scope import SCOPE_DOMAIN, SCOPE_PUBLIC
     from provisa.core.models import Column, Table
 

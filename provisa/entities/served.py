@@ -34,8 +34,10 @@ TWO DOMAINS' KEY MAP (amended 2026-12-20, CROSS-DOMAIN THROUGH OPTIONAL RELATION
 grounding one entity have a plain view, ``<domain>__<domain>__entity_pairs``, of their two link tables
 joined on ``hub_key``: the junction their grounded tables relate to each other through. It holds
 keys and no resolved value, stores nothing, and a read of it is a read of the two link tables,
-governed as they are. It is a table of the Entities domain served to the readers of both link
-tables and to no one else (``views._pair_readers``), so a reader of one domain is not told of the other.
+governed as they are. It is a table of the first of the two domains by name, served to the readers
+of both link tables and to no one else (``views._pair_readers``): a table none of whose columns a
+reader is served is not described to them, so a reader of one domain is not told of the other. Nor
+is it one of the Entities domain, which its readers need hold no right in.
 
 The relationships an entity's groundings generate are added to each schema build, between the
 grounded tables and the hubs, through each domain's link table as the junction
@@ -285,11 +287,11 @@ def pair_alias(first: str, second: str) -> str:
     return "__".join((*named, PAIR_TABLE))
 
 
-def _pairs_named(alias: str) -> ServedTable:
+def _pairs_named(alias: str, domain_id: str) -> ServedTable:
     return ServedTable(
         kind=PAIRS,
         key=alias,
-        domain_id=ENTITIES_DOMAIN_ID,
+        domain_id=domain_id,
         table_name=stored_name(PAIRS, alias),
         alias=alias,
         columns=PAIR_COLUMNS,
@@ -303,8 +305,8 @@ def _pairs_named(alias: str) -> ServedTable:
 
 def pair_table(first: str, second: str) -> ServedTable:
     """REQ-2281 (amended 2026-12-20): the key map of domains ``first`` and ``second``, in either
-    order."""
-    return _pairs_named(pair_alias(first, second))
+    order: a table of the first of them by name."""
+    return _pairs_named(pair_alias(first, second), min(first, second))
 
 
 def domain_pairs(sources: Iterable[Mapping[str, Any]]) -> list[tuple[str, str]]:
@@ -324,12 +326,12 @@ _MAKERS = {
     LINKS: link_table,
     EDGES: edge_table,
     GOLDEN: golden_table,
-    PAIRS: _pairs_named,
 }
 
 
 def entity_view(kind: str, key: str) -> ServedTable:
-    """The ``kind`` view of ``key``."""
+    """The ``kind`` view of ``key``, of any kind but a key map, which two domains name
+    (:func:`pair_table`)."""
     return _MAKERS[kind](key)
 
 
@@ -386,7 +388,7 @@ def view_of(row: Mapping[str, Any]) -> ServedTable | None:
         else:
             alias = row.get("alias") or ""
             key = alias.removesuffix(_SUFFIXES.get(kind, ""))
-        view = entity_view(kind, key)
+        view = _pairs_named(key, row["domain_id"]) if kind == PAIRS else entity_view(kind, key)
         return view if view.table_name == name else None
     return None
 
@@ -960,6 +962,7 @@ def link_relationships(
                 cardinality="one-to-many",
                 via_label_source=None,
                 graphql_alias=derive_graphql_alias(name, "one-to-many", active_gql_convention()),
+                describes_ends=False,
             ).as_row(target_table_name=name, via_table_name=None, naming_rules=naming_rules)
         )
     return out

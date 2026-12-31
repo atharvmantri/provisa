@@ -1067,7 +1067,9 @@ def compute_meta_row_scope(
     ``relationships`` registry holds only user relationships; auto-derived FK/catalog edges are
     never stored there, so they are excluded by construction). Discovery is bidirectional, EXCEPT a
     relationship flagged ``hide_target_meta`` suppresses the TARGET from discovery via that edge
-    (the source stays discoverable from the target side). Computed (function-target) relationships
+    (the source stays discoverable from the target side), and one flagged ``hide_ends_meta`` (an
+    entity's, generated between two domains: REQ-2281, amended 2026-12-20) discovers neither end.
+    Computed (function-target) relationships
     have no concrete target table and contribute no neighbour.
     """
     accessible = cast("list[str]", role["domain_access"])
@@ -1099,6 +1101,8 @@ def compute_meta_row_scope(
         tid = rel.get("target_table_id")
         if sid is None or tid is None or tid == "":
             continue  # computed/function relationship: no concrete target table
+        if rel.get("hide_ends_meta"):
+            continue
         if sid in directly and not rel.get("hide_target_meta"):
             visible.add(tid)
         if tid in directly:

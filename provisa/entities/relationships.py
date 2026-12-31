@@ -90,6 +90,9 @@ class GeneratedRelationship:
     # A field pinned for the relationship, as a steward pins a registered one's: served in place of
     # the derived field (``compiler.naming.relationship_field_name``). None derives it.
     graphql_alias: str | None = None
+    # Whether a reader of one end is described the other in the catalog, as by any relationship
+    # (REQ-1132). Not across domains: one a reader cannot read drops out with nothing said.
+    describes_ends: bool = True
 
     def as_row(
         self, *, target_table_name: str, via_table_name: str | None, naming_rules: list[dict]
@@ -137,6 +140,7 @@ class GeneratedRelationship:
             "graphql_alias": field,
             "disable_cypher": False,
             "hide_target_meta": False,
+            "hide_ends_meta": not self.describes_ends,
             "same_entity": False,
             "via_table_id": self.via_table_id,
             "via_source_column": self.via_source_column,
@@ -208,6 +212,7 @@ def cross_domain(
         cardinality="one-to-many",
         alias=alias,
         graphql_alias=graphql_alias,
+        describes_ends=False,
     )
 
 

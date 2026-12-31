@@ -27,6 +27,7 @@ from provisa.api.admin.db_queries import fetch_tables
 from provisa.core.schema_org import glossary_term_refs, roles, table_columns
 from provisa.entities import served, views
 from provisa.entities.served import HUB, LINKS, PAIRS
+from provisa.security.rights import compute_meta_row_scope
 from tests.unit.test_entities_store import _conn
 from tests.unit.test_entities_views import _billing_grounding, _party
 
@@ -74,6 +75,10 @@ def _related(sources: list[dict], ids: dict = _IDS, registered: list[dict] = [])
     fields = [(r["source_table_id"], r["graphql_field"]) for r in rels]
     assert len(set(fields)) == len(fields), sorted(fields)
     return rels
+
+
+def _ends(rel: dict) -> tuple[int, int]:
+    return rel["source_table_id"], rel["target_table_id"]
 
 
 def _between(rels: list[dict]) -> dict[tuple[int, int], dict]:
@@ -127,6 +132,25 @@ def test_two_domains_grounding_customer_relate_their_tables_both_ways():
         ("customerCustomers", "CUSTOMER_HAS_CUSTOMER"),
     ]
     assert {(r["cardinality"], r["generated"]) for r in rels.values()} == {("one-to-many", True)}
+
+
+def test_the_catalog_describes_no_table_of_a_domain_its_reader_cannot_read():
+    """REQ-1132 describes a table's neighbours to its reader; these relationships describe none."""
+
+    def table(table_id: int, domain: str) -> dict:
+        return {
+            "id": table_id,
+            "domain_id": domain,
+            "columns": [{"column_name": "c", "visible_to": ["crm_only", "both"]}],
+        }
+
+    crossing = [r for r in _related([_CRM, _BILLING]) if 101 not in _ends(r)]
+    assert len(crossing) == 3  # the two tables' both ways, and the two link tables'
+    tables = [table(7, "crm"), table(201, "crm"), table(9, "billing"), table(202, "billing")]
+    one = {"id": "crm_only", "domain_access": ["crm"]}
+    assert compute_meta_row_scope(one, tables, crossing) == {7, 201}
+    two = {"id": "both", "domain_access": ["crm", "billing"]}
+    assert compute_meta_row_scope(two, tables, crossing) == {7, 201, 9, 202}
 
 
 def test_the_two_link_tables_are_related_on_the_hub_key_the_key_map_joins_them_by():
@@ -247,7 +271,7 @@ async def test_the_key_map_is_served_to_the_readers_of_both_domains_only(control
         assert await views.sync(conn) is True
         row = await _pair_row(conn)
         assert row is not None
-        assert row["domain_id"] == "entities"
+        assert row["domain_id"] == "billing"
         view = served.view_of(row)
         assert view is not None and (view.kind, view.key, view.stored) == (*_PAIR, False)
         assert {c["scope"] for c in row["columns"]} == {"public"}
