@@ -73,7 +73,7 @@ export function NestedRowOf({
         {columns.map((c) => {
           const cell = row[c];
           return (
-            <td key={c} className={typeof cell === "number" ? "col-num" : undefined}>
+            <td key={c}>
               {Array.isArray(cell) ? (
                 <span className="nested-count">
                   {t("sqlResultsPanel.rowCount", { count: cell.length })}

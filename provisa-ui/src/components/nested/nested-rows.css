@@ -49,7 +49,11 @@ table .nested-table td {
 }
 table .nested-table td {
   padding: 4px 10px;
-  border-top: 1px solid var(--border);
+  border-block: 1px solid var(--border);
+}
+/* An item without a value is still a row of the same height. */
+table .nested-table td:empty::before {
+  content: "\200b";
 }
 /* The outer row's hover is not its subtable's: only the row under the pointer lights up. */
 table tbody tr.nested-under:hover > td,
