@@ -448,12 +448,15 @@ def _reads_wait(boot: WorkerBoot, on: str) -> Iterator[Any]:
         holder.rollback()
 
 
-def test_nodes_first_seen_by_a_kept_read_get_their_numbers(server, postgres, on):
-    """REQ-394: each way starts with none registered, and leaves the same ones."""
+def test_nodes_first_seen_by_a_kept_read_get_their_numbers(postgres, on):
+    """REQ-394: each way starts with none registered, and leaves the same ones. On a server of its
+    own: a number is for good, and one that has given some keeps them."""
+    database = f"provisa_bolt_numbers_{on}"
     query = "MATCH p = (a:People {id: $id})-[k:KNOWS]->(b:People) RETURN a, k, b, p ORDER BY b.id"
     left = []
     with (
-        psycopg.connect(postgres.dsn(_database(on)), autocommit=True) as conn,
+        _serving(postgres, on, database) as server,
+        psycopg.connect(postgres.dsn(database), autocommit=True) as conn,
         Client(server, "org_admin", (5, 4)) as client,
     ):
         (schema,) = conn.execute(
@@ -594,16 +597,16 @@ def test_a_run_python_answers_leaves_the_kept_result_before_it_open(server):
 
 def test_a_failure_of_a_result_set_aside_is_told_when_it_is_pulled(server):
     """Its rows are read whole before the next RUN is answered, which it does not disturb."""
-    failing = "MATCH (m:Many) WHERE m.id < 2450 RETURN 1 / (m.id - $n) AS x"
+    failing = "MATCH (m:Many) WHERE m.id < $top RETURN 1 / (m.id - 2400) AS x"
     with Client(server, "org_admin", (5, 4)) as client:
-        _made_kept(server, client, failing, n=0)
+        _made_kept(server, client, failing, top=2000)
         _made_kept(server, client, _ONE, id=4)
         _keep(server, False)
-        python = client.said(msg.RUN, failing, {"n": 2400}, {})[-1]
+        python = client.said(msg.RUN, failing, {"top": 2450}, {})[-1]
         client.said(msg.RESET)
         _keep(server, True)
         client.said(msg.BEGIN, {})
-        (ran,) = client.said(msg.RUN, failing, {"n": 2400}, {})
+        (ran,) = client.said(msg.RUN, failing, {"top": 2450}, {})
         assert ran[1] == msg.SUCCESS
         assert client.said(msg.RUN, _ONE, {"id": 9}, {})[-1][1] == msg.SUCCESS
         records = client.said(msg.PULL, {"n": -1, "qid": 1})
