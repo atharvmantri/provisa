@@ -173,9 +173,39 @@ def test_a_configuration_naming_another_value_is_refused_by_name():
 
 @pytest.mark.asyncio
 async def test_the_configuration_in_memory_holds_every_tag_as_stored(db, monkeypatch):
-    monkeypatch.setattr(schema_mutation, "_refresh_config_tags", _REFRESH)
     held = SimpleNamespace(tags=[], tag_assignments=[])
     monkeypatch.setattr(appmod.state, "config", held, raising=False)
-    await schema_mutation._refresh_config_tags()
+    await _REFRESH()
     [secret] = [t for t in held.tags if t.id == "secret"]
     assert (secret.sensitive, secret.copy_to_derived) == (True, "any_use")
+
+
+@pytest.mark.asyncio
+async def test_an_exported_contract_marks_the_column_an_organisations_own_sensitive_tag_is_on(
+    db, monkeypatch
+):
+    """REQ-1943: after a tag is saved the export still knows which of the tags are sensitive."""
+    from provisa.api.metadata_export import build_snapshot
+    from provisa.core.models import DataProduct, TagAssignment
+    from tests.integration.metadata_export_fixture import ORG_ID, PROD, governed_config
+    from tests.unit.test_metadata_export_odps_odcs import _contract, _orders
+
+    config = governed_config()
+    config.data_products = [
+        DataProduct(id="prod", domain_id="sales", name="Orders", tables=list(PROD.tables))
+    ]
+    monkeypatch.setattr(appmod.state, "config", config, raising=False)
+    await _REFRESH()
+    config.tag_assignments = [
+        TagAssignment(
+            tag_id="secret",
+            object_type="column",
+            table_ref="wh.public.orders",
+            column_name="amount",
+        )
+    ]
+    snapshot = build_snapshot(config, org_id=ORG_ID, dialect="postgres", contexts={})
+    [product] = snapshot.data_products
+    [schema] = _contract(snapshot, product, _orders(snapshot))["schema"]
+    columns = {p["name"]: p for p in schema["properties"]}
+    assert columns["amount"]["classification"] == "confidential"
