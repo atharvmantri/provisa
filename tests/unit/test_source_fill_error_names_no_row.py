@@ -361,9 +361,10 @@ async def test_a_filtered_role_is_told_no_value(
     assert met and refused, said
     spans = "".join(span.to_json() for span in otel_spans.get_finished_spans())
     logged = caplog.text
-    if stage == "inline":  # the statement is logged as it is run, the rows it was given in it
+    if stage == "inline":  # each statement is logged as it is run, and this one is given its rows
+        ran = ("[EXEC DIRECT]", "[EXEC DIRECT STREAM]")
         lines = logged.splitlines()
-        logged = "\n".join(line for line in lines if "[EXEC DIRECT]" not in line)
+        logged = "\n".join(line for line in lines if not any(mark in line for mark in ran))
     # What the client is told is of the rows and not of anything that kept them from being read.
     words = ("not of type integer", "converted", "Conversion Error", "conversion")
     assert any(word in said for word in words), said

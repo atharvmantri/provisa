@@ -1648,6 +1648,13 @@ def _of_the_statement(fields: Mapping[str, str | None]) -> bool:
     return bool(fields["statement_position"]) or fields["source_file"] in _PLANNED_IN
 
 
+def _of_a_value_written_in(sqlstate: str, names: _Names) -> bool:
+    """Whether an error placed in a role's statement may be of a row's value: one of a value (class
+    22), of a statement not known here. A driver that writes the values it is given into the text
+    it sends (psycopg2) has each of them placed there, as a constant of the statement is."""
+    return names.of_a_role and names.statement is None and sqlstate[:2] == "22"
+
+
 def _postgres_said(fields: Mapping[str, str | None], names: _Names) -> str:
     """What is said of an error with PostgreSQL's ``fields``."""
     sqlstate, message = fields["sqlstate"] or "", fields["message_primary"] or ""
@@ -1658,7 +1665,7 @@ def _postgres_said(fields: Mapping[str, str | None], names: _Names) -> str:
     if fields["source_function"] == "exec_stmt_raise":
         # A trigger's or a function's own RAISE: its author's text, which may quote the row.
         return f"a routine of the source refused the statement (SQLSTATE {sqlstate})"
-    if _of_the_statement(fields):
+    if _of_the_statement(fields) and not _of_a_value_written_in(sqlstate, names):
         return message
     connection = _sentence(message)
     if connection is not None:
