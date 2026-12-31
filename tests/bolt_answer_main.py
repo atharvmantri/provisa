@@ -84,7 +84,16 @@ for _name in ("provisa.bolt.kept", "provisa.bolt.session"):
     _why = logging.getLogger(_name)
     _why.setLevel(logging.DEBUG)
     _why.addHandler(logging.StreamHandler())
-logging.getLogger("provisa.bolt.kept").addHandler(kept_reads_main._Last())
+
+
+class _Last(kept_reads_main._Last):
+    def emit(self, record: logging.LogRecord) -> None:
+        if "is not kept" in record.getMessage() or "is Python's" in record.getMessage():
+            super().emit(record)
+
+
+for _name in ("provisa.bolt.kept", "provisa.bolt.session"):
+    logging.getLogger(_name).addHandler(_Last())
 
 
 answer.read = _switched

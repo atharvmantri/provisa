@@ -53,6 +53,8 @@ _ONE = "MATCH (m:Many {id: $id}) RETURN m.id AS id, m.label AS label"
 #: A bookmark is its transaction's own.
 _BOOKMARK = re.compile(rb"provisa:[0-9a-f]{32}")
 _KINDS = [q for q in _PACKED if ":Rides)" not in q]
+#: A map made in the statement is DuckDB's to read where that is the engine, and is not kept.
+_ENGINES = [q for q in _KINDS if "RETURN {" in q]
 _VERSIONS = pytest.mark.parametrize("version", [(5, 4), (4, 4)], ids=["bolt5", "bolt4"])
 
 
@@ -154,13 +156,15 @@ def _said(client: Client, tag: int, *fields: Any) -> list[bytes]:
 
 
 def _made_kept(boot: WorkerBoot, client: Client, query: str, **given: Any) -> None:
-    """Reads are kept from here on, and this one is answered from the kept one. Python's first
-    answer to a person begins their graph session, which is known to hold nothing once read again
-    (REQ-2176)."""
+    """Reads are kept from here on, and this one is answered from the kept one. It takes Python a
+    few answers: the first to a person begins their graph session, known to hold nothing once read
+    again (REQ-2176), and none is kept while the debug-trace windows are being read (REQ-1910)."""
     _keep(boot, True)
-    for _ in range(4):
+    for _ in range(6):
         _whole(client, query, given)
-    assert _keep(boot, True) >= 2, _state(boot)["why"]
+        if _keep(boot, True):
+            return
+    raise AssertionError(f"{query}: {_state(boot)['why']}")
 
 
 @_VERSIONS
@@ -174,30 +178,30 @@ def test_a_repeat_of_each_statement_is_answered_from_its_kept_plan(server, role,
             asked = graph.turns(values, 4)
             _keep(server, False)
             pythons = [_whole(client, query, v, ordered=ordered) for v in asked]
-            _keep(server, True)
+            _made_kept(server, client, query, **asked[-1])
             kept = [_whole(client, query, v, ordered=ordered) for v in asked]
             served = _keep(server, False)
             if pythons != kept:
                 wrong.append((name, "differs", pythons, kept))
-            if served < len(asked) - 1:
+            if served != len(asked):
                 wrong.append((name, served, _state(server)["why"]))
     assert not wrong, "\n\n".join(str(w)[:1500] for w in wrong)
 
 
 @_VERSIONS
 @pytest.mark.parametrize("role", graph.ROLES)
-def test_a_kept_read_of_each_kind_of_value_is_the_one_python_gives(server, role, version):
+def test_a_kept_read_of_each_kind_of_value_is_the_one_python_gives(server, on, role, version):
     wrong = []
     with Client(server, role, version) as client:
-        for query in _KINDS:
+        for query in _KINDS if on == "engine" else [q for q in _KINDS if q not in _ENGINES]:
             _keep(server, False)
             python = _whole(client, query, {})
-            _keep(server, True)
-            kept = [_whole(client, query, {}) for _ in range(3)]
+            _made_kept(server, client, query)
+            kept = _whole(client, query, {})
             served = _keep(server, False)
-            if kept != [python] * 3:
+            if kept != python:
                 wrong.append((query, "differs", python, kept))
-            if served < 2:
+            if served != 1:
                 wrong.append((query, served, _state(server)["why"]))
     assert not wrong, "\n\n".join(str(w)[:1500] for w in wrong)
 

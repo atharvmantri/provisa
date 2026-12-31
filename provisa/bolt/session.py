@@ -1423,11 +1423,17 @@ class BoltSession:
         from provisa.core.request_context import serving
         from provisa.gql.assembler import registered_numbers
 
-        with serving(*self._serving()):
-            return run_on_own_thread(
-                lambda: registered_numbers(nodes, edges, app_state.model_db),
-                name="bolt-node-numbers",
-            ).result()
+        try:
+            with serving(*self._serving()):
+                model_db = app_state.model_db  # the served org's: the other thread is bound to none
+                return run_on_own_thread(
+                    lambda: registered_numbers(nodes, edges, model_db),
+                    name="bolt-node-numbers",
+                ).result()
+        except Exception:
+            # The RUN is then Python's, which registers them itself and answers with what fails.
+            log.warning("[BOLT] a kept read's nodes were not registered", exc_info=True)
+            raise
 
     async def _run(self, fields: list[Any], ran: kept.Ran) -> None:
         """Python's own answer to a RUN of an admitted session. ``ran``: what it is told of the
