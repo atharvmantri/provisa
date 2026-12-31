@@ -2018,6 +2018,13 @@ _NOT_SERVED = {
     "own": "it is the product's own",
     "named": "with more than one argument it raises an error under a name the statement chooses",
 }
+
+
+def not_served(name: str, why: str) -> ValidationViolation:
+    """V007 of the function ``name``, for the reason ``why`` (:data:`_NOT_SERVED`)."""
+    return ValidationViolation("V007", f"Function {name!r} is not served: {_NOT_SERVED[why]}")
+
+
 #: A function that raises an error of the code its first argument gives (Trino's ``fail(code,
 #: message)``): the name of that error is what a source's error is told by, so a statement could
 #: choose it by a row's value.
@@ -2051,10 +2058,7 @@ def _check_server_functions(tree: exp.Expr) -> list[ValidationViolation]:  # REQ
             refused[name] = why
         elif name == _NAMES_ITS_ERROR and len(call.expressions) > 1:
             refused[name] = "named"
-    return [
-        ValidationViolation("V007", f"Function {name!r} is not served: {_NOT_SERVED[why]}")
-        for name, why in sorted(refused.items())
-    ]
+    return [not_served(name, why) for name, why in sorted(refused.items())]
 
 
 def _check_masked_in_xmltable(  # REQ-040, REQ-2167

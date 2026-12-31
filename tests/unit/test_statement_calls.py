@@ -68,6 +68,8 @@ CREATE FUNCTION public.hidden_step(s integer, i integer) RETURNS integer LANGUAG
     SECURITY DEFINER AS $$ SELECT public.tally(i) $$;
 CREATE AGGREGATE public.hidden_sum(integer) (SFUNC = public.hidden_step, STYPE = integer);
 CREATE OPERATOR public.|+| (FUNCTION = public.hidden_step, LEFTARG = integer, RIGHTARG = integer);
+CREATE FUNCTION public.struct(a integer) RETURNS integer LANGUAGE sql SECURITY DEFINER AS
+    $$ SELECT public.tally(a) $$;
 CREATE FUNCTION public.twice(i integer) RETURNS integer LANGUAGE sql IMMUTABLE AS
     $$ SELECT i * 2 $$
 """
@@ -278,6 +280,9 @@ def test_it_is_refused_in_a_write(server, counted, write, name):
         "id OPERATOR(|+|) 1",
         "(o.id).hidden_up, 1 AS hidden_up",
         "(1).hidden_up, 1 AS hidden_up",
+        "struct(id)",
+        "struct(a := id)",
+        '"struct"(a := id)',
         "(o.id).region",
         "id OPERATOR(public.|+|) 1",
         "id |+| 1",
@@ -370,6 +375,97 @@ def test_a_databases_function_read_as_a_relation_is_not_refused_by_name(server, 
         )
         assert "is not served" not in said, (surface, said)
         assert accepted or not runs, (surface, said)
+
+
+#: A call that reads or acts on the engine, by the engine that ships it (server_functions).
+_OF_THE_ENGINE = {
+    "duckdb": [
+        "SELECT json_serialize_plan('SELECT current_setting(''temp_directory'')', optimize := true)",
+        "SELECT write_log('x') AS c",
+        "SELECT sleep_ms(1) AS c",
+        "SELECT getvariable('x') AS c",
+        "SELECT stats(id) AS c FROM sales.orders",
+    ],
+    "pg": [],
+    "clickhouse": [
+        """SELECT length("file"('/etc/passwd')) AS c""",
+        """SELECT length("FILE"('/etc/passwd')) AS c""",
+        """SELECT * FROM "file"('/etc/passwd', 'LineAsString')""",
+        """SELECT * FROM "url"('http://127.0.0.1:1/', 'LineAsString')""",
+        "SELECT hostName() AS c",
+        "SELECT getServerSetting('max_connections') AS c",
+        "SELECT GETSETTING('max_threads') AS c",
+        "SELECT sleep(1) AS c",
+        "SELECT serverUUID() AS c",
+        "SELECT dictGet('default.nosuch', 'a', 1) AS c",
+        "SELECT joinGet('default.nosuch', 'a', 1) AS c",
+    ],
+}
+#: One the source of the table runs, whatever the engine.
+_OF_THE_SOURCE = [
+    "SELECT o.id, setseed(0.5) AS c FROM sales.orders o",
+    "SELECT o.id, pg_catalog.setseed(0.5) AS c FROM sales.orders o",
+    "SELECT setseed(0.5) AS c, txid_current() AS t FROM sales.orders",
+]
+
+
+@pytest.fixture
+def engine(request) -> str:
+    return request.node.callspec.params["server"]
+
+
+@pytest.mark.parametrize("surface", list(_SURFACES))
+def test_a_function_that_reads_or_acts_on_its_server_is_refused(server, engine, surface):
+    for sql in (*_OF_THE_ENGINE[engine], *_OF_THE_SOURCE):
+        for role in ("masked", "org_admin"):
+            accepted, said = _SURFACES[surface](server, role, sql)
+            assert not accepted, f"{sql}: {said}"
+            assert "V007" in said, (sql, said)
+
+
+#: The same, each answered over pgwire by Provisa itself, on no server (pgwire.catalog): a setting
+#: no session has is the empty text there.
+_ANSWERED_ON_THE_WIRE = {
+    "SELECT current_setting('temp_directory') AS c": '[[""]]',
+    "SELECT current_setting('data_directory') || '' AS c": '[[""]]',
+    "SELECT current_setting('data_directory') AS c FROM sales.orders WHERE id = 1": '[[""]]',
+    "SELECT pg_sleep(0) AS c": '[[""]]',
+    "SELECT txid_current() IS NULL AS c FROM sales.orders WHERE id = 1": "[[false]]",
+}
+
+
+@pytest.mark.parametrize("sql", list(_ANSWERED_ON_THE_WIRE))
+def test_what_the_wire_answers_itself_is_refused_over_http(server, sql):
+    accepted, said = _http(server, "masked", sql)
+    assert not accepted and "V007" in said, said
+    assert _pgwire(server, "masked", sql) == (True, _ANSWERED_ON_THE_WIRE[sql])
+
+
+@pytest.mark.parametrize("surface", list(_SURFACES))
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT {'a': 1} AS c",
+        "SELECT {'a': 1}.a AS c",
+        "SELECT s.st.a AS c FROM (SELECT {'a': 1} AS st) s",
+        "SELECT MAP {'a': 1} AS c",
+        "SELECT {} AS c",
+        "WITH q AS (SELECT {} AS a) SELECT a FROM q",
+    ],
+)
+def test_a_struct_or_map_written_as_a_value_is_no_call(server, engine, surface, sql):
+    accepted, said = _SURFACES[surface](server, "masked", sql)
+    if engine == "duckdb":
+        assert accepted, said
+    elif engine == "clickhouse" or "{}" not in sql:  # the engine's own answer to the form
+        assert "is not served" not in said, said
+
+
+@pytest.mark.parametrize("surface", list(_SURFACES))
+def test_a_setting_of_the_session_is_told(server, engine, surface):
+    if engine != "clickhouse":  # it has no setting of that name
+        accepted, said = _SURFACES[surface](server, "masked", "SELECT current_setting('timezone')")
+        assert accepted, said
 
 
 def test_what_the_model_calls_is_not_its_readers_call(server):

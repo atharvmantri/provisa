@@ -20,9 +20,13 @@ same. A command that changes data is called on its own, never inside a statement
 The statement is judged as its caller wrote it, before any step puts the model's own SQL in it (a
 SQL expression's template, a metric, a view's body, a row rule, a mask): a function named there is
 the model's. A call read in FROM is a relation, which V006 judges; here it is judged only against
-the commands."""
+the commands and the functions below.
 
-# Requirements: REQ-870, REQ-1156, REQ-1928
+A function the engine ships that reads a file, an address, another server or the engine's own
+settings and host, or waits or acts on it, is refused by name wherever it stands (V007,
+``server_functions.ENGINES_OWN``, REQ-001)."""
+
+# Requirements: REQ-001, REQ-870, REQ-1156, REQ-1928
 
 from __future__ import annotations
 
@@ -36,10 +40,12 @@ from sqlglot.dialects.dialect import Dialect
 from sqlglot.dialects.postgres import Postgres
 
 from provisa.compiler import shipped_functions as shipped
+from provisa.compiler.cte_utils import names_a_cte_in_scope
 from provisa.compiler.operation_function import has_table_form
 from provisa.compiler.sql_validator import (
     ValidationViolation,
     not_governed,
+    not_served,
     postgres_functions,
 )
 from provisa.compiler.value_fields import Model, fields_not_had
@@ -47,8 +53,11 @@ from provisa.core.command_bindings import binding_name
 from provisa.security.mutation_authz import MutationKind, classify_kind
 from provisa.transpiler.engine_functions import _NAMED  # pyright: ignore[reportPrivateUsage]
 from provisa.transpiler.server_functions import (
+    ACTS_WHERE_SENT,
+    ENGINES_OWN,
     WRITTEN_BEFORE_GOVERNANCE,
     refused_in_a_governed_statement,
+    tells_a_session_setting,
 )
 from provisa.transpiler.xml_syntax import MAPPINGS
 
@@ -118,6 +127,13 @@ _OPERATORS = frozenset(
     |&> |/ |>> || ||/ ~ ~* ~<=~ ~<~ ~= ~>=~ ~>~ ~~ ~~*
     """.split()
 )
+#: PostgreSQL's function of a setting, judged by the setting it names.
+_SETTING = "current_setting"
+#: What a catalog statement holds Provisa's own answer in place of (catalog_route), so its call
+#: reaches no server.
+_CATALOG_ANSWERS = frozenset({_SETTING, "pg_current_xact_id", "txid_current"})
+#: The engines ``{}`` is written for as a value.
+_WRITES_EMPTY_STRUCTS = frozenset({"clickhouse", "duckdb"})
 #: The implementation kinds a source holds as a function of its own, which an expression calls.
 _IN_ITS_SOURCE = "source_procedure"
 
@@ -370,23 +386,59 @@ def refused_calls(
     commands: Commands,
     dialect: Callable[[], str],
     casts: Collection[exp.Expr] = (),
+    *,
+    of_the_catalog: bool = False,
 ) -> list[ValidationViolation]:
     """V009 for each function the statement ``tree`` calls that its role may not. ``tree`` is the
     statement as its caller wrote it, read as written (``sql_validator.READ``) and never changed;
     ``dialect`` gives the engine's, asked for a name PostgreSQL does not ship. ``casts``: the
-    calls that are casts to a registered table's row type, V006's to refuse."""
+    calls that are casts to a registered table's row type, V006's to refuse. ``of_the_catalog``: a
+    statement of the system catalog, which Provisa answers with its own form of what PostgreSQL
+    ships and never sends on as written."""
     cast = {id(c.expression if isinstance(c, exp.Dot) else c) for c in casts}
     refused: dict[str, ValidationViolation] = {}
     for call in tree.find_all(exp.Func):
         if id(call) in cast:
             continue
         if isinstance(call, exp.Anonymous):
-            found = _refused_call(call, written(call), commands, dialect)
+            found = _refused_call(call, written(call), commands, dialect, of_the_catalog)
         else:
             found = _refused_typed(call, commands, dialect)
         if found is not None:
             refused.setdefault(found.message, found)
     return [*refused.values(), *refused_operators(tree)]
+
+
+def _reads_the_server(
+    call: exp.Anonymous, name: str, dialect: Callable[[], str], of_the_catalog: bool
+) -> bool:
+    """Whether ``call`` of the function ``name``, in lower case, reads or acts on the server the
+    statement is sent to: PostgreSQL's own by its list, any other by its engine's. A catalog
+    statement that names no table goes to no source; one that names a table may, and holds
+    Provisa's own answer for :data:`_CATALOG_ANSWERS` alone."""
+    if not _served_everywhere(name):
+        return name in ENGINES_OWN.get(dialect(), frozenset())
+    if of_the_catalog and (name in _CATALOG_ANSWERS or not _names_a_table(call)):
+        return False
+    if name == _SETTING:
+        return not tells_a_session_setting(_literal(call.expressions))
+    return name in ACTS_WHERE_SENT
+
+
+def _names_a_table(call: exp.Expr) -> bool:
+    """Whether the statement ``call`` stands in reads a table, and so may run where that is."""
+    return any(
+        isinstance(table.this, exp.Identifier) and not names_a_cte_in_scope(table)
+        for table in call.root().find_all(exp.Table)
+    )
+
+
+def _literal(arguments: list[exp.Expr]) -> str | None:
+    """The text the first of ``arguments`` is written as; None for one that is no literal."""
+    first = arguments[0] if arguments else None
+    while isinstance(first, (exp.Cast, exp.Paren)):
+        first = first.this
+    return first.name if isinstance(first, exp.Literal) and first.is_string else None
 
 
 def refused_operators(tree: exp.Expr) -> list[ValidationViolation]:
@@ -426,7 +478,11 @@ def refused_names(tree: exp.Expr) -> list[ValidationViolation]:
 
 
 def _refused_call(
-    call: exp.Anonymous, name: Written, commands: Commands, dialect: Callable[[], str]
+    call: exp.Anonymous,
+    name: Written,
+    commands: Commands,
+    dialect: Callable[[], str],
+    of_the_catalog: bool,
 ) -> ValidationViolation | None:
     named = commands.named(name)
     if named:
@@ -434,6 +490,8 @@ def _refused_call(
     low = name.name.lower()
     if low in commands.transforms and name.schema is None and not name.quoted:
         return None
+    if _reads_the_server(call, low, dialect, of_the_catalog):
+        return not_served(low, "server")
     if _read_as_relation(call):
         # V006 compares a command's name in any case: one quoted as another name is no command.
         close = commands.named(Written(name.name, False, name.schema))
@@ -462,7 +520,7 @@ def _refused_typed(
 ) -> ValidationViolation | None:
     """As :func:`_refused_call`, for a function sqlglot reads as a node of its own."""
     names = _typed_names(call)
-    if not names or _read_as_relation(call):
+    if not names or _read_as_relation(call) or _is_struct_literal(call, dialect):
         return None
     if any(n in postgres_functions() or n in _GRAMMAR for n in names):
         return None
@@ -474,6 +532,19 @@ def _refused_typed(
     if any(_served_everywhere(n) or is_shipped(n, dialect()) for n in names):
         return None
     return _unknown(names[0])
+
+
+def _is_struct_literal(call: exp.Expr, dialect: Callable[[], str]) -> bool:
+    """Whether ``call`` is a struct written as a value (``{'a': 1}``, ``MAP {'a': 1}``), which
+    sqlglot reads as the node of the call ``struct(...)``: only one written as a call says where
+    its name stands. A literal is sent to a source as no call either, its fields being named:
+    PostgreSQL's grammar takes no ``struct(1 AS a)``. ``{}`` would be sent as ``struct()``, so it
+    is a value only where the engine answers it, in a statement that names no table."""
+    if not isinstance(call, exp.Struct) or "line" in call.meta:
+        return False
+    if call.expressions:
+        return True
+    return dialect() in _WRITES_EMPTY_STRUCTS and not _names_a_table(call)
 
 
 def commands_of(

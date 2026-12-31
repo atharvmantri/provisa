@@ -25,6 +25,11 @@ import sqlglot.expressions as exp
 from provisa.compiler import shipped_functions as shipped
 from provisa.compiler.called_functions import _GRAMMAR, _typed_names, is_shipped
 from provisa.compiler.sql_validator import READ, postgres_functions
+from provisa.transpiler.server_functions import (
+    CLICKHOUSE_SERVER,
+    CLICKHOUSE_SERVER_TABLES,
+    DUCKDB_SERVER,
+)
 
 _WORD = re.compile(r"[a-z_][a-z_0-9]*")
 
@@ -35,7 +40,8 @@ def test_duckdbs_list_is_what_duckdb_ships():
         "WHERE function_type IN ('scalar', 'aggregate', 'macro', 'window')"
     )
     ships = {name for (name,) in rows.fetchall() if _WORD.fullmatch(name)}
-    assert shipped.DUCKDB == ships - postgres_functions()
+    assert shipped.DUCKDB | DUCKDB_SERVER == ships - postgres_functions()
+    assert not shipped.DUCKDB & DUCKDB_SERVER
 
 
 @pytest.mark.parametrize("name", sorted(shipped.DUCKDB_BOUND))
@@ -69,10 +75,65 @@ _OF_ICU = {
 def test_clickhouses_lists_are_what_clickhouse_ships():
     of = "SELECT name FROM system.functions WHERE origin = 'System' AND "
     live = _chdb(of + "NOT is_aggregate") - postgres_functions()
-    assert shipped.CLICKHOUSE == live | _OF_ICU
+    # A name ClickHouse adds is in neither list until it is judged: served, or the engine's own.
+    assert shipped.CLICKHOUSE | CLICKHOUSE_SERVER == live | _OF_ICU
+    assert not shipped.CLICKHOUSE & CLICKHOUSE_SERVER
     assert shipped.CLICKHOUSE_AGGREGATES == _chdb(of + "is_aggregate")
     combinators = _chdb("SELECT name FROM system.aggregate_function_combinators")
     assert set(shipped.CLICKHOUSE_COMBINATORS) == combinators
+
+
+#: The names ClickHouse shares with PostgreSQL, each a function of its arguments or of the session
+#: Provisa gives the statement: served as PostgreSQL's.
+_SHARED = frozenset(
+    """
+    abs acos acosh age any_value array_agg array_position array_remove array_to_string ascii
+    asin asinh atan atan2 atanh avg bit_and bit_or bit_xor bitand bitnot bitor bitshiftleft
+    bitshiftright bitxor bool_and bool_or cardinality cbrt ceil ceiling char char_length
+    character_length concat concat_ws corr cos cosh count covar_pop covar_samp cume_dist
+    current_database current_schema current_schemas current_setting current_user date date_bin
+    date_trunc degrees dense_rank erf erfc exp extract factorial first_value floor format
+    format_type gcd initcap isfinite json_array_length lag last_value lcm lead left length like
+    ln log log10 lower lpad ltrim max md5 min mod notlike now nth_value ntile octet_length
+    overlay path percent_rank pg_get_userbyid pg_table_is_visible pi position pow power radians
+    rank regexp_instr regexp_like regexp_matches regexp_replace regexp_substr regr_avgx
+    regr_avgy regr_count regr_intercept regr_r2 regr_slope regr_sxx regr_sxy regr_syy repeat
+    replace reverse right round row_number rpad rtrim session_user sha224 sha256 sha384 sha512
+    sign sin sinh sqrt starts_with stddev stddev_pop stddev_samp string_agg substr substring sum
+    tan tanh timestamp timezone to_hex translate trunc unnest upper var_pop var_samp version
+    width_bucket
+    """.split()
+)
+
+
+def test_a_name_clickhouse_shares_with_postgresql_is_judged():
+    live = _chdb("SELECT name FROM system.functions WHERE origin = 'System'")
+    assert live & postgres_functions() == _SHARED
+
+
+#: ClickHouse's table functions that answer from their arguments alone. None is a relation a
+#: statement may read (V006), so none is refused by name.
+_ROWS_OF_ARGUMENTS = frozenset(
+    """
+    format fuzzjson fuzzquery generate_series generaterandom generateseries null numbers
+    numbers_mt primes sqlstandardvalues values zeros zeros_mt
+    """.split()
+)
+#: Those of some builds of ClickHouse alone.
+_OF_SOME_BUILDS = re.compile(r"(deltalake|hdfs|iceberghdfs|paimonhdfs)[a-z0-9]*")
+
+
+def test_every_table_function_of_clickhouse_is_judged():
+    live = _chdb("SELECT name FROM system.table_functions")
+    assert live - _ROWS_OF_ARGUMENTS <= CLICKHOUSE_SERVER_TABLES
+    assert not _ROWS_OF_ARGUMENTS & CLICKHOUSE_SERVER_TABLES
+    stale = CLICKHOUSE_SERVER_TABLES - live
+    assert not [name for name in stale if not _OF_SOME_BUILDS.fullmatch(name)], stale
+
+
+def test_an_engines_own_functions_are_none_of_postgresqls():
+    own = DUCKDB_SERVER | CLICKHOUSE_SERVER | CLICKHOUSE_SERVER_TABLES
+    assert not own & (postgres_functions() | _GRAMMAR)
 
 
 @pytest.mark.parametrize(

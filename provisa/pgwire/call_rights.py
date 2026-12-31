@@ -122,8 +122,8 @@ async def refuse_calls(
     ctx: Any = None,
 ) -> None:
     """Refuse the statement ``tree``, read from ``text``, where it calls a function ``role_id`` may
-    not: V009 for each, recorded as a denial. ``tree`` is as its caller wrote it. ``governance``
-    gives the role's governance, and ``ctx`` is its surface's; None for a statement of the system
+    not: V009 or V007 for each, recorded as a denial. ``tree`` is as its caller wrote it.
+    ``governance`` gives the role's governance, and ``ctx`` is its surface's; None for a statement of the system
     catalog, which reads the fields of no registered table."""
     if tree.find(exp.Func, exp.Dot, exp.Operator, exp.Column) is None:
         return
@@ -133,7 +133,13 @@ async def refuse_calls(
 
     commands = commands_judged(state, role_id, governance)
     casts = [] if ctx is None else row_types_named(tree, ctx)
-    refused = refused_calls(tree, commands, lambda: state.federation_engine.dialect, casts)
+    refused = refused_calls(
+        tree,
+        commands,
+        lambda: state.federation_engine.dialect,
+        casts,
+        of_the_catalog=ctx is None,
+    )
     model = functools.cache(
         lambda: NO_MODEL if governance is None else fields_modelled(governance(), state, commands)
     )
