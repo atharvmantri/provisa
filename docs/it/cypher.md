@@ -103,8 +103,8 @@ La grammatica delle espressioni è quella di openCypher. Potete usare parametri 
 |---|---|
 | Subquery | `EXISTS { MATCH … }`, `COUNT { MATCH … }`, `COLLECT { MATCH … RETURN x }` |
 | Proiezione di mappa | `n { .name, .* , extra: expr }` |
-| List comprehension | `[x IN list WHERE x > 1 \| x * 2]` |
-| Pattern comprehension | `[(a)-[:R]->(b) \| b.name]` |
+| Comprensione di lista | `[x IN list WHERE x > 1 \| x * 2]` |
+| Comprensione di pattern | `[(a)-[:R]->(b) \| b.name]` |
 | Quantificatori | `any`, `all`, `none`, `single`, come in `any(x IN list WHERE x > 1)` |
 | Riduzione | `reduce(total = 0, x IN list \| total + x)` |
 

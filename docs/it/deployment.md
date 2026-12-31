@@ -137,7 +137,7 @@ docker compose -f docker-compose.core.yml -f docker-compose.app.yml up -d
 | Servizio | Porta | Scopo |
 | --------- | ------ | --------- |
 | PostgreSQL | 5432 | Metadati di configurazione + catalogo Iceberg |
-| PgBouncer | 6432 | Connection pooling |
+| PgBouncer | 6432 | Pool di connessioni |
 | Motore di federazione | 8080 | Federazione query |
 | Redis | 6379 | Cache dei risultati query |
 | MinIO | 9000/9001 | Object storage compatibile S3 |

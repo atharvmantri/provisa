@@ -727,7 +727,7 @@ Cuatro bucles en segundo plano se inician durante el ciclo de vida de la aplicac
 | Servicio | Intervalo | Propósito |
 | --------- | ---------- | --------- |
 | Bucle de actualización de MV | 30 s | Sondea `get_due_for_refresh()`, ejecuta CTAS o DELETE+INSERT en las MV obsoletas |
-| Evaluación de replicación en caliente | `replication.hot_interval` | Promueve una tabla cuyo recuento de sentencias superó su umbral y solicita su réplica; degrada una que cayó por debajo de la mitad. Se ejecuta en el único proceso que tiene el bloqueo del planificador |
+| Evaluación de la replicación de tablas ocupadas | `replication.hot_interval` | Promueve una tabla cuyo recuento de sentencias superó su umbral y solicita su réplica; degrada una que cayó por debajo de la mitad. Se ejecuta en el único proceso que tiene el bloqueo del planificador |
 | Refresco de tablas activas | `hot_tables.refresh_interval` | Vuelve a leer de su origen cada tabla mantenida en memoria, y descarta las que no puede leer. Se ejecuta en cada worker, sobre las filas propias de ese worker |
 | Sondeador de orígenes de API | Intervalo por origen | Vuelve a obtener y a guardar en caché los orígenes REST/GraphQL/gRPC remotos |
 
@@ -736,7 +736,7 @@ Cuatro bucles en segundo plano se inician durante el ciclo de vida de la aplicac
 | Nivel | Almacenamiento | Criterios de promoción | Latencia de acceso |
 | ------ | --------- | ------------------- | ---------------- |
 | Activo | Memoria del proceso | Recuento de filas < umbral, o es destino de una relación | <1 ms |
-| Replicado con carga alta | Réplica en el almacén del motor | `replicate` es Default o Hot-N y las sentencias gobernadas que leen la tabla superaron su umbral | La lectura propia que hace el motor de su almacén |
+| Replicado cuando está ocupada | Réplica en el almacén del motor | `replicate` es Default o Hot-N y las sentencias gobernadas que leen la tabla superaron su umbral | La lectura propia que hace el motor de su almacén |
 | Frío | Origen remoto | Por defecto | 50–500 ms |
 
 Una tabla está como mucho en uno de los dos: una tabla que gestiona el nivel activo no se replica por estar ocupada.

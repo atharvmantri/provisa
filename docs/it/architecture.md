@@ -565,7 +565,7 @@ Il loop di refresh gira ogni 30 secondi, controlla `get_due_for_refresh()` ed es
 | `federation/store_connection.py` | Lato di scrittura dello store di materializzazione nativo DuckDB |
 | `registry/` | Registro delle query persistite, governance |
 | `security/` | Visibilità, diritti, mascheramento delle colonne |
-| `cache/` | Cache dei risultati delle query su Redis (livello caldo) |
+| `cache/` | Cache dei risultati delle query su Redis (livello hot) |
 | `mv/` | Registro delle viste materializzate, aggiornamento, riscrittore SQL |
 | `events/` | Eventi di modifica dei dataset e invio dei trigger |
 | `webhooks/` | Esecuzione dei webhook in uscita per mutazioni ed eventi |
@@ -727,7 +727,7 @@ Quattro loop in background si avviano durante la fase lifespan dell'applicazione
 | Servizio | Intervallo | Scopo |
 | --------- | ---------- | --------- |
 | Ciclo di aggiornamento delle MV | 30 s | Interroga `get_due_for_refresh()`, esegue CTAS o DELETE+INSERT sulle MV obsolete |
-| Valutazione della replica a caldo | `replication.hot_interval` | Promuove una tabella il cui numero di istruzioni ha superato la soglia e ne richiede la replica; retrocede una tabella scesa sotto la metà. Viene eseguita nell'unico processo che detiene il lock dello scheduler |
+| Valutazione della replica delle tabelle sotto carico | `replication.hot_interval` | Promuove una tabella il cui numero di istruzioni ha superato la soglia e ne richiede la replica; retrocede una tabella scesa sotto la metà. Viene eseguita nell'unico processo che detiene il lock dello scheduler |
 | Aggiornamento delle hot table | `hot_tables.refresh_interval` | Rilegge dalla sua origine ogni tabella tenuta in memoria, e scarta quelle che non può leggere. Gira in ogni worker, sulle righe proprie di quel worker |
 | Poller delle origini API | Intervallo per origine | Recupera di nuovo le origini REST/GraphQL/gRPC remote e ne aggiorna la cache |
 
@@ -735,8 +735,8 @@ Quattro loop in background si avviano durante la fase lifespan dell'applicazione
 
 | Livello | Archiviazione | Criteri di promozione | Latenza di accesso |
 | ------ | --------- | ------------------- | ---------------- |
-| Caldo | Memoria del processo | Numero di righe < soglia, oppure è destinazione di una relazione | <1 ms |
-| Replicato quando è molto letto | Replica nello store del motore | `replicate` è Default o Hot-N e le istruzioni governate che leggono la tabella hanno superato la soglia | La lettura che il motore fa del proprio store |
+| Hot | Memoria del processo | Numero di righe < soglia, oppure è destinazione di una relazione | <1 ms |
+| Replicato sotto carico | Replica nello store del motore | `replicate` è Default o Hot-N e le istruzioni governate che leggono la tabella hanno superato la soglia | La lettura che il motore fa del proprio store |
 | Freddo | Origine remota | Predefinito | 50–500 ms |
 
 Una tabella appartiene al massimo a uno dei due: una tabella gestita dal livello hot non viene replicata per il carico.
