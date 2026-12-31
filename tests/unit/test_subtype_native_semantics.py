@@ -263,6 +263,49 @@ def test_the_physical_rewrite_marks_a_registered_subtype_column():
     assert physical.lower().count("provisa_subtype(") == 2
 
 
+def _two_sources(text: str, rule: bool = False):
+    from provisa.compiler.governed_relation import RULE_CONDITION
+    from provisa.compiler.native_subtype import mark_subtype_operations_tree
+
+    tree = sqlglot.parse_one(text, read="postgres")
+    if rule:
+        tree.args["where"].this.meta[RULE_CONDITION] = True
+    key = ("public", "hosts")
+    mark_subtype_operations_tree(tree, {key: {"ip": "inet"}}, {key: frozenset({"id", "ip"})})
+    return tree
+
+
+@pytest.mark.parametrize("dialect", ["trino", "snowflake", "clickhouse"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "SELECT 1 FROM pg.public.hosts a JOIN {}.public.hosts b ON a.ip = b.ip",
+        "SELECT 1 FROM pg.public.hosts a WHERE a.ip IN (SELECT ip FROM {}.public.hosts)",
+    ],
+)
+def test_two_sources_tables_of_one_name_hold_two_columns(text, dialect):
+    """One source's landing writes a host's mask, the other's leaves it out."""
+    assert transpile(_two_sources(text.format("pg")), dialect, generated=False)
+    with pytest.raises(SubtypeOperationRefused):
+        transpile(_two_sources(text.format("my")), dialect, generated=False)
+
+
+@pytest.mark.parametrize(
+    "join", ["JOIN {}.public.hosts b USING (ip)", "NATURAL JOIN {}.public.hosts b"]
+)
+def test_a_rule_does_not_match_two_sources_addresses_by_name(join):
+    from provisa.compiler.rls import RuleNameUnanswered
+
+    text = (
+        "SELECT 1 FROM pg.public.hosts t WHERE EXISTS (SELECT 1 FROM pg.public.hosts a "
+        + join
+        + ")"
+    )
+    assert _two_sources(text.format("pg"), rule=True)
+    with pytest.raises(RuleNameUnanswered):
+        _two_sources(text.format("my"), rule=True)
+
+
 def test_tables_of_one_schema_and_name_with_other_columns_are_known_by_neither():
     from provisa.compiler.context import _registered_columns
     from provisa.compiler.schema_gen import SchemaInput

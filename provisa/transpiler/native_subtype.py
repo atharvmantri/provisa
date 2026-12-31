@@ -308,7 +308,7 @@ def sought_among(node: exp.Expr) -> exp.Expr | None:
 
 def _given_type(among: exp.Expr, form: str) -> exp.Expr:
     """The array or the query ``among`` with each of its values given the native type ``form``."""
-    element = exp.DataType.build(form, udt=True)
+    element = exp.DataType(this=exp.DataType.Type.USERDEFINED, kind=form)
     if not isinstance(among, exp.Query):  # a Subquery is one
         listed = exp.DataType(this=exp.DataType.Type.ARRAY, expressions=[element], nested=True)
         return exp.Cast(this=among.copy(), to=listed)

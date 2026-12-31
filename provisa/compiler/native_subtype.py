@@ -245,8 +245,10 @@ class _Output:
     name: exp.Identifier | None
     subtype: str | None
     given_by: tuple[exp.Expr, ...] = ()
-    #: The registered column it is as a table holds it: the table's key and the column's name.
-    stored: tuple[str, str, str] | None = None
+    #: The registered column it is as a table holds it: the table's catalog, schema and name, and the
+    #: column's. Two sources may hold a table of one schema and name; a statement written without
+    #: catalogs is one source's own (``sql_rewrite.lowered_to_physical``).
+    stored: tuple[str, str, str, str] | None = None
 
     def is_of(self, subtype: str) -> bool:
         """Whether the output is of ``subtype``, or of whatever stands beside it."""
@@ -1057,7 +1059,12 @@ class _Addresses(_ResultReads):
                 _Output(
                     exp.to_identifier(name, quoted=True),
                     subtype,
-                    stored=(table.db.lower(), table.name.lower(), name.lower()),
+                    stored=(
+                        table.catalog.lower(),
+                        table.db.lower(),
+                        table.name.lower(),
+                        name.lower(),
+                    ),
                 )
                 for name, subtype in columns.items()
             ],
@@ -1145,9 +1152,9 @@ class _Addresses(_ResultReads):
         output = self._output(value)
         return [] if output is None else [output]
 
-    def _stored(self, outputs: list[_Output] | None) -> tuple[str, str, str] | None:
+    def _stored(self, outputs: list[_Output] | None) -> tuple[str, str, str, str] | None:
         """The one registered column each of ``outputs`` hands on unchanged; None for any other."""
-        found: set[tuple[str, str, str] | None] = set()
+        found: set[tuple[str, str, str, str] | None] = set()
         seen: set[int] = set()
         pending = [outputs]
         while pending:
