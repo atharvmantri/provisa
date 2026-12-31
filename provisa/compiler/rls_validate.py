@@ -49,6 +49,7 @@ from provisa.compiler.cte_utils import (
 )
 from provisa.compiler.governed_relation import SOURCE_NAME
 from provisa.compiler.naming import apply_sql_name, bare_field_name, lowered_catalog
+from provisa.compiler.native_subtype import address_untold, addresses_of
 from provisa.compiler.rls import (
     AnyCaseNames,
     RuleNameUnanswered,
@@ -113,6 +114,8 @@ class _Table:
     published: dict[str, str] = field(default_factory=dict)
     parameters: tuple[str, ...] = ()
     computed: dict[str, str] = field(default_factory=dict)
+    # REQ-2171: each column its relation holds, by its stored name, with its subtype or None.
+    subtypes: dict[str, str | None] = field(default_factory=dict)
 
 
 class _AnyCase(frozenset[str]):
@@ -227,6 +230,10 @@ def _table_from_row(row: Mapping[str, Any]) -> _Table:
         published=_published(cols),
         parameters=tuple(c["column_name"] for c in cols if c.get("native_filter_type")),
         computed=_computed(row, stored),
+        # A row with no subtype of its own (an action's response) is of its base type.
+        subtypes={
+            c["column_name"]: c.get("subtype") for c in cols if not c.get("native_filter_type")
+        },
     )
 
 
@@ -584,6 +591,21 @@ def validate_rls_predicate(  # REQ-1676
     return None
 
 
+def _address_compared_as_text(
+    rule: exp.Expr, target: _Table, registry: _Registry
+) -> str | None:  # REQ-2171, REQ-1676
+    """Why ``rule``, as it is applied to a row of ``target``, is refused where it is written for an
+    engine: it compares what is not known to be an address with one (``native_subtype``, the one
+    rule of it)."""
+    row = exp.to_table(SOURCE_NAME)
+
+    def held(ref: exp.Table) -> tuple[Mapping[str, str | None], bool] | None:
+        table = target if ref.name == SOURCE_NAME else registry.resolve(ref)
+        return None if table is None else (addresses_of(table.subtypes), True)
+
+    return address_untold(exp.select(exp.Literal.number(1)).from_(row).where(rule), held)
+
+
 def _refused_where_applied(
     tree: exp.Expression, targets: list[_Table], registry: _Registry
 ) -> str | None:  # REQ-1676, REQ-263
@@ -607,7 +629,7 @@ def _refused_where_applied(
     try:
         applied = own_relations_reserved(tree)
         for target in targets:
-            qualified_filter(
+            judged = qualified_filter(
                 applied,
                 SOURCE_NAME,
                 None,
@@ -619,6 +641,9 @@ def _refused_where_applied(
                 target.columns,
                 in_order,
             )
+            problem = _address_compared_as_text(judged, target, registry)
+            if problem is not None:
+                return problem
     except RuleNameUnanswered as refused:
         return str(refused)
     return None

@@ -43,6 +43,9 @@ from provisa.transpiler.form_templates import fill
 
 MARKER = "provisa_subtype"
 READ_MARKER = "provisa_subtype_read"
+#: What a marker says of a column compared with another of its type, each held in one text form: they
+#: are equal where their texts are, on a dialect without the type too.
+_ALIKE = "alike"
 
 COMPARISONS = (
     exp.EQ,
@@ -98,16 +101,20 @@ class SubtypeOperationRefused(ValueError):
         )
 
 
-def subtype_marker(column: exp.Expr, subtype: str) -> exp.Anonymous:
-    """The marker the compiler emits for a use of a subtyped column."""
-    return exp.Anonymous(this=MARKER, expressions=[column, exp.Literal.string(subtype)])
+def subtype_marker(column: exp.Expr, subtype: str, *, alike: bool = False) -> exp.Anonymous:
+    """The marker the compiler emits for a use of a subtyped column. ``alike``: what it is compared
+    with is held in the same text form (:data:`_ALIKE`)."""
+    said = [column, exp.Literal.string(subtype)]
+    if alike:
+        said.append(exp.Literal.string(_ALIKE))
+    return exp.Anonymous(this=MARKER, expressions=said)
 
 
 def marked(node: exp.Expr | None) -> tuple[exp.Expr, str] | None:
     """The column and subtype a marker carries; None when ``node`` is not a marker."""
     if not isinstance(node, exp.Anonymous) or str(node.this).lower() != MARKER:
         return None
-    column, subtype = node.expressions
+    column, subtype = node.expressions[:2]
     return column, subtype.name
 
 
@@ -289,30 +296,46 @@ def _duckdb_inet_key(address: exp.Expr) -> exp.Expr:
     return exp.Case(ifs=[exp.If(this=held, true=key)])
 
 
-def _elements(node: exp.Expr) -> exp.Expr | None:
-    """The array a comparison takes any or all of (``= ANY(ARRAY[..])``); None for any other
-    operand, a query's rows among them."""
+def sought_among(node: exp.Expr) -> exp.Expr | None:
+    """The array or the query a comparison takes any or all of (``= ANY(ARRAY[..])``, ``<> ALL(SELECT
+    ..)``); None for any other operand."""
     if isinstance(node, (exp.Any, exp.All)):
-        array = _unwrapped(node.this)
-    elif isinstance(node, exp.Anonymous) and str(node.this).upper() in ("ALL", "SOME"):
-        array = _unwrapped(node.expressions[0])
-    else:
-        return None
-    return None if isinstance(array, exp.Query) else array
+        return _unwrapped(node.this)
+    if isinstance(node, exp.Anonymous) and str(node.this).upper() in ("ALL", "SOME"):
+        return _unwrapped(node.expressions[0])
+    return None
+
+
+def _given_type(among: exp.Expr, form: str) -> exp.Expr:
+    """The array or the query ``among`` with each of its values given the native type ``form``."""
+    element = exp.DataType.build(form, udt=True)
+    if not isinstance(among, exp.Query):  # a Subquery is one
+        listed = exp.DataType(this=exp.DataType.Type.ARRAY, expressions=[element], nested=True)
+        return exp.Cast(this=among.copy(), to=listed)
+    name, column = "_provisa_sought", "value"
+    alias = exp.TableAlias(this=exp.to_identifier(name), columns=[exp.to_identifier(column)])
+    query = among.this if isinstance(among, exp.Subquery) and not among.alias else among
+    rows = exp.Subquery(this=query.copy(), alias=alias)
+    value = exp.Cast(this=exp.column(column, table=name), to=element)
+    return exp.Subquery(this=exp.Select(expressions=[value]).from_(rows))
 
 
 def _address_among(node: exp.Expr, form: str, dialect: str) -> exp.Expr | None:
-    """A comparison of an address with any or all of an array's elements, each given the type; None
-    where DuckDB has none: its order of two addresses is not PostgreSQL's (:func:`_duckdb_inet_key`)."""
+    """A comparison of an address with any or all of an array's elements or a query's rows, each
+    given the type; None where DuckDB has none: its order of two addresses is not PostgreSQL's
+    (:func:`_duckdb_inet_key`)."""
+    if isinstance(node, exp.In):
+        node.this.replace(native_form(_value(node.this), form))
+        node.args["query"].replace(_given_type(node.args["query"], form))
+        return node
     if dialect == "duckdb" and not isinstance(node, (exp.EQ, exp.NEQ)):
         return None
     for operand in (node.this, node.expression):
-        array = _elements(operand)
-        if array is None:
+        among = sought_among(operand)
+        if among is None:
             operand.replace(native_form(_value(operand), form))
         else:
-            listed = exp.DataType.build(f"{form}[]", dialect="postgres")
-            array.replace(exp.Cast(this=array.copy(), to=listed))
+            among.replace(_given_type(among, form))
     return node
 
 
@@ -351,13 +374,21 @@ def _duckdb_address_operator(node: exp.Expr, a: exp.Expr, b: exp.Expr) -> exp.Ex
 # --- resolution ---------------------------------------------------------------------------------
 
 
+def _is_among(node: exp.Expr) -> bool:
+    """Whether ``node`` looks for a value among an array's elements or a query's rows."""
+    if isinstance(node, exp.In):
+        return node.args.get("query") is not None
+    return isinstance(node, COMPARISONS) and any(
+        sought_among(operand) is not None for _key, operand in _operands(node)
+    )
+
+
 def _native(node: exp.Expr, subtype: str, dialect: str, form: str) -> exp.Expr | None:
     """``node`` with the native type given where it decides the answer; None when the dialect's
     native type has no form of this operation."""
     semantics = SUBTYPES[subtype].semantics
-    if semantics == "address" and isinstance(node, COMPARISONS):
-        if any(_elements(operand) is not None for _key, operand in _operands(node)):
-            return _address_among(node, form, dialect)
+    if semantics == "address" and _is_among(node):
+        return _address_among(node, form, dialect)
     if isinstance(node, (exp.Ordered, exp.Between, exp.In, *COMPARISONS)):
         if semantics == "address" and dialect == "duckdb":
             if isinstance(node, exp.Between):
@@ -391,7 +422,7 @@ def _native(node: exp.Expr, subtype: str, dialect: str, form: str) -> exp.Expr |
             if found is not None:
                 operand.replace(native_form(found[0].copy(), form))
         return node
-    if semantics == "address" and dialect == "duckdb" and not isinstance(node, exp.MatchAgainst):
+    if semantics == "address" and dialect == "duckdb" and isinstance(node, OPERATORS):
         a = native_form(_value(node.this), form)
         b = native_form(_value(node.expression), form)
         return _duckdb_address_operator(node, a, b)
@@ -406,7 +437,7 @@ def _emulated(node: exp.Expr, subtype: str) -> exp.Expr | None:
     return None
 
 
-def _resolve_one(node: exp.Expr, subtype: str, dialect: str) -> exp.Expr:
+def _resolve_one(node: exp.Expr, marker: exp.Expr, subtype: str, dialect: str) -> exp.Expr:
     sub = SUBTYPES[subtype]
     form = sub.native.get(dialect)
     if form is not None:
@@ -417,13 +448,17 @@ def _resolve_one(node: exp.Expr, subtype: str, dialect: str) -> exp.Expr:
         written = _emulated(node, subtype)
         if written is not None:
             return written
+    elif marker.expressions[2:]:  # held alike (:data:`_ALIKE`)
+        _each_operand(node, lambda value: value)
+        return node
     raise SubtypeOperationRefused(subtype, _operation(node), dialect)
 
 
 def resolve_subtypes(tree: exp.Expr, dialect: str) -> exp.Expr:
     """``tree`` (parsed from PostgreSQL) with every marked operation written for ``dialect``.
     Raises :class:`SubtypeOperationRefused` for one the dialect cannot answer natively."""
-    for marker in list(tree.find_all(exp.Anonymous)):
+    # The innermost first: an operation takes a copy of its operands.
+    for marker in reversed(list(tree.find_all(exp.Anonymous))):
         found = marked(marker)
         if found is None or marker.parent is None:
             continue  # not a marker, or one an earlier operation already wrote
@@ -431,8 +466,9 @@ def resolve_subtypes(tree: exp.Expr, dialect: str) -> exp.Expr:
         while isinstance(node.parent, exp.Paren):
             node = node.parent
         operation = node.parent
-        assert operation is not None
-        written = _resolve_one(operation, found[1], dialect)
+        if operation is None:
+            continue  # in parentheses an earlier operation already wrote without
+        written = _resolve_one(operation, marker, found[1], dialect)
         if written is not operation:
             operation.replace(written)
     return tree
@@ -449,6 +485,7 @@ __all__ = [
     "read_marker",
     "resolve_reads",
     "resolve_subtypes",
+    "sought_among",
     "strip_reads",
     "subtype_marker",
 ]
