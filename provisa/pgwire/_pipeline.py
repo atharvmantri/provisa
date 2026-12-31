@@ -6468,7 +6468,7 @@ def _stream_was_cut(plan: _Plan, state: Any) -> bool:
         session_hints=plan.session_hints,
         authorization=plan_authorization(plan),
     )
-    return bool(stream.rows())
+    return bool(stream.rows)
 
 
 def _stream_answer_whole(plan: _Plan, rows: int) -> bool:
