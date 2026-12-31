@@ -101,11 +101,18 @@ async def org(plane, monkeypatch):  # noqa: F811 -- the fixture
         await conn.execute_core(insert(domains).values(id="finance"))
         await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
         for name, domain in (("orders", "sales"), ("ledger", "finance")):
-            await conn.execute_core(
-                insert(registered_tables).values(
-                    source_id="pg", domain_id=domain, schema_name="public", table_name=name
-                )
+            made = await conn.execute_core(
+                insert(registered_tables)
+                .values(source_id="pg", domain_id=domain, schema_name="public", table_name=name)
+                .returning(registered_tables.c.id)
             )
+            table_id = made.scalar_one()
+            for column in ("id", "status"):
+                await conn.execute_core(
+                    insert(table_columns).values(
+                        table_id=table_id, domain_id=domain, column_name=column, visible_to=[]
+                    )
+                )
     return plane
 
 

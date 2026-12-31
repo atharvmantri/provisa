@@ -844,9 +844,9 @@ class _Copier:
         self, table_id: int, definition: str
     ) -> tuple[dict[str, frozenset[_Column]], set[str]]:
         """What each column of view ``table_id`` derives from as the SQL ``definition`` gives it,
-        marked (``transform_view_rules.output_lineage``), and the names that SQL gives. A column it
-        gives none by the name of, as a star over a table that has not registered it, is marked as
-        one read of what is not registered."""
+        marked (``transform_view_rules.output_lineage``), and the names that SQL gives. Where a star
+        of it gives none by a column's name, the column is one the star's table has not registered."""
+        from provisa.compiler.view_expand import parsed_view
         from provisa.mv.transform_view_rules import (
             UNREGISTERED,
             _by_column,
@@ -866,7 +866,8 @@ class _Copier:
         )
         names = {o.name for o in relation.outputs}
         lineages = _by_column(list(self.columns[table_id]), relation)
-        for column, name in _held_as(lineages, names).items():
+        starred = parsed_view(definition).find(exp.Star) is not None
+        for column, name in _held_as(lineages, names).items() if starred else ():
             if relation.find(name)[0] is None and relation.find(column)[0] is None:
                 lineages[column] |= {UNREGISTERED}
         return lineages, names

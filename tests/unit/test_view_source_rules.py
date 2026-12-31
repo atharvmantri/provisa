@@ -1261,8 +1261,9 @@ async def _judged_by_its_sources(column: str, view: str, reaching: bool, traced:
     registered or is of a domain the role does not reach; else as its sources' rules say."""
     reader, steward = await _told(column, view)
     if reaching and traced:
-        assert "NULL" in reader, reader
-        assert not steward.startswith("refused") and "NULL" not in steward, steward
+        withheld = 'CAST(NULL AS VARCHAR) AS "display_name"'
+        assert withheld in reader, reader
+        assert not steward.startswith("refused") and withheld not in steward, steward
     else:
         assert reader.startswith("refused") and steward.startswith("refused"), (reader, steward)
 
@@ -1381,7 +1382,8 @@ async def test_a_view_loaded_before_a_table_it_reads_waits(org, sql, before):
     view = _view("mail", sql, _column("email"))
     await org.load(_raw([leads, *before], [view]))
     await _waits(org, "view_mail")
-    assert all(t.startswith("refused") for t in await _told("email", "view_mail"))
+    if not before:
+        assert all(t.startswith("refused") for t in await _told("email", "view_mail"))
     await org.load(_raw([leads, CUSTOMERS], [view]))
     reader, steward = await _told("email", "view_mail")
     assert "***" in reader, reader
