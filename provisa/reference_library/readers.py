@@ -475,10 +475,8 @@ def resolve_link(base: str, link: str) -> str | None:
 @lru_cache(maxsize=256)
 def host_rule(pattern: str) -> BoundedPattern:
     """``pattern``, a regular expression a curator wrote, matching a whole host in any case and in
-    bounded time (REQ-2087); PatternRefused says why it may not be used. It is compiled as written
-    first, so one that is whole only between the anchors (``a)|(b``) is refused."""
-    compile_bounded(pattern)
-    return compile_bounded(rf"\A(?i:{pattern})\Z")
+    bounded time (REQ-2087); PatternRefused says why it may not be used."""
+    return compile_bounded(pattern, any_case=True, whole=True)
 
 
 @dataclass(frozen=True)
