@@ -439,11 +439,11 @@ _DERIVED = {
 @pytest.mark.parametrize(
     ("star", "rows"),
     [
-        ("* EXCLUDE (kind)", [(1, "***", 1), (2, "***", 2)]),
+        ("* EXCLUDE (z.kind)", [(1, "***", 1), (2, "***", 2)]),
         ("* EXCLUDE (id)", [("***", "a"), ("***", "b")]),
         ("* EXCLUDE (z.id, pay)", [(1, "a"), (2, "b")]),
         ("* REPLACE ('q' AS kind)", [(1, "***", 1, "q"), (2, "***", 2, "q")]),
-        ("* RENAME (kind AS sort)", [(1, "***", 1, "a"), (2, "***", 2, "b")]),
+        ("* RENAME (z.kind AS sort)", [(1, "***", 1, "a"), (2, "***", 2, "b")]),
     ],
 )
 async def test_a_star_beside_a_derived_table_keeps_what_it_says(
@@ -469,7 +469,7 @@ async def test_a_star_beside_a_derived_table_keeps_what_it_says(
     ("star", "rows"),
     [
         ("*", [(1, "***", 1, "a"), (2, "***", 2, "b")]),
-        ("* EXCLUDE (kind)", [(1, "***", 1), (2, "***", 2)]),
+        ("* EXCLUDE (z.kind)", [(1, "***", 1), (2, "***", 2)]),
         ("* REPLACE ('q' AS kind)", [(1, "***", 1, "q"), (2, "***", 2, "q")]),
     ],
 )
@@ -503,10 +503,15 @@ async def test_a_star_that_picks_columns_of_what_is_not_known_is_refused(model, 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("lead, zones", _DERIVED.values(), ids=_DERIVED)
-@pytest.mark.parametrize("star", ["*", "* EXCLUDE (kind)", "*, 7 AS kind"])
 @pytest.mark.parametrize(
-    "source",
-    ["s.ev e RIGHT SEMI JOIN {} ON z.id = e.id", "{} SEMI JOIN s.ev e ON z.id = e.id"],
+    ("star", "source"),
+    [
+        ("*", "s.ev e RIGHT SEMI JOIN {} ON z.id = e.id"),
+        ("*, 7 AS kind", "s.ev e RIGHT SEMI JOIN {} ON z.id = e.id"),
+        ("*", "{} SEMI JOIN s.ev e ON z.id = e.id"),
+        ("*, 7 AS kind", "{} SEMI JOIN s.ev e ON z.id = e.id"),
+        ("* EXCLUDE (kind)", "{} SEMI JOIN s.ev e ON z.id = e.id"),
+    ],
 )
 async def test_a_view_of_a_derived_table_past_the_join_is_read_by_name(
     model, clickhouse, source, star, lead, zones
@@ -528,18 +533,24 @@ async def test_a_column_is_read_in_the_letter_case_its_relation_gives_it(model, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "said", ["* EXCLUDE (kind) {}", "* RENAME (kind AS k) {}", "* {} ORDER BY ALL"]
-)
-async def test_what_a_star_says_of_a_column_the_join_drops(model, clickhouse, said):
-    source = "FROM (SELECT id, kind FROM s.zones) z RIGHT SEMI JOIN s.ev e ON z.id = e.id"
-    model(f"SELECT {said.format(source)}")
+@pytest.mark.parametrize("star", ["* EXCLUDE (kind)", "* RENAME (kind AS k)"])
+async def test_what_a_star_says_of_a_column_the_join_drops(model, clickhouse, star):
+    source = "(SELECT id, kind FROM s.zones) z RIGHT SEMI JOIN s.ev e ON z.id = e.id"
+    model(f"SELECT {star} FROM {source}")
     rows = _EV_ROWS[_SEMI]
     assert await _answers(clickhouse) == {
         "duckdb": rows,
         "http": rows,
         "clickhouse": _written(rows),
     }
+
+
+@pytest.mark.asyncio
+async def test_a_star_ordered_by_all_past_the_join(model, clickhouse):
+    """DuckDB reads the ``"ALL"`` it is sent as a column, with or without a join."""
+    source = "(SELECT id, kind FROM s.zones) z RIGHT SEMI JOIN s.ev e ON z.id = e.id"
+    model(f"SELECT * FROM {source} ORDER BY ALL")
+    assert (await _answers(clickhouse))["clickhouse"] == _written(_EV_ROWS[_SEMI])
 
 
 @pytest.mark.asyncio

@@ -2754,7 +2754,9 @@ def _listed_columns(query: exp.Expr, listed: list[str], names_of: _NamesOf | Non
         sum((e.named for e in rest), ()), several=frozenset().union(*(e.several for e in rest))
     ).under(listed[over:])
     named = (*(frozenset({n}) for n in listed[:over]), *kept.named)
-    return Columns(named, given.whole, several=kept.several)
+    # A list that names every item names every column, where each item is one.
+    each = star == len(items) <= len(listed) and all(gives_one_column(i.unalias()) for i in items)
+    return Columns(named, given.whole or each, several=kept.several)
 
 
 def _under(given: Columns, listed: list[str], names_of: _NamesOf | None) -> Columns:
@@ -3405,9 +3407,13 @@ def _refuse_unserved(col: exp.Column, gov_ctx: GovernanceContext) -> None:  # RE
         raise PermissionError(f"[V008] {reserved_name_message('SQL', col.name)}")
     if col.find_ancestor(exp.Lambda) is not None:
         return
-    if isinstance(col.parent, exp.Ordered) and col.sql().upper() == "ALL":
-        return  # DuckDB's ORDER BY ALL, a word no column goes by without quotes
     qualifier = _folded(col.args.get("table"))
+    if (
+        isinstance(col.parent, exp.Ordered)
+        and not (qualifier or col.this.args.get("quoted"))
+        and col.name.upper() == "ALL"
+    ):
+        return  # DuckDB's ORDER BY ALL, a word no column goes by without quotes
     first = col.find_ancestor(exp.Select)
     if first is not None and not qualifier and _names_an_output(col, first, exp.Order):
         return
