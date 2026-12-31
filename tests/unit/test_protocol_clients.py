@@ -156,7 +156,7 @@ class TestParameters:
 
         cur = Connection(base_url="http://localhost:8001", token="tok").cursor()
         with patch(
-            "provisa_client.dbapi.httpx.post", return_value=_make_httpx_response(200, [])
+            "provisa_client.dbapi.httpx.post", return_value=_make_httpx_response(200, {"data": {}})
         ) as post:
             cur.execute(query, parameters)
         return post.call_args.kwargs["json"]
