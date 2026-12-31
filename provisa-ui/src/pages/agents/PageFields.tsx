@@ -12,8 +12,7 @@
 // out in, beside a live view of it.
 
 import { useEffect, useState } from "react";
-import { ActionIcon, Alert, Checkbox, Text, TextInput, Title } from "@mantine/core";
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { Alert, Checkbox, Text, TextInput, Title } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import {
   fetchAgentWidgets,
@@ -34,7 +33,7 @@ import { LiveView } from "./LiveView";
 import { useDrawnPage } from "./useDrawnPage";
 import { LANGUAGE_NAMES } from "./languages";
 import { moved, newBlock, resultsFor } from "./agentDraft";
-import { Add, type FieldsProps, ListHeading, Remove } from "./fieldParts";
+import { Add, type FieldsProps, ListHeading, MoveButtons, Remove } from "./fieldParts";
 
 /** The views a page may offer, the one it opens in first; none, as its contract gives them. */
 const VIEW_CHOICES: Record<string, AgentView[]> = {
@@ -154,22 +153,7 @@ function LayoutBlockFields({
         <FormField size="full">
           <div className="agent-layout-block__head">
             <Title order={6}>{t("agents.block", { number: at + 1 })}</Title>
-            <ActionIcon
-              variant="subtle"
-              aria-label={t("agents.moveUp", { what: name })}
-              disabled={at === 0}
-              onClick={() => onMove(at - 1)}
-            >
-              <ArrowUp size={14} />
-            </ActionIcon>
-            <ActionIcon
-              variant="subtle"
-              aria-label={t("agents.moveDown", { what: name })}
-              disabled={at === count - 1}
-              onClick={() => onMove(at + 1)}
-            >
-              <ArrowDown size={14} />
-            </ActionIcon>
+            <MoveButtons what={name} at={at} count={count} onMove={onMove} />
             <Remove what={name} onRemove={onRemove} />
           </div>
         </FormField>

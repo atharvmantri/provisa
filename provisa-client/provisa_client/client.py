@@ -181,6 +181,8 @@ class ProvisaClient:
         as_of: str | None = None,
     ) -> pa.Table:
         """Execute a GraphQL, SQL, or Cypher query via Arrow Flight. Returns a pyarrow Table.
+        ``variables``: a GraphQL query's variables, or a Cypher query's parameters by name
+        without the ``$``.
         ``as_of``: an ISO 8601 time the query reads bitemporal materialized views as of."""
         reader = self._flight_client().do_get(self._flight_ticket(query, variables, as_of))
         return reader.read_all()
@@ -192,7 +194,7 @@ class ProvisaClient:
         *,
         as_of: str | None = None,
     ):
-        """Execute a GraphQL, SQL, or Cypher query via Arrow Flight. Returns a pandas DataFrame."""
+        """:meth:`flight`, answered as a pandas DataFrame."""
         return self.flight(query, variables, as_of=as_of).to_pandas()
 
     def flight_parquet(

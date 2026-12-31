@@ -82,11 +82,19 @@ df = client.flight_df(cypher)
 
 Both read the stream to its end before they return, so both hold the whole result in memory. On a server with sign-in turned on, also pass `token=`.
 
-The client can't pass values for a Cypher query's parameters yet. For a query with a `$name` in it, send [a raw ticket](#a-raw-flight-ticket).
+### Query parameters
+
+Pass the values of a query's parameters as the second argument, keyed by name without the `$`:
+
+```python
+cypher = "MATCH (p:PetStore:Pets) WHERE p.price < $max RETURN p.name AS name, p.price AS price"
+cheap = client.flight(cypher, {"max": 500})
+cheap_df = client.flight_df(cypher, {"max": 500})
+```
 
 ## A raw Flight ticket
 
-Any Arrow Flight client can send Cypher. The ticket is a JSON object, and the server recognizes the language from the query itself. Values for the query's parameters go in `params`, keyed by name without the `$`:
+Any Arrow Flight client can send Cypher. The ticket is a JSON object, and the server recognizes the language from the query itself:
 
 ```python
 import json
@@ -94,14 +102,13 @@ import pyarrow.flight as flight
 
 connection = flight.connect("grpc://localhost:8815")
 ticket = flight.Ticket(json.dumps({
-    "query": "MATCH (p:PetStore:Pets) WHERE p.price < $max RETURN p.name AS name, p.price AS price",
-    "params": {"max": 500},
+    "query": "MATCH (p:PetStore:Pets) WHERE p.price < 500 RETURN p.name AS name, p.price AS price",
     "role": "org_admin",
 }).encode())
 table = connection.do_get(ticket).read_all()
 ```
 
-Add `token` when sign-in is on. [Arrow Flight Clients](integrations.md#arrow-flight-clients) covers credentials.
+If the query has parameters, add their values as `variables`, keyed as above. Add `token` when sign-in is on. [Arrow Flight Clients](integrations.md#arrow-flight-clients) covers credentials.
 
 ### Read it batch by batch
 
@@ -184,7 +191,7 @@ For typed columns, return properties (`p.name`, `p.price`) in place of whole nod
 
 Your role applies over Flight exactly as it does elsewhere. Rows its row rules exclude never leave the server, and masked columns arrive masked.
 
-So does its row limit. A role without `full_results` gets at most 100 rows unless your administrator has set [another limit](security.md#sampling). A role's own `max_rows` always applies, even to a role that holds `full_results`. A cut answer ends normally, and its last batch carries a warning: `statement.rows_cut`, or `statement.rows_cut_unchecked` when the server couldn't check whether more rows match. `flight()`, `flight_df()` and `%%cypher` don't pass either warning on. The loop above prints them.
+So does its row limit. A role without `full_results` gets at most 100 rows unless your administrator has set [another limit](security.md#sampling). A role's own `max_rows` always applies, even to a role that holds `full_results`. A cut answer ends normally, and its last batch carries the warning `statement.rows_cut`. `flight()`, `flight_df()` and `%%cypher` don't pass it on. The loop above prints it.
 
 Time is limited as well. A Flight request may take an hour by default, and your own reading time counts toward it. An administrator changes this with `server.limits.request_timeouts.flight`, in seconds. A role's `max_query_time_ms` applies when it is shorter.
 
