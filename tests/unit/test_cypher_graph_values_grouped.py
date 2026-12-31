@@ -40,6 +40,7 @@ from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
 from provisa.transpiler.transpile import transpile
+from tests.embedded_pg import own_database
 from tests.unit.test_cypher_aggregates_over_hops import KNOWN, PEOPLE, _around, _people_map
 from tests.unit.test_cypher_hops_of_one_type import COLUMNS, PAPER_IDS, ROWS, _edges, _label_map
 
@@ -102,12 +103,8 @@ def duckdb_ask() -> Ask:
 
 @pytest.fixture(scope="module")
 def postgres_ask(embedded_postgres) -> Iterator[Ask]:
-    with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as admin:
-        admin.execute("DROP DATABASE IF EXISTS cypher_graph_values_grouped")
-        admin.execute("CREATE DATABASE cypher_graph_values_grouped")
-        with psycopg.connect(
-            embedded_postgres.dsn(), dbname="cypher_graph_values_grouped", autocommit=True
-        ) as con:
+    with own_database(embedded_postgres, "cypher_graph_values_grouped") as name:
+        with psycopg.connect(embedded_postgres.dsn(), dbname=name, autocommit=True) as con:
             _load(con.execute, "INTEGER", "TEXT")
 
             def run(sql: str) -> tuple[list[str], list]:
@@ -116,7 +113,6 @@ def postgres_ask(embedded_postgres) -> Iterator[Ask]:
                 return [d.name for d in cur.description], cur.fetchall()
 
             yield _asked("postgres", run)
-        admin.execute("DROP DATABASE cypher_graph_values_grouped")
 
 
 @pytest.fixture(scope="module")

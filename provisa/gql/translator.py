@@ -30,7 +30,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import re
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -141,6 +141,7 @@ from provisa.gql.translator_union import (
     arm_place,
     each_value_once,
     holds_session_nodes,
+    key_names,
     of_one_type,
     typed_stage_name,
 )
@@ -1056,6 +1057,30 @@ def _projected_name(item: "exp.Expr") -> exp.Identifier:
         return item.args["alias"]
     assert isinstance(item, exp.Column), "a RETURN item is named or a column"
     return exp.to_identifier(item.table) if isinstance(item.this, exp.Star) else item.this
+
+
+#: Meta of each column a grouping names of the row of a node of a union of labels: the node.
+_UNION_ROW = "provisa_union_row"
+
+
+def _group_by_keys(
+    rows: "exp.Expression",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    types: "Mapping[str | None, NodeMapping]",
+) -> None:
+    """A grouped WITH's rows of one type (of_one_type) carry the key of each node ``types`` gives
+    the type of, as an ungrouped WITH's star does: beside the columns it names of the node's row,
+    in its list and its grouping. A key is one node's, so the groups are the same."""
+    for select in rows.find_all(exp.Select):
+        held_in = {
+            c.meta[_UNION_ROW]: c.table
+            for c in select.expressions
+            if isinstance(c, exp.Column) and c.meta.get(_UNION_ROW) in types
+        }
+        for name, table in held_in.items():
+            for i, _ in enumerate(key_names(types[name])):
+                key = exp.column(f"__key{i}", table=table)
+                select.select(key, copy=False)
+                select.group_by(key.copy(), copy=False)
 
 
 #: The one row a statement that opens with an OPTIONAL MATCH starts from (_optional_start).
@@ -2365,7 +2390,12 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     earlier.setdefault(held.stage, {})[key] = (held, nm)
             carried = {held: read_as(held, p) for held, p in earlier.items()}
             names.add(name)
-            defined.setdefault(stage, []).append((name, of_one_type(stages[stage], drawn, carried)))
+            rows = of_one_type(stages[stage], drawn, carried)
+            types = {
+                (cu.drawn if cu.earlier is None else cu.earlier[0]): nm for cu, nm in picks.values()
+            }
+            _group_by_keys(rows, types)
+            defined.setdefault(stage, []).append((name, rows))
             return name
 
         def read_as(
@@ -3466,7 +3496,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
     def _union_row_columns(self, name: str) -> list[exp.Column]:
         """The row of the node ``name`` of a union of labels as the columns a grouping names."""
         held_in = self._var_table[name][0]
-        return [exp.column(c, table=held_in, quoted=True) for c in self._union_columns[name]]
+        row = [exp.column(c, table=held_in, quoted=True) for c in self._union_columns[name]]
+        for column in row:
+            column.meta[_UNION_ROW] = name
+        return row
 
     def _build_with_select_items(self, items: list[ReturnItem]) -> list[exp.Expr]:
         exprs: list[exp.Expr] = []
