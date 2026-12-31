@@ -301,7 +301,7 @@
     "settingsHelp": "Valores que cambian cómo trabaja el agente sin editarlo, como cuánto detalle dar. Cada uno conserva su valor predeterminado hasta que se cambia.",
     "setterHelp": "Si lo define cada persona, su elección solo le afecta a ella, y un programa puede pasarlo al llamar al agente. Si no, el valor predeterminado indicado aquí se aplica a todos.",
     "viewsHelp": "Resultados muestra lo que el agente mantiene al día y Chat muestra toda la conversación. Automático ofrece ambas si el agente tiene resultados o su página muestra datos, y solo Chat en caso contrario.",
-    "stepHelp": "Una cosa que el agente hace para responder. Un agente nuevo tiene un solo paso en el que el modelo de IA hace todo el trabajo con las instrucciones, herramientas y ajustes del agente. Aquí puede elegir el proveedor y el modelo de ese paso; en este formulario no se pueden añadir, mover ni quitar pasos.",
+    "stepHelp": "Una cosa que el agente hace para responder. Los pasos se ejecutan en orden, y cada uno puede usar las filas de los anteriores. Un agente nuevo tiene un solo paso en el que el modelo de IA hace todo el trabajo. Para definir los pasos usted mismo, quite ese y añada consultas, comandos y textos. Por ahora, un paso hecho por el modelo debe ser el único.",
     "stepProviderHelp": "El servicio de IA que ejecuta este paso. Elija uno cuando este agente necesite un modelo distinto al del resto de su organización.",
     "stepModelHelp": "El nombre del modelo, tal como lo escribe su proveedor. Si el proveedor no lista sus modelos, escriba el nombre.",
     "imageFromHelp": "Provisa puede dibujar un gráfico de barras a partir de un resultado del agente que contenga filas, o un comando que el agente puede llamar puede devolver la imagen.",
@@ -316,6 +316,21 @@
     "parameter_basisHelp": "Muestra en qué se basa cada estimación, cuando el agente lo indica.",
     "parameter_targetHelp": "Lo que usa el botón: la pregunta que envía, el nombre del comando que ejecuta o la dirección en Provisa de la página que abre.",
     "liveWaiting": "Dé al agente un nombre, un dominio y al menos un rol para ver aquí su página.",
-    "mcpAddress": "Dirección MCP"
+    "mcpAddress": "Dirección MCP",
+    "addStep": "Añadir un paso",
+    "stepNameHint": "Los pasos posteriores toman valores de él por este nombre.",
+    "stepSqlHint": "Solo lee. Escriba $1, $2… donde va un valor.",
+    "stepCommandHint": "Uno de los comandos que el agente puede llamar.",
+    "stepTextHelp": "Escriba {{asked}} para un valor pedido con la pregunta. Escriba {{figure}} para la columna total de la primera fila del resultado sales.",
+    "stepGivesHelp": "El resultado del agente que rellena este paso. Déjelo vacío en una consulta o un comando cuyas filas solo usa un paso posterior.",
+    "givenTyped": "Escrito aquí",
+    "givenFromAsk": "Pedido con la pregunta",
+    "givenFromStep": "Un paso anterior",
+    "givenMissing": "Ya no está disponible",
+    "givenNone": "Nada",
+    "givenValue": "Valor",
+    "givenRow": "Fila",
+    "givenHelp": "Escriba un valor, o tómelo de lo que se pide, de un ajuste o de las filas que devolvió un paso anterior a este.",
+    "argumentUnknown": "El comando no admite este argumento."
   }
 }

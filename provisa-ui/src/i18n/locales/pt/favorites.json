@@ -3,7 +3,7 @@
     "add": "Adicionar aos favoritos",
     "added": "{{label}} adicionado aos favoritos",
     "title": "Favoritos",
-    "empty": "Nenhum favorito ainda. Clique na estrela no SQL Explorer, no Cypher ou no SPARQL, ou em um diagrama, para guardá-lo aqui.",
+    "empty": "Nenhum favorito ainda. Clique na estrela no SQL Explorer, no Cypher ou no SPARQL, ou em uma visão, métrica, relatório ou diagrama, para guardá-lo aqui.",
     "kind": {
       "query": "Consultas",
       "view": "Visões",

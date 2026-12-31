@@ -683,7 +683,11 @@ export function AgentFields(props: EssentialsProps) {
         <DefinitionFields {...props} />
       </FormSection>
       <FormSection id="steps">
-        <StepsFields agent={props.agent} onChange={props.onChange} />
+        <StepsFields
+          agent={props.agent}
+          onChange={props.onChange}
+          takes={props.choices.commandArguments}
+        />
       </FormSection>
       <FormSection id="instructions">
         <InstructionFields {...props} />

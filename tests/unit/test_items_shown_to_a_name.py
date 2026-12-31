@@ -122,6 +122,10 @@ _BEFORE_THE_ITEM_THAT_HAS_IT = {
     "a derived table after it": f"q.w FROM {_LATER}, (SELECT ssn AS w) q",
     "VALUES": f"q.w FROM (VALUES (ssn)) q(w), {_LATER}",
     "a CTE": f"q.w FROM (WITH c AS (SELECT ssn AS w) SELECT c.w FROM c, {_LATER}) q",
+    "a CTE's function": (
+        f"q.w FROM (WITH c AS (SELECT u AS w FROM unnest(ARRAY[ssn]) AS u, {_LATER}) "
+        "SELECT c.w FROM c) q"
+    ),
     "a count": f"count(*) FROM generate_series(1, length(ssn)) g, {_LATER}",
 }
 
