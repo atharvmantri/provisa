@@ -178,6 +178,8 @@ def landing(request, database, tmp_path, bind_org, monkeypatch):
         async def land_source_table(self, _state: Any, **given: Any) -> str:
             if request.param == "duckdb":
                 return await runtime.land_table(**given)
+            if request.param == "sqlite":
+                return await store_writer.land(f"sqlite:///{tmp_path}/store.db", **given)
             return await store_writer.land(database.dsn, **given)
 
         async def append_arrow(self, _state: Any, **given: Any) -> None:
@@ -187,19 +189,46 @@ def landing(request, database, tmp_path, bind_org, monkeypatch):
     runtime.close()
 
 
-@pytest.mark.parametrize("value", [_TEXT, _NUMBER, [_TEXT], {"a": _TEXT}])
-@pytest.mark.parametrize(
-    "type_",
-    ["integer", "bigint", "numeric(5,2)", "boolean", "date", "timestamp", "timestamptz", "uuid"],
-)
+#: Each type, and the values it does not hold (a number is a boolean on DuckDB).
+_NOT_OF_TYPE = [
+    (type_, value)
+    for type_ in (
+        "integer",
+        "bigint",
+        "numeric(5,2)",
+        "boolean",
+        "date",
+        "timestamp",
+        "timestamptz",
+        "uuid",
+    )
+    for value in (_TEXT, _NUMBER, [_TEXT], {"a": _TEXT})
+    if (type_, value) != ("boolean", _NUMBER)
+]
+
+
+@pytest.mark.parametrize(("type_", "value"), _NOT_OF_TYPE)
 async def test_a_landing_that_fails_names_no_value(landing, type_, value):
-    table = f"landed_{abs(hash((type_, str(value))))}"
+    table = f"landed_{_NOT_OF_TYPE.index((type_, value))}"
     with pytest.raises(Exception) as raised:
         await landing.land_source_table(
             schema="public",
             table=table,
             columns=[("id", type_), ("region", "text")],
             rows=_rows(value) if type_ in ("integer", "bigint") else [_rows(value)[1]],
+        )
+    _names_no_value(raised.value)
+
+
+@pytest.mark.parametrize("landing", ["sqlite"], indirect=True)
+@pytest.mark.parametrize("type_", ["boolean", "date", "timestamp"])
+async def test_a_landing_the_client_library_refuses_names_no_value(landing, type_):
+    with pytest.raises(Exception) as raised:
+        await landing.land_source_table(
+            schema="",
+            table="landed",
+            columns=[("id", type_), ("region", "text")],
+            rows=[_rows(_TEXT)[1]],
         )
     _names_no_value(raised.value)
 
@@ -331,7 +360,11 @@ async def test_a_filtered_role_is_told_no_value(
         refused, said = await asks[protocol]("SELECT id FROM public.people WHERE id > 0")
     assert met and refused, said
     spans = "".join(span.to_json() for span in otel_spans.get_finished_spans())
+    logged = caplog.text
+    if stage == "inline":  # the statement is logged as it is run, the rows it was given in it
+        lines = logged.splitlines()
+        logged = "\n".join(line for line in lines if "[EXEC DIRECT]" not in line)
     # What the client is told is of the rows and not of anything that kept them from being read.
     words = ("not of type integer", "converted", "Conversion Error", "conversion")
     assert any(word in said for word in words), said
-    _holds_none(said, caplog.text, spans)
+    _holds_none(said, logged, spans)
