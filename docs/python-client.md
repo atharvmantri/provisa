@@ -187,6 +187,26 @@ username = ana
 
 A `token` is a personal access token or a session token. Give a `username` and `password` instead, and the client exchanges them for a session token at `POST /auth/login`. That works on a deployment whose sign-in provider takes a password (basic, simple, LDAP). Keep the password in `PROVISA_PASSWORD`, out of the file. A refused sign-in, a missing URL or a named profile that isn't in the file raises an error with the reason. Provisa has no sign-in flow a notebook can drive through a browser, so for single sign-on deployments use a personal access token.
 
+### Write to a Parquet file: `query_to_parquet()`
+
+For a result too large for memory, write it to a file. The rows go there as they arrive over Arrow Flight:
+
+```python
+saved = provisa_client.query_to_parquet("SELECT * FROM shop.orders", "orders.parquet")
+print(saved.path, saved.rows, saved.bytes)
+```
+
+`saved.warnings` holds what the server said about the result, such as that a row limit cut it. An existing file raises `FileExistsError` unless you pass `replace=True`, and a read that fails leaves no file under that name. `role=` and `variables=` work as they do in `query()`. `ProvisaClient` has the same call as `flight_parquet(query, path)`.
+
+It needs a desktop Python and a connection whose transport is Arrow Flight. In the browser, or with `transport` set to `http`, it raises an error that says so.
+
+Columns read back with `pandas.read_parquet` as `query()` gives them, except where Parquet has no matching type:
+
+| Column | In the DataFrame | Read back from the file |
+| --- | --- | --- |
+| Interval | `pandas.DateOffset` | A dict of `months`, `days` and `nanoseconds`; `pandas.DateOffset(**value)` rebuilds it |
+| Timestamp in whole seconds | `datetime64[s]` | The same time as `datetime64[ms]` |
+
 ### Cell magics
 
 ```python
@@ -200,6 +220,8 @@ SELECT region, customer_email FROM shop.orders
 ```
 
 `%%sql`, `%%graphql` and `%%cypher` answer the cell with `query()`. The DataFrame is the cell's result. A name after the magic also binds it in the notebook (`eu` above); `--role` acts as that role for the cell.
+
+`--parquet FILE` writes the rows to a file with `query_to_parquet()` instead of making a DataFrame, and the cell answers with the path, row count and size. Add `--replace` to replace a file that exists.
 
 JupySQL (`%load_ext sql`) defines a `%%sql` as well. Load both and `%%sql` belongs to whichever extension loaded last. Provisa's takes `--role` and reads over Arrow Flight. JupySQL works too, through the SQLAlchemy dialect: `%sql provisa+http://user:password@host:port` connects, `%sql`/`%%sql` run governed statements, and `%sqlcmd tables -s <domain>` and `%sqlcmd columns -t <table> -s <domain>` list the catalog.
 

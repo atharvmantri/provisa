@@ -12,8 +12,9 @@
 // what adds and removes its entries.
 
 import { ActionIcon, Button, Divider, Title } from "@mantine/core";
-import { X } from "lucide-react";
+import { ArrowDown, ArrowUp, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import type { ActionArg } from "../../api/actions";
 import { type AgentDefinition } from "../../api/agents";
 import { FormField, LabelWithHelp } from "../../components/form/FormLayout";
 import { useFormRead } from "../../components/form/formRead";
@@ -24,6 +25,8 @@ export interface AgentFieldChoices {
   domains: string[];
   roles: string[];
   commands: string[];
+  /** The arguments each of the commands takes, by its name. */
+  commandArguments: Readonly<Record<string, ActionArg[]>>;
   /** The agents there are, which are among the commands, and the roles as they inherit. */
   agents: AgentDefinition[];
   roleNodes: readonly RoleNode[];
@@ -69,6 +72,41 @@ export function Add({
         {label}
       </Button>
     </FormField>
+  );
+}
+
+/** The buttons that move an entry of a list up and down. */
+export function MoveButtons({
+  what,
+  at,
+  count,
+  onMove,
+}: {
+  what: string;
+  at: number;
+  count: number;
+  onMove: (to: number) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <ActionIcon
+        variant="subtle"
+        aria-label={t("agents.moveUp", { what })}
+        disabled={at === 0}
+        onClick={() => onMove(at - 1)}
+      >
+        <ArrowUp size={14} />
+      </ActionIcon>
+      <ActionIcon
+        variant="subtle"
+        aria-label={t("agents.moveDown", { what })}
+        disabled={at === count - 1}
+        onClick={() => onMove(at + 1)}
+      >
+        <ArrowDown size={14} />
+      </ActionIcon>
+    </>
   );
 }
 

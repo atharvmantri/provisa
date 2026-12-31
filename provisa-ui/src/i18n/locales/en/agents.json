@@ -301,7 +301,7 @@
     "settingsHelp": "Values that change how the agent works without editing the agent, such as how much detail to give. Each keeps its default until it is changed.",
     "setterHelp": "If each person sets it, their choice affects only them, and a program can pass it when it calls the agent. Otherwise the default given here applies to everyone.",
     "viewsHelp": "Results shows what the agent keeps up to date, and Chat shows the whole conversation. Automatic offers both if the agent has results or its page shows data, and only Chat if not.",
-    "stepHelp": "One thing the agent does to answer. A new agent has a single step in which the AI model does all the work, using the agent's instructions, tools and settings. Here you can choose that step's provider and model; steps cannot be added, moved or removed in this form.",
+    "stepHelp": "One thing the agent does to answer. Steps run in order, and each can use the rows of the steps before it. A new agent has a single step in which the AI model does all the work. To set the steps yourself, remove that one and add queries, commands and texts. For now, a step done by the model must be the only step.",
     "stepProviderHelp": "The AI service that runs this step. Choose one when this agent needs a different model from the rest of your organization.",
     "stepModelHelp": "The model's name, as its provider writes it. If the provider does not list its models, type the name.",
     "imageFromHelp": "Provisa can draw a bar chart from one of the agent's results that holds rows, or a command the agent may call can return the picture.",
@@ -316,6 +316,21 @@
     "parameter_basisHelp": "Shows what each estimate rests on, where the agent gives it.",
     "parameter_targetHelp": "What the button uses: the question it sends, the name of the command it runs, or the address in Provisa of the page it opens.",
     "liveWaiting": "Give the agent a name, a domain and at least one role to see its page here.",
-    "mcpAddress": "MCP address"
+    "mcpAddress": "MCP address",
+    "addStep": "Add a step",
+    "stepNameHint": "Later steps take values from it by this name.",
+    "stepSqlHint": "It only reads. Write $1, $2… where a value goes.",
+    "stepCommandHint": "One of the commands the agent may call.",
+    "stepTextHelp": "Write {{asked}} for a value asked with the question. Write {{figure}} for the column total in the first row of the result sales.",
+    "stepGivesHelp": "The agent's result this step fills in. Leave it empty for a query or a command whose rows only a later step uses.",
+    "givenTyped": "Typed in",
+    "givenFromAsk": "Asked with the question",
+    "givenFromStep": "A step before it",
+    "givenMissing": "No longer available",
+    "givenNone": "Nothing",
+    "givenValue": "Value",
+    "givenRow": "Row",
+    "givenHelp": "Type a value in, or take it from what is asked, from a setting, or from the rows returned by a step before this one.",
+    "argumentUnknown": "The command does not take this."
   }
 }
