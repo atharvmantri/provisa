@@ -240,18 +240,28 @@ def source(tmp_path, monkeypatch):
     replica.start()
     monkeypatch.setattr(pr, "_served_by", lambda sid: replica if sid == "drop" else None)
 
+    def _put_back(at: Path, out: Path) -> None:
+        at.rename(tmp_path / "was")
+        at.symlink_to(out)
+        at.unlink()
+        (tmp_path / "was").rename(at)
+
     def _replaced(what: str) -> None:
-        if what == "put back":
-            (folder / "ld").rename(tmp_path / "was")
-            (folder / "ld").symlink_to(beside)
-            (folder / "ld").unlink()
-            (tmp_path / "was").rename(folder / "ld")
+        if what.startswith("put back"):
+            _put_back(folder / "ld", beside)
+            if what == "put back, then added to":
+                (folder / "ld" / "new.csv").write_text(_CSV)
+        elif what == "file put back, then written":
+            _put_back(folder / "ld" / "b.csv", beside / "b.csv")
+            with (folder / "ld" / "b.csv").open("a") as more:
+                more.write("2,20\n")
         elif what == "come and gone":
             (folder / "ld" / "new.csv").symlink_to(beside / "b.csv")
             (folder / "ld" / "new.csv").unlink()
         elif what == "written in place":
             with (folder / "ld" / "b.csv").open("a") as more:
                 more.write("2,20\n")
+        elif what == "added to":
             (folder / "ld" / "new.csv").write_text(_CSV)
         elif what == "file":
             (folder / "lf.csv").unlink()
@@ -503,6 +513,10 @@ def _pattern(monkeypatch, file_glob: str) -> None:
         ("brotli", "bp"),
         ("put back", "ld__b"),
         ("put back", "pat"),
+        ("put back, then added to", "ld__b"),
+        ("put back, then added to", "pat"),
+        ("file put back, then written", "ld__b"),
+        ("file put back, then written", "pat"),
         ("come and gone", "pat"),
     ],
 )
@@ -543,15 +557,16 @@ def test_rows_drained_on_a_stores_own_thread_are_asked_of_as_the_org_that_read_t
     assert None not in orgs and len(set(orgs)) == 1
 
 
+@pytest.mark.parametrize("what", ["written in place", "added to"])
 @pytest.mark.parametrize("table", ["ld__b", "pat"])
 @pytest.mark.parametrize("keep", _KEPT)
 async def test_rows_are_kept_of_a_folder_files_are_written_in_as_it_is_read(
-    source, monkeypatch, table, keep
+    source, monkeypatch, what, table, keep
 ):
     _pattern(monkeypatch, "ld/*.csv")
     rt = EngineRuntime(build_duckdb_engine(), _state())
     rt.require = lambda _capability: None  # type: ignore[method-assign]
-    rt._backend = _Reading(rt._backend, lambda: source("written in place"))  # noqa: SLF001
+    rt._backend = _Reading(rt._backend, lambda: source(what))  # noqa: SLF001
     assert await keep(rt, _tree(f'SELECT "id" FROM "drop"."drop"."{table}"')) == [(1,)]
 
 
@@ -999,9 +1014,9 @@ async def test_a_landing_lists_a_remote_folder_before_its_read_and_after(tmp_pat
     served.as_it_reads = lambda: at.append(len(listed))
     try:
         assert await served.replica.load("led") == [{"id": 1}]
+        assert (at, len(listed)) == ([1], 2)
     finally:
         fs.rm("/landing", recursive=True)
-    assert (at, len(listed)) == ([1], 2)
 
 
 def _remote_model(tmp_path) -> dict:

@@ -1374,7 +1374,6 @@ async def _refresh_mv(
                 engine, mv, select, system_ts, known, redefined=redefined, reason=reason
             )
             system_ts = log_build.stamp
-        written = writes()
         broker = _mv_store_broker(engine)
         if broker is not None:
             # REQ-1901: the store is an embedded DuckDB file the engine connection never ATTACHes —
@@ -1390,8 +1389,15 @@ async def _refresh_mv(
                 if mv.bitemporal is not None
                 else _replace_plan(mv, target)
             )
+
+            def begun(existing: list[str] | None, names: list[str]) -> list[str]:
+                """``plan``, asked for once the rows are read, as the stored ones are replaced."""
+                nonlocal written
+                written = writes()
+                return plan(existing, names)
+
             row_count = await _in_executor(
-                lambda: _write_via_broker(engine, broker, mv, select, plan, reason)
+                lambda: _write_via_broker(engine, broker, mv, select, begun, reason)
             )
             if mv.bitemporal is None and hasattr(engine, "reconcile_mv_metadata"):
                 await engine.reconcile_mv_metadata(
@@ -1420,6 +1426,7 @@ async def _refresh_mv(
             )
 
             async with _rows_read(engine, mv, select, reason) as rows:
+                written = writes()
                 if mv.bitemporal is not None:
                     # REQ-1162: append-only bitemporal maintenance — never DELETE/UPDATE the history.
                     await _refresh_bitemporal(

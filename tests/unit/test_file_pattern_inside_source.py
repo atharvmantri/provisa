@@ -479,23 +479,35 @@ def test_a_table_reached_through_a_link_out_is_refused_by_name(linked, path):
         require_table_inside(source, name, None)
 
 
-def test_a_link_out_found_again_through_a_link_back_is_refused_by_name(linked):
+@pytest.mark.parametrize(
+    ("back", "to", "out", "inside"),
+    [
+        (
+            "self",
+            ".",
+            {
+                "self__lf": "self/lf.csv",
+                "self__sub__deep": "self/sub/deep.csv.gz",
+                "self__ld__ledger": "self/ld",
+            },
+            ("a", "self__a", "self__sub__b"),
+        ),
+        ("sub/up", ".", {"sub__up__lf": "sub/up/lf.csv"}, ("a", "sub__up__a")),
+        ("sub/here", "sub", {"sub__here__deep": "sub/here/deep.csv.gz"}, ("sub__here__b",)),
+    ],
+)
+def test_a_link_out_found_again_through_a_link_back_is_refused_by_name(
+    linked, back, to, out, inside
+):
     """The adapter follows a link that leads back to a folder it is in, and names what it finds
     there by it."""
-    (linked / "self").symlink_to(linked)
-    (linked / "sub" / "up").symlink_to(linked)
-    (linked / "sub" / "here").symlink_to(linked / "sub")
-    for name, link in {
-        "self__lf": "self/lf.csv",
-        "self__sub__deep": "self/sub/deep.csv.gz",
-        "self__ld__ledger": "self/ld",
-        "sub__up__lf": "sub/up/lf.csv",
-        "sub__here__deep": "sub/here/deep.csv.gz",
-    }.items():
+    (linked / "again").unlink()  # with it, two of these lead round without end
+    (linked / back).symlink_to((linked / to).resolve())
+    for name, link in out.items():
         with pytest.raises(TableOutsideSource) as refused:
             require_table_inside(str(linked), name, None)
         assert refused.value.params == {"table": name, "link": link}
-    for name in ("a", "self__a", "self__sub__b", "sub__up__a", "sub__here__b"):
+    for name in inside:
         require_table_inside(str(linked), name, None)
 
 

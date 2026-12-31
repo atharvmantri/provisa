@@ -183,6 +183,7 @@ async def test_rows_refused_once_read_reach_no_view(mode, append):
     await _build()
     assert _held() == [(1, 10)]
 
+    built = (mv.built, mv.settled, mv.recorded)
     con.execute("UPDATE base SET amount = 777")
     engine.moved = True
     if append == "refresh":
@@ -192,6 +193,7 @@ async def test_rows_refused_once_read_reach_no_view(mode, append):
         with pytest.raises(RuntimeError, match="replaced as it was read"):
             await _build()
     assert _held() == [(1, 10)]
+    assert (mv.built, mv.settled, mv.recorded) == built  # the rows stored are still the view's
     stored = con.execute("SELECT count(*) FROM duckdb_tables() WHERE schema_name = 'mvs'")
     assert stored.fetchone() == (1,)  # nothing is left beside the view's table
 

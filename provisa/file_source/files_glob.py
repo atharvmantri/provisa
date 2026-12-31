@@ -631,12 +631,10 @@ def found_tables_check(
 
 @dataclass(frozen=True)
 class _Held:
-    """What a path held. ``changed``: when its inode last did, a rename of it included;
-    ``written``: when what it holds last was."""
+    """What a path held. ``changed``: when its inode last did, a rename of it included."""
 
     device: int
     inode: int
-    written: int
     changed: int
 
 
@@ -648,7 +646,7 @@ def _held(path: str) -> _Held | None:
         found = os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
         return None
-    return _Held(found.st_dev, found.st_ino, found.st_mtime_ns, found.st_ctime_ns)
+    return _Held(found.st_dev, found.st_ino, found.st_ctime_ns)
 
 
 @dataclass(frozen=True)
@@ -685,8 +683,9 @@ class FilesAsRead:
 
     def require_unmoved(self) -> None:
         """Raise :class:`FilesMovedAsRead` when one of ``entries`` was moved or replaced since, or a
-        file came to one of ``listed`` and left it. A file written in place was not moved, and one
-        that arrived and stayed is there to be asked about."""
+        file came to one of ``listed`` and left it. A file written in place was not moved, nor was
+        one another arrived beside; where both came at once the two are not told from a move, so
+        the rows are not kept."""
         import os
 
         def moved(table: str, path: str) -> FilesMovedAsRead:
@@ -699,7 +698,7 @@ class FilesAsRead:
             if now is None or was is None or (now.device, now.inode) != (was.device, was.inode):
                 raise moved(table, path)
             at = os.path.dirname(path)
-            if now.written == was.written and _held(at) != self.folders[at]:
+            if _held(at) != self.folders[at]:
                 raise moved(table, path)
         for path, listed in self.listed.items():
             if _held(path) != listed.folder and _names_in(path) == listed.names:
