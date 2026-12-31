@@ -54,6 +54,7 @@ _READS = ["query_development", "full_results"]
 _ROLES = [
     "org_admin",
     "crm_reader",
+    "crm_alone",
     "billing_reader",
     "both_reader",
     "joiner",
@@ -100,6 +101,7 @@ def _model() -> dict:
                 "users": [
                     _user("steward", ["org_admin"]),
                     _user("carla", ["crm_reader"]),
+                    _user("cora", ["crm_alone"]),
                     _user("beth", ["both_reader"]),
                     _user("tom", ["crm_reader", "billing_reader"]),
                     _user("bill", ["billing_reader"]),
@@ -118,8 +120,14 @@ def _model() -> dict:
             {
                 "description": "Reads the crm domain and the Entities domain.",
                 "id": "crm_reader",
-                "capabilities": [*_READS, "glossary_read", "catalog_read"],
+                "capabilities": [*_READS, "glossary_read"],
                 "domain_access": ["crm", "entities"],
+            },
+            {
+                "description": "Reads the crm domain alone, and not the Entities domain.",
+                "id": "crm_alone",
+                "capabilities": [*_READS, "catalog_read"],
+                "domain_access": ["crm"],
             },
             {
                 "description": "Reads the billing domain.",
@@ -502,6 +510,20 @@ def test_no_catalog_lists_a_reader_of_one_domain_the_other(
     _, tables = _listed(party, user, role)
     assert table in {name for _, name in tables}
     assert _told(sorted(tables), hidden) == []
+
+
+@pytest.mark.parametrize(
+    ("user", "role", "table", "hidden"),
+    [
+        ("cora", "crm_alone", "customers", ("billing", "accounts", "entity_pairs")),
+        ("bill", "billing_reader", "accounts", ("crm", "customers", "entity_pairs")),
+    ],
+)
+def test_the_catalog_in_sql_describes_a_reader_of_one_domain_nothing_of_the_other(
+    party, user, role, table, hidden
+):
+    """Of roles with no right in the Entities domain: a reader of a hub is described the tables
+    the hub's own relationships lead to (REQ-1132)."""
     rows = _sql(
         party, user, role, "SELECT table_name, alias, domain_id FROM meta.registered_tables"
     )
