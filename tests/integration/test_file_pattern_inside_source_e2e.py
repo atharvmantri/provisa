@@ -668,8 +668,9 @@ def test_no_read_is_answered_from_a_file_replaced_while_the_server_runs(served, 
                 ], answer
         time.sleep(1)
     conn.close()
-    for name in ids:
-        got, text = _subscribe(srv, name)
+    # The route names a table as it is registered.
+    for registered, name in {"lf": "lf", "ld__ledger": "ld_ledger", "bp": "bp"}.items():
+        got, text = _subscribe(srv, registered)
         assert got is None and _REASONS[name] in text, (name, text)
     assert refreshed == {f"hand_{name}" for name in ids}
     unrefused = {a for a in asks if not a.split()[-1].startswith("hand_")} - refused
