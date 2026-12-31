@@ -1913,6 +1913,13 @@ class _Relation:  # REQ-039
     #: Those of ``hidden`` it projects, for a clause of the view body that names one: each under a
     #: name no statement can write (:meth:`carried_as`). It projects no other hidden column.
     carried: frozenset[str] = frozenset()
+    #: ``alias`` as the statement writes it, where that is unquoted and has a capital, else "".
+    spelled: str = ""
+
+    def read_by(self) -> exp.Identifier:
+        """The name a reference governance writes reads the relation by: in the letter case its
+        FROM gives it, which ClickHouse compares."""
+        return exp.to_identifier(self.spelled or self.alias, quoted=not self.spelled)
 
     def carried_as(self, physical: str) -> str:
         """The name the relation projects its hidden column ``physical`` under."""
@@ -2301,6 +2308,7 @@ def _governed_relation(
         types,
         frozenset(w for w in withheld if w.lower() not in taken),
         frozenset(carried),
+        _capitals_of(relation.args["alias"].this),
     )
     if tid in gov_ctx.stored_paths:
         _read_stored(relation.this, tbl, tid, gov_ctx)
@@ -2424,6 +2432,11 @@ def _extracted(column: exp.Column, keys: list[str]) -> exp.Expr:  # pyright: ign
         kind = exp.JSONExtractScalar if i == len(keys) - 1 else exp.JSONExtract
         value = kind(this=value, expression=path, only_json_types=True)
     return value
+
+
+def _capitals_of(alias: exp.Identifier) -> str:
+    """:attr:`_Relation.spelled` of ``alias``."""
+    return "" if alias.quoted or alias.name == _folded(alias) else alias.name
 
 
 def _folded(identifier: exp.Identifier | None) -> str:
@@ -3281,6 +3294,43 @@ def _unsure_item(col: exp.Column, select: exp.Select | None) -> exp.Expr | bool:
     return False
 
 
+def _before_hidden(col: exp.Column, gov_ctx: GovernanceContext) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
+    """The FROM item with a column the unqualified ``col`` names but for its letter case, perhaps,
+    where a governed relation farther out exposes one of that name hidden from the reader: an
+    engine that compares the case reads past the item. None where there is no such relation, or
+    the items surely have the column as ``col`` is written: a join's USING says so, or
+    :func:`_only`."""
+    if col.args.get("table") or isinstance(col.this, exp.Star) or _names_another_output(col):
+        return None
+    scopes = _scopes(col)
+    at = next(
+        (n for n, s in enumerate(scopes) if any(_may_have(i, col.name) for i in s.seen)), None
+    )
+    if at is None or _joined_by(scopes[at], col):
+        return None
+    held = [i for i in scopes[at].seen if _may_have(i, col.name)]
+    if any(_relation(i) is not None for i in held):
+        return None
+    for relation in (_relation(i) for s in scopes[at + 1 :] for i in (*s.seen, *s.beside)):
+        out = None if relation is None else relation.exposed(col.name, False, gov_ctx)
+        if relation is not None and out is not None and relation.physical[out] in relation.hidden:
+            row = _row_named(col, scopes)
+            if row is not None and any(_has_column(i, col.name) for i in held):
+                return None  # DuckDB stops at the item's column, PostgreSQL reads the row
+            of = row or _only(held, scopes[at], col)
+            return of if isinstance(of, exp.Expr) else None
+    return None
+
+
+def _row_named(col: exp.Column, scopes: list[_Scope]) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+    """The FROM item whose whole row the unqualified ``col`` is, as PostgreSQL reads it: the nearest
+    of its name, where no item has a column of it in that letter case."""
+    seen = [i for s in scopes for i in s.seen]
+    if any(_may_have(i, col.name) and _has_as_spelled(i, col) is not False for i in seen):
+        return None
+    return next((i for i in seen if _alias_of(i) == _folded(col.this)), None)
+
+
 def _only(items: list[exp.Expr], scope: _Scope, col: exp.Column) -> exp.Expr | bool:  # pyright: ignore[reportPrivateImportUsage]
     """The one of ``items`` of ``scope`` that may have the column ``col``; of several a join merges
     it of, one that holds its value: the first, or the last where each join keeps the rows of its
@@ -3326,9 +3376,9 @@ def _read_of_item(
     tree: exp.Expr, col: exp.Column, item: exp.Expr, gov_ctx: GovernanceContext
 ) -> None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
     """Name the unqualified ``col`` by the FROM item ``item``, IN PLACE: the engine reads its column
-    of that name, or finds none and says so; the item's row, where ``col`` is that. The item
-    is given an alias of its own where its name could itself be read otherwise, or it has none. A
-    function is read by its alias alone."""
+    of that name, or finds none and says so; the item's row, where ``col`` is that
+    (:func:`_row_named`). The item is given an alias of its own where its name could itself be read
+    otherwise, or it has none. A function is read by its alias alone."""
     called, written = _alias_of(item), col.this
     row = called == _folded(written) and not _may_have(item, written.name)
     if not called:
@@ -3807,7 +3857,7 @@ def _own_alias(tree: exp.Expr, item: exp.Expr, gov_ctx: GovernanceContext) -> No
     rename_item(item, alias, name.name)
     relation = _relation(item)
     if relation is not None:
-        item.meta[_RELATION] = dataclasses.replace(relation, alias=name.name)
+        item.meta[_RELATION] = dataclasses.replace(relation, alias=name.name, spelled="")
     for col in unsure:  # were it no column, another item of the alias would be read
         of = _unsure_item(col, None)
         if isinstance(of, exp.Expr):
@@ -4020,7 +4070,11 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
             continue
         found = _resolve(col, gov_ctx)
         if found is None:
-            _refuse_unserved(col, gov_ctx)
+            before = _before_hidden(col, gov_ctx)
+            if before is None:
+                _refuse_unserved(col, gov_ctx)
+            else:
+                unsure.append((col, before))
             continue
         if _names_a_row(col, found):
             continue
@@ -4070,7 +4124,7 @@ def _whole_row(relation: _Relation) -> exp.Subquery:
     """A whole-row read of ``relation`` as its served columns alone: a record of them, named."""
     row = exp.select(
         *(
-            exp.column(out, table=relation.alias, quoted=True)
+            exp.column(out, table=relation.read_by(), quoted=True)
             for out, physical in relation.columns
             if physical not in relation.hidden
         )
@@ -4183,7 +4237,7 @@ def _field_of_row(
     out = relation.exposed(name.name, bool(name.quoted), gov_ctx)
     if out is None or relation.physical[out] in relation.hidden:
         return None
-    return read, exp.Column(this=name.copy(), table=exp.to_identifier(relation.alias, quoted=True))
+    return read, exp.Column(this=name.copy(), table=relation.read_by())
 
 
 def _column_before_row(
@@ -4227,7 +4281,7 @@ def _served_columns(relation: _Relation, gov_ctx: GovernanceContext, *, final: b
     for out, physical in relation.columns:
         if physical in relation.hidden:
             continue
-        col = exp.column(out, table=relation.alias, quoted=True)
+        col = exp.column(out, table=relation.read_by(), quoted=True)
         read = _answer_read(col, relation, physical, gov_ctx) if final else col
         if read is not col:
             read.meta[_GOVERNED] = True
