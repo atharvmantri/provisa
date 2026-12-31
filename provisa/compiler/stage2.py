@@ -1915,6 +1915,8 @@ class _Relation:  # REQ-039
     carried: frozenset[str] = frozenset()
     #: ``alias`` as the statement writes it, where that is unquoted and has a capital, else "".
     spelled: str = ""
+    #: Which of the statement's governed relations it is.
+    nth: int = 0
 
     def read_by(self) -> exp.Identifier:
         """The name a reference governance writes reads the relation by: in the letter case its
@@ -1923,7 +1925,7 @@ class _Relation:  # REQ-039
 
     def carried_as(self, physical: str) -> str:
         """The name the relation projects its hidden column ``physical`` under."""
-        return _hidden_name(self.columns, physical)
+        return _hidden_name(self.nth, self.columns, physical)
 
     def withholds(self, name: str, quoted: bool) -> bool:
         """Whether a reference written ``name`` names a column the relation does not expose."""
@@ -1969,13 +1971,14 @@ def _key_name(physical: str) -> str:
     return f"{KEY_MARK}{physical}"
 
 
-def _hidden_name(columns: Sequence[tuple[str, str]], physical: str) -> str:
-    """The name a view body's relation of ``columns`` carries the column ``physical`` hidden from
-    the reader under: one reserved to Provisa (REQ-266), so nothing written in a statement -- a
+def _hidden_name(nth: int, columns: Sequence[tuple[str, str]], physical: str) -> str:
+    """The name a view body's ``nth`` relation, of ``columns``, carries the column ``physical`` hidden
+    from the reader under: no other relation's, which a reference would else read or be ambiguous
+    with, and one reserved to Provisa (REQ-266), so nothing written in a statement -- a
     relation's alias, a field, a name read in another letter case -- is ever that column. By its
     place, never by its own name, which an engine's error or an EXPLAIN would then say."""
     at = next(i for i, (_out, held) in enumerate(columns) if held == physical)
-    return f"{RESERVED_PREFIX}hidden_{at}"
+    return f"{RESERVED_PREFIX}hidden_{nth}_{at}"
 
 
 def _source_column(gov_ctx: GovernanceContext, tid: int, physical: str, alias: str) -> exp.Column:
@@ -2112,6 +2115,7 @@ def _governed_relation(
     view_body: StatementReads | None = None,
     keys: set[str] | frozenset[str] = frozenset(),
     reads: StatementReads | None = None,
+    nth: int = 0,
 ) -> exp.Subquery:  # REQ-039, REQ-040, REQ-603, REQ-1494, REQ-1620, REQ-1942
     """Put the role's governed relation of ``tbl`` in its place, under the alias the statement
     gave it (or its own name): a derived table exposing only the columns the role is served, each
@@ -2129,7 +2133,8 @@ def _governed_relation(
     statement reads the real value of in an approved join (REQ-603) or as a write's key, carried
     under their internal names (:data:`KEY_MARK`), which no star, whole-row read, NATURAL or USING
     join ever includes. ``reads``: what the statement reads, where only the columns it reads are
-    to be projected (:func:`_columns_read`); None projects them all."""
+    to be projected (:func:`_columns_read`); None projects them all. ``nth``: which of the
+    statement's governed relations it is."""
     alias = _alias_for(tbl)
     given = tbl.args.get("alias")
     renamed = list(given.args.get("columns") or []) if given is not None else []
@@ -2240,7 +2245,7 @@ def _governed_relation(
         if physical in hidden:
             if physical not in carried:
                 continue
-            out = _hidden_name(columns, physical)
+            out = _hidden_name(nth, columns, physical)
         elif not (read is None or physical == first or physical in read):
             continue
         value = read_as(physical)
@@ -2250,7 +2255,7 @@ def _governed_relation(
         if name in hidden:
             if name not in carried:
                 continue
-            out = _hidden_name(columns, name)
+            out = _hidden_name(nth, columns, name)
         projections.append(exp.alias_(value, out, quoted=True, copy=False))
     extra = list(names)
     if extra:
@@ -2309,6 +2314,7 @@ def _governed_relation(
         frozenset(w for w in withheld if w.lower() not in taken),
         frozenset(carried),
         _capitals_of(relation.args["alias"].this),
+        nth,
     )
     if tid in gov_ctx.stored_paths:
         _read_stored(relation.this, tbl, tid, gov_ctx)
@@ -2567,7 +2573,7 @@ def _govern_relations(
     bodies: dict[int, StatementReads] = {}  # what each view body reads, by the body's id
     # A table inside another's clauses (a query in its TABLESAMPLE) comes first: the relation
     # that takes the other's place holds a copy of them.
-    for tbl in reversed(list(tree.find_all(exp.Table))):
+    for nth, tbl in enumerate(reversed(list(tree.find_all(exp.Table)))):
         if _inside_governed(tbl) or names_a_cte_in_scope(tbl) or is_write_target(tbl):
             continue
         tid = _table_id_for_node(tbl, gov_ctx)
@@ -2583,6 +2589,7 @@ def _govern_relations(
             view_body=None if body is None else bodies[id(body)],
             keys=needed.get(id(tbl), set()),
             reads=reads,
+            nth=nth,
         )
     for col, _tbl, physical in refs:
         # The approved join reads the real key the relation carries under its internal name.

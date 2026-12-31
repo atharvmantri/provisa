@@ -801,6 +801,43 @@ async def test_a_clause_of_the_view_still_reads_its_hidden_column(model, clickho
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("body", "rows"),
+    [
+        # ``ssn`` of the one table and ``sec`` of the other stand in the same place of each.
+        (
+            "SELECT e.id FROM s.ev e JOIN s.held h ON h.id = e.id "
+            "WHERE ssn LIKE 'S1%' AND (h.sec).id LIKE 'S1%'",
+            [(1,)],
+        ),
+        (
+            "SELECT e.id FROM s.ev e WHERE EXISTS (SELECT 1 FROM s.held h "
+            "WHERE (h.sec).id LIKE 'S1%' AND ssn LIKE 'S2%')",
+            [(2,)],
+        ),
+        (
+            "SELECT h.id FROM s.held h(id, a, b, ssn2) WHERE EXISTS (SELECT 1 FROM s.held k "
+            "WHERE k.z LIKE 'S1%' AND ssn2 LIKE 'S2%')",
+            [(2,)],
+        ),
+        (
+            "SELECT y.id FROM s.zones y WHERE EXISTS (SELECT 1 FROM s.ev e WHERE e.id = y.id "
+            "AND ssn LIKE 'S1%' AND EXISTS (SELECT 1 FROM s.held h WHERE (h.sec).id LIKE 'S2%' "
+            "AND ssn LIKE 'S1%'))",
+            [(1,)],
+        ),
+    ],
+)
+async def test_two_relations_hidden_columns_are_told_apart(model, clickhouse, body, rows):
+    model(body)
+    assert await _answers(clickhouse) == {
+        "duckdb": rows,
+        "http": rows,
+        "clickhouse": _written(rows),
+    }
+
+
+@pytest.mark.asyncio
 async def test_a_hidden_column_no_clause_names_is_not_read(model):
     model("SELECT e.*, y.kind FROM s.held e JOIN s.zones y ON e.id = y.id")
     for text in await _texts():
