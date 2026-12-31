@@ -230,6 +230,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
   const [formReasonPolicy, setFormReasonPolicy] = useState<TagFieldPolicy>("optional");
   const [formExpiresPolicy, setFormExpiresPolicy] = useState<TagFieldPolicy>("optional");
   const [formParamPolicy, setFormParamPolicy] = useState<TagParamPolicy>("none");
+  const [formSensitive, setFormSensitive] = useState(false);
   const [formRequiresCitation, setFormRequiresCitation] = useState(false);
   const [formRequired, setFormRequired] = useState(false);
   // REQ-2208: the domains whose objects the tag is offered on, as a source's; none = every domain.
@@ -268,6 +269,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
     setFormReasonPolicy("optional");
     setFormExpiresPolicy("optional");
     setFormParamPolicy("none");
+    setFormSensitive(false);
     setFormRequiresCitation(false);
     setFormRequired(false);
     setFormDomains([]);
@@ -315,6 +317,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
     setFormReasonPolicy(tag.reasonPolicy);
     setFormExpiresPolicy(tag.expiresPolicy);
     setFormParamPolicy(tag.paramPolicy);
+    setFormSensitive(tag.sensitive);
     setFormRequiresCitation(tag.requiresCitation);
     setFormRequired(tag.required);
     setFormDomains([...tag.allowedDomains]);
@@ -330,6 +333,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
     setFormReasonPolicy(tag.reasonPolicy);
     setFormExpiresPolicy(tag.expiresPolicy);
     setFormParamPolicy(tag.paramPolicy);
+    setFormSensitive(tag.sensitive);
     setFormRequiresCitation(tag.requiresCitation);
     setFormRequired(tag.required);
     setFormDomains([...tag.allowedDomains]);
@@ -386,6 +390,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
         sectionPage,
       })),
       formDomains,
+      formSensitive,
     );
     if (result.success) {
       notifications.show({ color: "green", message: t("tagsTab.saved", { id }) });
@@ -528,6 +533,14 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
         />
       </FormField>
       <FormChecks>
+        <FormField help={t("tagsTab.sensitiveDesc")} size="medium">
+          <Switch
+            label={t("tagsTab.sensitiveLabel")}
+            checked={formSensitive}
+            onChange={(e) => setFormSensitive(e.currentTarget.checked)}
+            data-testid="tags-sensitive"
+          />
+        </FormField>
         <FormField
           docs="admin/#tags-library-sections-and-objects"
           help={t("tagCitations.requiresCitationDesc")}
@@ -696,6 +709,10 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
               {
                 label: t("tagsTab.paramPolicyLabel"),
                 value: t(`tagsTab.paramPolicy_${tag.paramPolicy}`),
+              },
+              {
+                label: t("tagsTab.sensitiveLabel"),
+                value: tag.sensitive ? t("detailFields.yes") : t("detailFields.no"),
               },
               {
                 label: t("tagCitations.requiresCitationLabel"),

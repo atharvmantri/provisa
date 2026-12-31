@@ -12209,6 +12209,8 @@
   "pt/tagsTab.json::tagsTab.scope_source": "Source",
   "pt/tagsTab.json::tagsTab.scope_table": "Table",
   "pt/tagsTab.json::tagsTab.scope_term": "Glossary term",
+  "pt/tagsTab.json::tagsTab.sensitiveDesc": "A column with this tag is a sensitive column. Changing how it is hidden needs the sensitive_data right. Turning this on or off needs that right in every domain.",
+  "pt/tagsTab.json::tagsTab.sensitiveLabel": "Sensitive data",
   "pt/tagsTab.json::tagsTab.systemTag": "System tag (read only)",
   "pt/tagsTab.json::tagsTab.templateSection": "Template",
   "pt/team.json::teamPage.accessTab": "Access",
