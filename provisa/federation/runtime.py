@@ -481,6 +481,11 @@ class EngineRuntime:  # REQ-825, REQ-840
         engine."""
         return self._backend.keeps_reads
 
+    @property
+    def lends_reads(self) -> bool:
+        """REQ-2404: whether it keeps them on connections the engine lends (:meth:`lends`)."""
+        return self._backend.lends_reads
+
     def kept_line(self) -> Any | None:
         """REQ-2404: what the compiled adapter's line of this engine is made for, when the
         engine's own driver runs the reads it keeps (:meth:`execute_engine_kept`); else None."""

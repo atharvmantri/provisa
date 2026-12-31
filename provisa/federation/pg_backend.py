@@ -103,7 +103,7 @@ class PgBackend(NativeEngineBackend):
         )
         return (*connection, *lent_connection), (*query, *lent_query)
 
-    keeps_reads = True  # REQ-2404: lent_read
+    keeps_reads = lends_reads = True  # REQ-2404: lent_read
 
     def lends(self, state: Any, statement: BoundStatement, *, streamed: bool = False) -> bool:
         """REQ-2404: whether ``statement`` is read on a connection the engine's read pool lends,

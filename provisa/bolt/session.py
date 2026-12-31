@@ -2913,6 +2913,9 @@ async def _execute_cypher(
         # REQ-1897: an opted-in read is looked up in the response cache before it is routed.
         serve_cached=True,
         sdl_joins=False,
+        # REQ-2404: Bolt keeps the reads of an engine that lends its connections. A small table
+        # such a read joins is read there, its rows not put into the statement (REQ-236).
+        keeps_compiled=ran is not None and app_state.federation_engine.lends_reads,
     )
     if ran is not None:
         ran.pulls(plan)

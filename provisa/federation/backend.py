@@ -127,6 +127,8 @@ class EngineBackend:
     #: REQ-2404: whether the compiled adapter keeps the reads of a front it serves on this engine,
     #: run by the engine's own driver (:meth:`keeps`) or on a connection it lends (:meth:`lends`).
     keeps_reads = False
+    #: REQ-2404: whether it keeps them on connections the engine lends (:meth:`lends`).
+    lends_reads = False
     #: REQ-2281 MATCHING: whether the engine computes edit distance (``levenshtein``), which an
     #: entity's fuzzy candidates are scored by. An engine's SQL holds it as a built-in function;
     #: the PostgreSQL engine's only through fuzzystrmatch, proven when it comes up (``PgBackend``).

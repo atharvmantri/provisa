@@ -188,16 +188,11 @@ def test_a_repeat_of_each_statement_is_answered_from_its_kept_plan(server, role,
             asked = graph.turns(values, 4)
             _keep(server, False)
             pythons = [_whole(client, query, v, ordered=ordered) for v in asked]
-            # An engine that has just built its copies settles for a while, and each change of what
-            # it holds ends every kept read.
-            for _ in range(3):
-                _made_kept(server, client, query, **asked[-1])
-                kept = [_whole(client, query, v, ordered=ordered) for v in asked]
-                served = _keep(server, False)
-                if pythons != kept:
-                    wrong.append((name, "differs", pythons, kept))
-                if served == len(asked):
-                    break
+            _made_kept(server, client, query, **asked[-1])
+            kept = [_whole(client, query, v, ordered=ordered) for v in asked]
+            served = _keep(server, False)
+            if pythons != kept:
+                wrong.append((name, "differs", pythons, kept))
             if served != len(asked):
                 wrong.append((name, served, _state(server)["why"]))
     assert not wrong, "\n\n".join(str(w)[:1500] for w in wrong)
@@ -219,6 +214,23 @@ def test_a_kept_read_of_each_kind_of_value_is_the_one_python_gives(server, on, r
             if served != 1:
                 wrong.append((query, served, _state(server)["why"]))
     assert not wrong, "\n\n".join(str(w)[:1500] for w in wrong)
+
+
+@pytest.mark.parametrize("statement", ["fk_count", "aggregate_2hops"])
+def test_a_small_table_is_read_and_its_rows_are_not_put_into_the_statement(server, statement):
+    """REQ-236: the engine's reads of one have its rows held for the next, which is Python's to
+    judge. A read kept here has none held, however often it is asked and by whom."""
+    query, values = graph.STATEMENTS[statement]
+    for role in graph.ROLES:
+        with Client(server, role, (5, 4)) as client:
+            _keep(server, False)
+            for value in graph.turns(values, 4):
+                _whole(client, query, value)
+            time.sleep(1)  # as long as holding five rows takes, and more
+            _made_kept(server, client, query, **values[0])
+            for value in graph.turns(values, 20):
+                _whole(client, query, value)
+            assert _keep(server, False) == 20, (role, _state(server)["why"])
 
 
 def test_the_roles_rules_and_masks_hold(server):
