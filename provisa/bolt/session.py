@@ -162,7 +162,7 @@ class State(Enum):
     DEFUNCT = auto()
 
 
-@dataclass(frozen=True)
+@dataclass
 class _KeptAnswer:
     """An answer the compiled adapter reads and writes as its rows are pulled (REQ-2404)."""
 
@@ -170,6 +170,14 @@ class _KeptAnswer:
     #: Ends the read of it, from another thread.
     stop: "BoltStop"
     facts: kept.Facts
+    #: Whether it is one of those its pool lets wait for their clients (``kept.Facts.may_wait``).
+    waits: bool = False
+
+    def let_go(self) -> None:
+        """It keeps no connection any more: another answer may."""
+        waited, self.waits = self.waits, False
+        if waited:
+            self.facts.half_read.release()
 
 
 @dataclass
@@ -347,6 +355,7 @@ class BoltSession:
         open_read, result.kept = result.kept, None
         if open_read is not None:
             open_read.answer.close()
+            open_read.let_go()
 
     def _end_request(self) -> None:
         self._settle(self._sign_in)
@@ -398,6 +407,7 @@ class BoltSession:
                 request_deadline.cancel_on_deadline(open_read.stop.cancel),
             ):
                 open_read.answer.read_whole()
+        open_read.let_go()
 
     def _select_result(self, meta: dict) -> bool:
         """Make the result a PULL or DISCARD names by its qid the buffered one. -1, or none, is
@@ -1383,7 +1393,11 @@ class BoltSession:
             return False, failure
         facts: kept.Facts = answered.facts
         self._observe_kept(facts, answered.rows, started)
-        signed_in.kept = _KeptAnswer(answered, stop, facts)
+        signed_in.kept = open_read = _KeptAnswer(answered, stop, facts)
+        if answered.rows is None:  # more may come: its client may be long in taking them
+            open_read.waits = facts.may_wait()
+            if not open_read.waits:
+                self._read_whole(open_read, deadline)
         warned = [json.loads(said) for said in answered.warnings]
         self._opened(
             facts.fields, [], deadline, [_notification(w["code"], w["message"]) for w in warned]

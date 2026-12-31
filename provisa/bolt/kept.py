@@ -23,7 +23,12 @@ WHAT EACH RUN GIVES. A parameter is bound to each RUN's value when every place i
 it in is an operand; any other stays in the read's key, and so does a value written in the text.
 
 THE ROW LIMIT. The kept statement asks for one row more than the limit that bounds it: that it came
-says the answer was cut (REQ-1949), and it is given to nobody."""
+says the answer was cut (REQ-1949), and it is given to nobody.
+
+WHILE ITS CLIENT TAKES THE ROWS. An answer whose first rows are not all of it keeps its connection
+until its client has pulled them, so only a large one does, and at most half of its pool's
+connections are kept so (:meth:`Facts.may_wait`). Any other is read whole before its client is told
+that it began, and held as an answer of Python's is."""
 
 # Requirements: REQ-2404, REQ-2194, REQ-1949, REQ-2176, REQ-394
 
@@ -45,6 +50,8 @@ from provisa.core.ir_types import is_ir_type
 from provisa.core.native_types import parse_native_type
 
 if TYPE_CHECKING:
+    import threading
+
     from provisa.api.rest.cypher_plan import CypherTranslation
     from provisa.audit.writer import AuditRecord
     from provisa.bolt.answer import Read
@@ -53,6 +60,9 @@ if TYPE_CHECKING:
     from provisa.core.statement_warnings import ServerWarning
 
 log = logging.getLogger(__name__)
+
+#: The most rows an answer is read whole for, whoever else holds a connection.
+_WHOLE_ROWS = 1024
 
 #: What an answer says of its row limit (compiler/row_limit.py), known once it was read to its end.
 CUT_CODES = frozenset({"statement.rows_cut", "statement.rows_cut_unchecked"})
@@ -86,6 +96,15 @@ class Facts:
     engine: str
     sources: list[str] | None
     source_id: str | None
+    #: The answers that keep a connection of its pool (``PostgreSQLDriver.half_read``).
+    half_read: threading.BoundedSemaphore
+
+    def may_wait(self) -> bool:
+        """Whether an answer with rows left keeps its connection while its client takes them. One
+        that does releases ``half_read`` once it has ended."""
+        if self.row_limit is not None and self.row_limit.limit <= _WHOLE_ROWS:
+            return False
+        return self.half_read.acquire(blocking=False)
 
 
 def adapter() -> compiled.Adapter | None:
@@ -270,9 +289,9 @@ async def _kept(
     if _may_hold_a_document(plan, translation, holds, oids, state):
         raise kept_reads.Pythons("its JSON may hold a document, whose form its value decides")
     if plan.route == Route.ENGINE:
-        source_id, pool = "", state.federation_engine.lent_pool().pool_name
+        source_id, driver = "", state.federation_engine.lent_pool()
     else:
-        source_id, pool = plan.source_id, plan.handles(state).get(plan.source_id).pool_name
+        source_id, driver = plan.source_id, plan.handles(state).get(plan.source_id)
     record = owed.whole
     return {
         "bound": sorted({name for name, _kind in names.values()}),
@@ -289,6 +308,7 @@ async def _kept(
             engine=plan.dialect,
             sources=sorted(plan.sources) if plan.sources else None,
             source_id=plan.source_id,
+            half_read=driver.half_read,
         ),
         "limit": limit,
         "constants": constants,
@@ -298,7 +318,7 @@ async def _kept(
         "session": (graph_session_cache.of(state.tenant_db).empty, state.tenant_db.search_path),
         "tables": tables_read(plan),
         "source_id": source_id,
-        "pool": pool,
+        "pool": driver.pool_name,
         # A role whose own time limit is the tighter is answered by the buffered terminal, and is
         # not kept (answer._reads_batches): the request's own deadline bounds every one that is.
         "role_limit_ms": None,

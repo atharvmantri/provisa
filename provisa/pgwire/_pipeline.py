@@ -179,8 +179,9 @@ class _Plan:
     # (``direct_engine_kind``, :func:`_engine_product`): its JSON forms can be its own
     # (``json_member.PRODUCT_FORMS``). None where the dialect is one product's.
     product: str | None = None
-    # REQ-913: the governed statement ``sql`` was written from, on a DIRECT plan: what the
-    # terminal's own checks read (refuse_client_settings, refuse_server_reads), never ``sql``.
+    # REQ-913: the governed statement ``sql`` was written from: what a DIRECT read's terminal
+    # checks (refuse_client_settings, refuse_server_reads), never ``sql``, and what a kept read of
+    # either route finds the session's values in (REQ-2404, http_sql._session_values).
     governed_tree: Any = field(default=None, repr=False)
     # the engine-specific: catalog-qualified postgres SQL (pre-transpile, for NF args extraction)
     exec_sql: str | None = field(default=None)
@@ -5887,6 +5888,7 @@ async def route_governed(
             approval_asked=approval_asked,
             stages=_stages,
             sql=governed_semantic,
+            governed_tree=governed.tree,
             result_shape=_kept_result_shape(
                 governed.memo, governed.tree, gov_ctx.table_map, ctx, state
             ),
@@ -10550,6 +10552,7 @@ async def _route_compiled(
             approval_asked=approval_asked,
             stages=_stages,
             sql=governed_sql,
+            governed_tree=governed_tree,
             result_shape=_kept_result_shape(memo, governed_tree, gov_ctx.table_map, ctx, state),
             source_id=None,
             dialect=state.federation_engine.dialect,

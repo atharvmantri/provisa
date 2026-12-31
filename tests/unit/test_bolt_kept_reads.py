@@ -19,17 +19,21 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from typing import Any
+from unittest import mock
 
 import psycopg
 import pytest
 
 from provisa.bolt import messages as msg
-from provisa.bolt.kept import _is_document
+from provisa.bolt.kept import Facts, _is_document
 from provisa.bolt.packstream import unpack
+from provisa.bolt.session import BoltSession, _KeptAnswer
 from provisa.compiler.introspect import ColumnMetadata
+from provisa.compiler.row_limit import RowLimit
 from tests import bolt_graph as graph
 from tests.integration.worker_boot_harness import WorkerBoot, _config
 from tests.unit.test_bolt_answer import _PACKED, _SETUP, Client, _table
@@ -78,7 +82,15 @@ def on(request) -> str:
 
 
 @contextlib.contextmanager
-def _serving(postgres: Any, on: str, database: str, **more: Any) -> Iterator[WorkerBoot]:
+def _serving(
+    postgres: Any,
+    on: str,
+    database: str,
+    *,
+    rules: tuple[dict[str, str], ...] = (),
+    seen_by: Collection[str] = (),
+    **more: Any,
+) -> Iterator[WorkerBoot]:
     env = {"PROVISA_ENGINE": "duckdb"}
     if on == "engine":
         env = {
@@ -95,6 +107,9 @@ def _serving(postgres: Any, on: str, database: str, **more: Any) -> Iterator[Wor
         _table("fares-pg", "spans", {"id": "integer", "ends": "double[]"}),
         _table("fares-pg", "vast", {"id": "integer", "held": "decimal(25,0)"}),
     ]
+    for table in tables:
+        for column in table["columns"]:
+            column["visible_to"] = [*column["visible_to"], *seen_by]
     if on == "engine":
         tables = [{**table, "replicate": 0, "cache_ttl": 3600} for table in tables]
     with _launched(
@@ -115,6 +130,7 @@ def _serving(postgres: Any, on: str, database: str, **more: Any) -> Iterator[Wor
                 "role_id": "masked",
                 "filter": "id <> 3",
             },
+            *rules,
         ],
         # One connection: a read that kept it would leave the next without.
         sources=[
@@ -351,6 +367,67 @@ def test_an_answer_half_read_gives_its_connection_back_and_records_what_was_give
             "AND state <> 'idle' AND query LIKE '%many%' AND pid <> pg_backend_pid()"
         ).fetchone()
     assert running == 0
+
+
+_NODES = "MATCH (m:Many) RETURN m ORDER BY m.id"
+
+
+@pytest.mark.parametrize("pull", [None, 10], ids=["none pulled", "ten pulled"])
+@pytest.mark.parametrize(
+    ("role", "query"),
+    [("analyst", _NODES), ("org_admin", _NODES), ("org_admin", _MANY)],
+    ids=["within the row limit", "nodes with no limit", "rows with no limit"],
+)
+def test_half_read_answers_leave_the_next_read_a_connection(server, role, query, pull):
+    """As many clients as the engine's pool has connections, and ten times the source's, have not
+    pulled all of theirs. A second round finds what the first gave back."""
+    for _ in range(2):
+        with contextlib.ExitStack() as stack:
+            clients = [stack.enter_context(Client(server, role, (5, 4))) for _ in range(10)]
+            for client in clients:
+                _made_kept(server, client, query)
+            other = stack.enter_context(Client(server, "analyst", (5, 4)))
+            _made_kept(server, other, _ONE, id=1)
+            for client in clients:
+                assert client.said(msg.RUN, query, {}, {})[-1][1] == msg.SUCCESS
+                if pull is not None:
+                    assert len(client.said(msg.PULL, {"n": pull})) == pull + 1
+            began = time.monotonic()
+            _, records, _ = _whole(other, _ONE, {"id": 9})
+            assert time.monotonic() - began < 5
+            assert [unpack(r[2:])[0] for r in records] == [9]
+            for client in clients:
+                rest = client.said(msg.PULL, {"n": -1})
+                assert rest[-1][1] == msg.SUCCESS
+                whole = 100 if role == "analyst" else 2500
+                assert len(rest) - 1 == whole - (pull or 0)
+            assert _keep(server, False) == 11
+
+
+def _open_read(half_read: threading.BoundedSemaphore, limit: int | None) -> _KeptAnswer:
+    bound = None if limit is None else RowLimit(limit, "role")
+    facts = Facts([], bound, "direct", "postgres", None, None, half_read)
+    return _KeptAnswer(mock.Mock(), mock.Mock(), facts, waits=facts.may_wait())
+
+
+def test_only_part_of_a_pool_waits_for_clients_and_only_with_large_answers():
+    half_read = threading.BoundedSemaphore(1)
+    assert not _open_read(half_read, 1024).waits
+    first = _open_read(half_read, 1025)
+    assert first.waits
+    assert not _open_read(half_read, None).waits
+    first.let_go()
+    first.let_go()  # once: a second would raise
+    assert _open_read(half_read, None).waits
+    assert not _open_read(threading.BoundedSemaphore(0), None).waits
+
+
+def test_an_answer_that_ends_lets_another_wait():
+    half_read = threading.BoundedSemaphore(1)
+    result = mock.Mock(owed=None, kept=_open_read(half_read, None))
+    BoltSession._settle(result)
+    assert result.kept is None
+    assert _open_read(half_read, None).waits
 
 
 @pytest.mark.parametrize(
@@ -757,3 +834,65 @@ def test_what_a_graph_session_holds_is_python_to_read(secured):
         _, records, _ = _whole(client, "MATCH (n:Note) RETURN n.text AS text", {})
         assert [unpack(r[2:]) for r in records] == [["mine"]]
         assert _keep(secured, False) == 0
+
+
+# -- rules on the caller's own values -------------------------------------------------------------
+
+
+def test_people_of_one_role_each_read_their_own_rows(postgres, on):
+    """A row rule that compares a column with who asks, or with an attribute of theirs: one kept
+    read, given each caller's value."""
+    names = ["owner", "holder"]
+    query = "MATCH (m:Many) WHERE m.id <= 6 RETURN m.id AS id ORDER BY id"
+    with _serving(
+        postgres,
+        on,
+        f"provisa_bolt_own_{on}",
+        auth={**_AUTH, "default_role": "analyst"},
+        roles=[
+            {
+                "id": name,
+                "description": "Test role.",
+                "capabilities": ["query_development"],
+                "domain_access": ["*"],
+            }
+            for name in ("masked", *names)
+        ],
+        rules=(
+            {
+                "description": "Test rule.",
+                "table_id": "many",
+                "role_id": "owner",
+                "filter": "label = current_setting('provisa.user_id')",
+            },
+            {
+                "description": "Test rule.",
+                "table_id": "many",
+                "role_id": "holder",
+                "filter": "id = CAST(current_setting('provisa.badge') AS INTEGER)",
+            },
+        ),
+        seen_by=names,
+    ) as boot:
+        people = {
+            "row 2": ("owner", [2]),
+            "row 5": ("owner", [5]),
+            "carol": ("holder", [3]),
+            "dave": ("holder", [4]),
+        }
+        _write(
+            boot,
+            "INSERT INTO user_attributes (user_id, name, value) "
+            "VALUES ('carol', 'badge', '3'), ('dave', 'badge', '4')",
+        )
+        for name, (role, _) in people.items():
+            _signed_in(boot, name, role)
+        with contextlib.ExitStack() as stack:
+            clients = {n: stack.enter_context(_SignedIn(boot, n, (5, 4))) for n in people}
+            for client in clients.values():
+                _made_kept(boot, client, query)
+            for _ in range(3):
+                for name, client in clients.items():
+                    ran, records, _ = _whole(client, query, {})
+                    assert [unpack(r[2:])[0] for r in records] == people[name][1], name
+            assert _keep(boot, False) == 3 * len(people)
