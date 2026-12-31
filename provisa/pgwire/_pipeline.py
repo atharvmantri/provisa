@@ -8373,6 +8373,7 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
         deliv = cast(Delivery, plan.auto_deliver)
         threshold = deliv.config.threshold
         statement = engine_statement(plan, engine)
+        handed_failure.raise_for_read()  # REQ-2404
 
         def _drain() -> tuple[list[str], list[str] | None, list[tuple], bool]:
             stream = engine.execute_engine_sync(
@@ -8419,6 +8420,7 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
         plan.read_live()  # the source itself answers: a live read, whatever is replicated
     if plan.route == Route.ENGINE:
         assert plan.physical_sql is not None
+        handed_failure.raise_for_read()  # REQ-2404
         # ENGINE terminal (REQ-825): hand the federated SQL to the bound engine.
         result = await engine.execute_engine(
             engine_statement(plan, engine),

@@ -249,6 +249,23 @@ def _launched(
                     {"id": "integer", "note": "varchar", "zone_id": "integer"},
                     copied=False,
                 ),
+                {
+                    "source_id": "__derived__",
+                    "domain_id": "sales",
+                    "schema": "sales",
+                    "table": "slowed",
+                    "enable_aggregates": True,
+                    "view_sql": 'SELECT "t"."id", "t"."note", "z"."name" FROM "sales"."live_slow" '
+                    '"t" JOIN "sales"."zones" "z" ON "t"."zone_id" = "z"."id"',
+                    "columns": [
+                        {"name": column, "data_type": data_type, "visible_to": _ROLES}
+                        for column, data_type in (
+                            ("id", "integer"),
+                            ("note", "varchar"),
+                            ("name", "varchar"),
+                        )
+                    ],
+                },
             ],
             "relationships": [
                 _zone_of("trips", "zones"),
@@ -761,8 +778,7 @@ _COUNTED: dict[str, tuple[Any, str, str]] = {
     "GraphQL aggregate": (
         graphql._ask,
         "/data/graphql",
-        '{ live_slow_aggregate(where: {zone: {name: {_eq: "north"}}}) '
-        "{ aggregate { count max { note } } } }",
+        "{ s__slowedAggregate { aggregate { count max { note } } } }",
     ),
 }
 
@@ -1115,6 +1131,7 @@ def test_a_table_dropped_ends_its_kept_reads(on, postgres):
             conn.execute(statement)
     assert b"NORTH" in _as_python(on, (sql, None)).body
     _stays_kept(on.boot, sql)
+    _admin(on.boot, 'mutation { deleteRelationship(id: "trips-leaving") { success message } }')
     _admin(
         on.boot,
         f"mutation {{ deleteTable(id: {_registered(on.boot, 'leaving')}) {{ success message }} }}",

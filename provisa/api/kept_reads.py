@@ -263,6 +263,7 @@ def check_route(
     from provisa.executor.drivers.postgresql import PostgreSQLDriver
     from provisa.pgwire._pipeline import wakes_engine
     from provisa.transpiler.router import CODE_SOURCES
+    from provisa.transpiler.server_functions import acts_on_its_server
 
     if plan.cache_opt_in:
         raise Pythons("its answer is kept by the response cache, which had none")
@@ -273,6 +274,9 @@ def check_route(
             raise Pythons("the engine is woken for each read")  # REQ-1448
         if any(state.source_types.get(s) in CODE_SOURCES for s in plan.sources or ()):
             raise Pythons("a code source's sidecar is started again for a read")  # REQ-2267
+        if acts_on_its_server(plan.physical_tree):
+            # What it leaves on its session would be there for another request's read.
+            raise Pythons("it calls a function that acts on the engine's server")
         # Only a read the engine lends a connection (EngineRuntime.lends) says how its columns
         # are encoded from libpq: libpq_columns.
         if (
