@@ -36,6 +36,7 @@ from provisa.compiler.cte_utils import (
     folded_identifier,
     is_a_group,
     names_a_cte_in_scope,
+    relation_name,
     relation_named,
     relations_starred,
 )
@@ -242,7 +243,11 @@ def _qualified(select: exp.Select, item: exp.Expr) -> list[exp.Expr]:
     statement says them: a star of it each column; any other item as it is."""
     if not (isinstance(item, exp.Column) and isinstance(item.this, exp.Star)):
         return [item]
-    names = _starred(select, item, frozenset())
+    # Of the relations of its own FROM: ClickHouse shows a SELECT one a SEMI or ANTI join joins.
+    source = select.args.get("from_")
+    relations = [part.this for part in (source, *(select.args.get("joins") or [])) if part]
+    named = [r for r in relations if relation_name(r) == folded_identifier(item.args["table"])]
+    names = _names(named[0]) if len(named) == 1 and not any(item.this.args.values()) else None
     if names is None:
         return [item]
     columns: list[exp.Expr] = []

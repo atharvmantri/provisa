@@ -1608,10 +1608,8 @@ def stored_beside(
         view_table_ids,
     )
 
-    # A view it reads was built under its body's own names, its published ones applied only where
-    # the administrator has a rule on it: a column of it is found where both name the one column.
+    # A view it reads was read as a table is, by the names its columns are published by.
     view_ids = set(view_table_ids(gov.table_map, views).values())
-    of_view = table_id in view_ids
     given = stored_view_names(gov, table_id)
     column = rule_column(gov, table_id, column)
     rows_of = [a for a, tid in rule_inputs(definition, gov.table_map) if tid == table_id]
@@ -1639,8 +1637,6 @@ def stored_beside(
     if len(relations) == 1 and isinstance(select.expressions[0], exp.Star):
         if len(select.expressions) != 1:
             return None
-        if of_view:
-            return column if given.get(column, column) == column else None
         return next((said for said, c in given.items() if c == column), None)
     starred: set[str] | None = set()  # the names a star gives another column by; None: not told
     stars = [item for item in select.expressions if item.is_star]
@@ -1668,7 +1664,6 @@ def stored_beside(
             isinstance(held, exp.Column)
             and (held.table == rows_of[0] or (not held.table and len(relations) == 1))
             and stored_view_column(gov, table_id, held) == column
-            and (not of_view or _said(held) == column)
         ):
             found.append(_said(item))
     if starred is None:

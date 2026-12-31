@@ -58,8 +58,8 @@ def engine():
         "CREATE TABLE __derived__.sales.legacy AS " + _SQL.format(customers="pg.sales.customers")
     )
     # Where its build keeps them, for a statement that is routed.
-    con.execute("CREATE SCHEMA mv")
-    con.execute("CREATE TABLE mv.mv_legacy AS SELECT * FROM __derived__.sales.legacy")
+    con.execute("CREATE SCHEMA pg.mv")
+    con.execute("CREATE TABLE pg.mv.mv_legacy AS SELECT * FROM __derived__.sales.legacy")
     yield con
     con.close()
 
