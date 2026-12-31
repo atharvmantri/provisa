@@ -1649,10 +1649,17 @@ def _of_the_statement(fields: Mapping[str, str | None]) -> bool:
 
 
 def _of_a_value_written_in(sqlstate: str, names: _Names) -> bool:
-    """Whether an error placed in a role's statement may be of a row's value: one of a value (class
-    22), of a statement not known here. A driver that writes the values it is given into the text
-    it sends (psycopg2) has each of them placed there, as a constant of the statement is."""
-    return names.of_a_role and names.statement is None and sqlstate[:2] == "22"
+    """Whether an error placed in a statement may be of a row's value: one of a value (class 22),
+    of a statement a table's rows are written in, or of a role's that is not known here. A driver
+    that writes the values it is given into the text it sends (psycopg2) has each of them placed
+    there, as a constant of the statement is."""
+    from provisa.cache.values_cte import holds_rows
+
+    if sqlstate[:2] != "22":
+        return False
+    if names.statement is None:
+        return names.of_a_role
+    return holds_rows(names.statement.text)
 
 
 def _postgres_said(fields: Mapping[str, str | None], names: _Names) -> str:

@@ -195,6 +195,16 @@ def _no_literal(value: Any, engine_dialect: str) -> bool:  # noqa: ANN401 — an
     )
 
 
+#: The alias of the VALUES a table's rows are written in.
+_ROWS = "_values"
+
+
+def holds_rows(sql: str) -> bool:
+    """Whether a table's rows may be written in ``sql`` as constants (:func:`_values_cte`). A
+    statement that has a name like the rows' own is taken for one."""
+    return _ROWS in sql
+
+
 def _inlined_type(ir_type: str) -> str:
     """The type a column registered ``ir_type`` has where its rows are inlined: its own, or double
     for a numeric that declares no size (REQ-826)."""
@@ -322,7 +332,7 @@ def _values_cte(cte_name: str, entry: HotRows) -> Any:  # noqa: ANN401 — a sql
             # Named here too: a dialect with no VALUES relation (MySQL, MariaDB) writes the rows as
             # SELECTs, whose columns are otherwise named by their first values, and two may be alike.
             alias=exp.TableAlias(
-                this=exp.to_identifier("_values"), columns=[c.copy() for c in columns]
+                this=exp.to_identifier(_ROWS), columns=[c.copy() for c in columns]
             ),
         )
         # The form the engines have been given: rows read from a derived VALUES table.

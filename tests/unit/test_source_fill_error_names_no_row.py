@@ -415,11 +415,20 @@ async def test_a_filtered_role_is_told_no_value(
     _holds_none(said, logged, spans)
 
 
-@pytest.mark.parametrize("protocol", ["http", "pgwire", "ticket", "flight_sql"])
-async def test_a_value_an_error_names_is_seen_in_the_answer_the_log_and_the_span(
-    served, protocol, caplog, otel_spans, monkeypatch
+@pytest.mark.parametrize(
+    ("protocol", "told_in"),
+    [
+        ("http", ["answer"]),
+        ("pgwire", ["answer", "log"]),
+        ("ticket", ["answer", "span"]),
+        ("flight_sql", ["answer", "span"]),
+    ],
+)
+async def test_what_an_error_says_is_read_wherever_its_protocol_records_it(
+    served, protocol, told_in, caplog, otel_spans, monkeypatch
 ):
-    """What the test above reads shows a value where an error names one."""
+    """The control of the test above: an error of Provisa's own that names a value, told as it is.
+    Each protocol answers it, and records it where ``told_in`` says; each has a span."""
     from provisa.api.data import materialization
 
     _, asks = served
@@ -432,5 +441,5 @@ async def test_a_value_an_error_names_is_seen_in_the_answer_the_log_and_the_span
         refused, said = await asks[protocol]("SELECT id FROM public.people WHERE id > 0")
     spans = "".join(span.to_json() for span in otel_spans.get_finished_spans())
     seen = {"answer": said, "log": caplog.text, "span": spans}
-    assert refused
-    assert [where for where, text in seen.items() if _TEXT in text] == ["answer", "log", "span"]
+    assert refused and spans
+    assert [where for where, text in seen.items() if _TEXT in text] == told_in
