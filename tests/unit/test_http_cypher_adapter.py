@@ -457,7 +457,7 @@ def test_a_request_that_sends_params_is_refused_by_name(server, path, sent):  # 
 
 
 def test_the_python_client_passes_a_querys_parameters_over_http(server):  # issue 464
-    client = ProvisaClient(server.base_url, role="analyst")
+    client = ProvisaClient(f"http://127.0.0.1:{server.ports['http']}", role="analyst")
     assert client.query(_BY_ID, {"id": 2})["rows"] == [{"id": 2}]
     assert client.query_df(_BY_ID, {"id": 2}).to_dict("records") == [{"id": 2}]
     assert asyncio.run(client.aquery(_BY_ID, {"id": 2}))["rows"] == [{"id": 2}]
