@@ -24,9 +24,12 @@ from sqlalchemy import delete, insert, select, update
 
 from provisa.api import _entity_tables
 from provisa.api.admin.db_queries import fetch_tables
+from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import glossary_term_refs, roles, table_columns
 from provisa.entities import served, views
-from provisa.entities.served import HUB, LINKS, PAIRS
+from provisa.entities.governance import without_masked_pairs
+from provisa.entities.served import HUB, LINKS, PAIRS, VIEW_SCHEMA
+from provisa.security.masking import MaskingRule, MaskType
 from provisa.security.rights import compute_meta_row_scope
 from tests.unit.test_entities_store import _conn
 from tests.unit.test_entities_views import _billing_grounding, _party
@@ -301,6 +304,58 @@ async def test_the_key_map_is_served_to_the_readers_of_both_domains_only(control
         assert await views.sync(conn) is True
         row = await _pair_row(conn)
         assert row is not None and "both" not in _readers(row)
+
+
+def _served(readers: list[str]) -> list[dict]:
+    """The two link tables and their key map, as a build holds them."""
+
+    def row(table_id: int, view: served.ServedTable) -> dict:
+        return {
+            "id": table_id,
+            "source_id": DERIVED_SOURCE_ID,
+            "schema_name": VIEW_SCHEMA,
+            "table_name": view.table_name,
+            "alias": view.alias,
+            "domain_id": view.domain_id,
+            "columns": [{"column_name": "c", "visible_to": list(readers)}],
+        }
+
+    return [
+        row(201, served.link_table("crm")),
+        row(202, served.link_table("billing")),
+        row(301, served.pair_table("billing", "crm")),
+    ]
+
+
+def _masked(*readers: tuple[int, str]) -> dict:
+    rule = MaskingRule(mask_type=MaskType.constant, value="*masked*")
+    return {key: {"raw_value": (rule, "varchar")} for key in readers}
+
+
+def _left(tables: list[dict]) -> dict[int, list[str]]:
+    return {t["id"]: t["columns"][0]["visible_to"] for t in tables}
+
+
+def test_a_reader_masked_the_values_it_joins_by_is_not_served_the_key_map():
+    """Two masked values read alike: the map would relate records that are not one."""
+    readers = ["both", "masked", "a+b", "a+masked"]
+    tables = _served(readers)
+    without_masked_pairs(tables, _masked((201, "masked")), {})
+    # Its link tables are read as before.
+    assert _left(tables) == {201: readers, 202: readers, 301: ["both", "a+b"]}
+
+
+def test_a_set_of_roles_one_of_which_is_masked_is_not_served_the_key_map():
+    tables = _served(["both", "open", "set of one masked", "set of none"])
+    members = {"set of one masked": ("both", "masked"), "set of none": ("both", "open")}
+    without_masked_pairs(tables, _masked((202, "masked")), members)
+    assert _left(tables)[301] == ["both", "open", "set of none"]
+
+
+def test_a_key_map_whose_link_table_is_withdrawn_has_no_reader():
+    tables = [t for t in _served(["both"]) if t["id"] != 202]
+    without_masked_pairs(tables, {}, {})
+    assert _left(tables) == {201: ["both"], 301: []}
 
 
 @pytest.mark.asyncio

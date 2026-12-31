@@ -118,13 +118,13 @@ def _model() -> dict:
             {
                 "description": "Reads the crm domain and the Entities domain.",
                 "id": "crm_reader",
-                "capabilities": [*_READS, "glossary_read"],
+                "capabilities": [*_READS, "glossary_read", "catalog_read"],
                 "domain_access": ["crm", "entities"],
             },
             {
                 "description": "Reads the billing domain.",
                 "id": "billing_reader",
-                "capabilities": _READS,
+                "capabilities": [*_READS, "catalog_read"],
                 "domain_access": ["billing"],
             },
             {
@@ -596,10 +596,11 @@ def test_a_masked_key_relates_no_two_parties_across_the_domains(party):
     def reached(user: str, role: str) -> dict[int, list[int]]:
         accounts, _ = _root(party, user, role, "accounts")
         read = _graphql(party, user, role, "{ %s { id partyCustomers { id } } }" % accounts)
-        return {a["id"]: sorted(c["id"] for c in a["partyCustomers"]) for a in read[accounts]}
+        return {
+            a["id"]: sorted(c["id"] for c in a.get("partyCustomers") or []) for a in read[accounts]
+        }
 
     # Account 10's own link is excluded by now (test_an_excluded_link_...).
     assert reached("jo", "joiner") == {10: [], 20: [2]}
-    masked = reached("mo", "masked")
-    assert masked[10] == []
-    assert masked[20] in ([2], []), masked
+    # The key map is by values this role is masked, so it is served none: left out, with no error.
+    assert reached("mo", "masked") == {10: [], 20: []}
