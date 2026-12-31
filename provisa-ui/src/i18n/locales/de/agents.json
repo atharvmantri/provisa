@@ -301,7 +301,7 @@
     "settingsHelp": "Werte, die die Arbeitsweise des Agenten ändern, ohne ihn zu bearbeiten, etwa wie ausführlich er antwortet. Jeder behält seinen Standardwert, bis er geändert wird.",
     "setterHelp": "Stellt jede Person den Wert selbst ein, gilt ihre Wahl nur für sie, und ein Programm kann ihn beim Aufruf des Agenten übergeben. Andernfalls gilt der hier angegebene Standardwert für alle.",
     "viewsHelp": "Ergebnisse zeigt, was der Agent aktuell hält, und Chat zeigt die ganze Unterhaltung. Automatisch bietet beides an, wenn der Agent Ergebnisse hat oder seine Seite Daten zeigt, sonst nur Chat.",
-    "stepHelp": "Eine Sache, die der Agent tut, um zu antworten. Ein neuer Agent hat einen einzigen Schritt, in dem das KI-Modell die ganze Arbeit mit den Anweisungen, Werkzeugen und Einstellungen des Agenten erledigt. Hier können Sie Anbieter und Modell dieses Schritts wählen; in diesem Formular lassen sich keine Schritte hinzufügen, verschieben oder entfernen.",
+    "stepHelp": "Etwas, das der Agent tut, um zu antworten. Schritte laufen der Reihe nach, und jeder kann die Zeilen der Schritte davor verwenden. Ein neuer Agent hat einen einzigen Schritt, in dem das KI-Modell die ganze Arbeit macht. Um die Schritte selbst festzulegen, entfernen Sie diesen und fügen Abfragen, Befehle und Texte hinzu. Vorerst muss ein Schritt, den das Modell ausführt, der einzige sein.",
     "stepProviderHelp": "Der KI-Dienst, der diesen Schritt ausführt. Wählen Sie einen, wenn dieser Agent ein anderes Modell braucht als der Rest Ihrer Organisation.",
     "stepModelHelp": "Der Name des Modells, wie ihn der Anbieter schreibt. Listet der Anbieter seine Modelle nicht auf, geben Sie den Namen ein.",
     "imageFromHelp": "Provisa kann ein Balkendiagramm aus einem Ergebnis des Agenten zeichnen, das Zeilen enthält, oder ein Befehl, den der Agent aufrufen darf, liefert das Bild.",
@@ -316,6 +316,21 @@
     "parameter_basisHelp": "Zeigt, worauf jede Schätzung beruht, sofern der Agent es angibt.",
     "parameter_targetHelp": "Was die Schaltfläche verwendet: die Frage, die sie sendet, den Namen des Befehls, den sie ausführt, oder die Adresse der Seite in Provisa, die sie öffnet.",
     "liveWaiting": "Geben Sie dem Agenten einen Namen, eine Domäne und mindestens eine Rolle, um hier seine Seite zu sehen.",
-    "mcpAddress": "MCP-Adresse"
+    "mcpAddress": "MCP-Adresse",
+    "addStep": "Schritt hinzufügen",
+    "stepNameHint": "Spätere Schritte übernehmen Werte aus ihm unter diesem Namen.",
+    "stepSqlHint": "Sie liest nur. Schreiben Sie $1, $2…, wo ein Wert eingesetzt wird.",
+    "stepCommandHint": "Einer der Befehle, die der Agent aufrufen darf.",
+    "stepTextHelp": "Schreiben Sie {{asked}} für einen Wert, der mit der Frage abgefragt wird. Schreiben Sie {{figure}} für die Spalte total in der ersten Zeile des Ergebnisses sales.",
+    "stepGivesHelp": "Das Ergebnis des Agenten, das dieser Schritt liefert. Lassen Sie es bei einer Abfrage oder einem Befehl leer, deren Zeilen nur ein späterer Schritt verwendet.",
+    "givenTyped": "Eingegeben",
+    "givenFromAsk": "Mit der Frage abgefragt",
+    "givenFromStep": "Ein vorheriger Schritt",
+    "givenMissing": "Nicht mehr verfügbar",
+    "givenNone": "Nichts",
+    "givenValue": "Wert",
+    "givenRow": "Zeile",
+    "givenHelp": "Geben Sie einen Wert ein, oder übernehmen Sie ihn aus dem Abgefragten, aus einer Einstellung oder aus den Zeilen eines vorherigen Schritts.",
+    "argumentUnknown": "Der Befehl nimmt dieses Argument nicht an."
   }
 }
