@@ -1155,7 +1155,6 @@ async def _save_tag(
         reason_policy=input.reason_policy,
         expires_policy=input.expires_policy,
         param_policy=input.param_policy,
-        sensitive=input.sensitive,
         requires_citation=input.requires_citation,  # REQ-2208
         required=input.required,  # REQ-2208 (THE TAGS REPORT)
     )
@@ -1186,7 +1185,8 @@ async def _save_tag(
                 params={"tag": input.id},
             )
         was_sensitive = bool(existing is not None and existing["sensitive"])
-        if input.sensitive != was_sensitive:
+        model.sensitive = was_sensitive if input.sensitive is None else input.sensitive
+        if model.sensitive != was_sensitive:
             # REQ-1943: setting or clearing the Sensitive data option reveals or hides every
             # column carrying the tag -- in every domain, so the right must reach them all
             # (REQ-1944).
