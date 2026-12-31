@@ -13,7 +13,11 @@ several hops reads each hop's table once (REQ-345). The relationship guard judge
 before that comparison is written: the comparison is written for the translator's own condition
 alone, and one a client writes is refused as before (REQ-603).
 
-Statements go through the compiled pipeline's own stage and are run on PostgreSQL."""
+The comparison holds equalities alone: a join may read the real value of a key the role reads
+masked or is not served, and only in an equality.
+
+Statements go through the compiled pipeline's own stage and are run on PostgreSQL, and those over a
+masked or hidden key on DuckDB too."""
 
 # Requirements: REQ-345, REQ-603, REQ-039
 
@@ -28,15 +32,21 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
+from provisa.compiler.context import build_context
+from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.params import entry_statement
-from provisa.compiler.rls import RLSContext, as_rule
+from provisa.compiler.rls import HIDDEN, PLAIN, MemberReads, RLSContext, as_rule
 from provisa.compiler.row_pairs import compared_directly, held_apart
+from provisa.compiler.schema_gen import SchemaInput
+from provisa.compiler.sql_types import CompilationContext
 from provisa.compiler.sql_validator import GovernanceRefused
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
 from provisa.pgwire.governed_plan import ModelView
+from provisa.security.masking import MaskingRule, MaskType
+from provisa.transpiler.transpile import transpile
 from tests.governed_pg import governed_database
 from tests.role_state import RoleState
 from tests.unit.test_cypher_hops_of_one_type import (
@@ -68,22 +78,22 @@ def _org(bind_org):
 
 
 @pytest.fixture
-def governed(monkeypatch):
+def governed_in(monkeypatch):
     """The statement ``tree`` governed by the compiled stage, for a role held to the registered
-    relationships of the model of ``columns``."""
+    relationships of ``context``, a model of ``tables``."""
     import provisa.api.app as app_mod
     from provisa.pgwire import _pipeline
 
-    async def _govern(tree, columns, *, rules=None, views=None):
+    async def _govern_in(tree, context, tables, *, rls, masks, views):
         state = RoleState(
             admin_db=None,
-            contexts={"admin": model_context(columns)},
-            rls_contexts={"admin": RLSContext(rules=rules) if rules else RLSContext.empty()},
+            contexts={"admin": context},
+            rls_contexts={"admin": rls},
             roles={
                 "admin": {"id": "admin", "capabilities": ["full_results"], "domain_access": ["*"]}
             },
-            masking_rules={},
-            tables=TABLES,
+            masking_rules=masks,
+            tables=tables,
             source_types={"pg": "postgresql"},
             source_dialects={"pg": "postgres"},
             source_catalogs={"pg": "pg"},
@@ -106,13 +116,28 @@ def governed(monkeypatch):
             statement, ModelView(state, "admin", statement.text), {}, sdl_joins=False
         )
 
+    return _govern_in
+
+
+@pytest.fixture
+def governed(governed_in):
+    """The statement ``tree`` governed so over the model of ``columns``."""
+
+    async def _govern(tree, columns, *, rules=None, views=None):
+        rls = RLSContext(rules=rules) if rules else RLSContext.empty()
+        return await governed_in(
+            tree, model_context(columns), TABLES, rls=rls, masks={}, views=views
+        )
+
     return _govern
 
 
 def _translated(columns: tuple[str, ...], query: str) -> exp.Expr:
-    label_map = CypherLabelMap.from_schema(
-        model_context(columns), domain_access=["*"], all_tables=TABLES
-    )
+    return _translated_in(model_context(columns), TABLES, query)
+
+
+def _translated_in(context: CompilationContext, tables: list[dict], query: str) -> exp.Expr:
+    label_map = CypherLabelMap.from_schema(context, domain_access=["*"], all_tables=tables)
     sql, _, graph_vars = cypher_to_sql(parse_cypher(query), label_map, {})
     return apply_graph_rewrites(sql, graph_vars, label_map)
 
@@ -121,12 +146,21 @@ def _reads(tree: exp.Expr) -> Counter:
     return Counter(t.name for t in tree.find_all(exp.Table))
 
 
-def _answered(pg, ran) -> list[tuple]:
-    """What ``ran`` reads of the rows: its source is one database, which names no catalog."""
+def _in_one_database(ran) -> str:
+    """``ran``'s statement where its source is one database, which names no catalog."""
     tree = ran.governed_tree.copy()
     for table in tree.find_all(exp.Table):
         table.set("catalog", None)
-    return pg.answer(tree.sql(dialect="postgres"), _HELD)
+    return tree.sql(dialect="postgres")
+
+
+def _answered(pg, ran) -> list[tuple]:
+    """What ``ran`` reads of the rows."""
+    return pg.answer(_in_one_database(ran), _HELD)
+
+
+#: How the comparison starts, as every engine is handed it.
+_CASE = "CASE WHEN "
 
 
 _THREE_HOPS = (
@@ -245,8 +279,9 @@ def test_the_comparison_answers_as_the_filter_does_where_a_column_is_null(width)
     judged = read.where(apart)
     ran = compared_directly(judged.copy())
     assert judged.find(exp.Exists) and not ran.find(exp.Exists)
-    # Trino has no IS NOT TRUE: the nulls are told by tests of their own.
-    assert ran.sql(dialect="trino").count("IS NULL") == 2 * width
+    # Trino has no IS NOT TRUE, and a test that a key is null would read a masked key's mask.
+    assert not ran.find(exp.Is)
+    assert _CASE in ran.sql(dialect="trino")
     answers = [Counter(con.execute(s.sql(dialect="duckdb")).fetchall()) for s in (judged, ran)]
     assert answers[0] == answers[1]
     assert sum(answers[0].values()) == (3**width + 1) ** 2 - 2**width
@@ -262,3 +297,162 @@ def test_only_the_marked_condition_is_written_again():
     tree = exp.select("l.k").from_("t AS l").join("t AS r", on="TRUE").where(apart, same)
     ran = compared_directly(tree)
     assert len(list(ran.find_all(exp.Exists))) == 1
+
+
+PEOPLE, STAFF = 1, 2
+_PEOPLE_COLUMNS = ["id", "name", "manager_id"]
+#: Bob, cy and eve are managed by ann, and dee by bob. Eve has no key.
+_PEOPLE_ROWS = [(1, "ann", None), (2, "bob", 1), (3, "cy", 1), (4, "dee", 2), (None, "eve", 1)]
+_SAME_MANAGER = (
+    "MATCH (a:People)-[:MANAGED_BY]->(m:People)<-[:MANAGED_BY]-(b:People) "
+    "RETURN a.name, m.name, b.name"
+)
+#: The person's own key is a key of the model's joins with itself, as KNOWS relates people by it.
+_PEOPLE_RELATIONSHIPS = [
+    {
+        "id": 1,
+        "source_table_id": PEOPLE,
+        "target_table_id": PEOPLE,
+        "source_column": "manager_id",
+        "target_column": "id",
+        "cardinality": "many-to-one",
+        "alias": "MANAGED_BY",
+        "graphql_alias": "boss",
+    },
+    {
+        "id": 2,
+        "source_table_id": PEOPLE,
+        "target_table_id": PEOPLE,
+        "source_column": "id",
+        "target_column": "id",
+        "cardinality": "many-to-many",
+        "alias": "KNOWS",
+        "graphql_alias": "knows",
+        "via_table_id": STAFF,
+        "via_source_column": "manager_id",
+        "via_target_column": "id",
+        "via_label_source": "fixed",
+    },
+]
+
+
+def _constant(value: int | str | None) -> MaskingRule:
+    return MaskingRule(mask_type=MaskType.constant, value=value)
+
+
+#: How the role reads the person's key: its type, its mask, and how a second member of the
+#: meta-role reads it, whose first reads it plain on bob's row alone.
+_KEYS = {
+    "plain": ("integer", None, None),
+    # A number masked to a constant reads as null (REQ-2131); a text reads the constant.
+    "masked to a constant": ("integer", _constant(0), None),
+    "masked to a constant text": ("varchar", _constant("x"), None),
+    "masked to null": ("integer", _constant(None), None),
+    "masked to null, a text": ("varchar", _constant(None), None),
+    "hidden": ("integer", None, None),
+    "masked for one member": ("integer", None, (1, _constant(None), "integer")),
+    "masked to a text for one member": ("varchar", None, (1, _constant("x"), "varchar")),
+    "hidden from one member": ("integer", None, (HIDDEN, None, "integer")),
+}
+
+
+def _on_duckdb(statement: str, held: dict[str, list[dict]]) -> list[tuple]:
+    con = duckdb.connect()
+    con.execute("CREATE SCHEMA IF NOT EXISTS public")
+    for name, rows in held.items():
+        types = ", ".join(
+            f"{c} {'VARCHAR' if any(isinstance(row[c], str) for row in rows) else 'INTEGER'}"
+            for c in rows[0]
+        )
+        con.execute(f"CREATE TABLE {name} ({types})")
+        marks = ", ".join("?" for _ in rows[0])
+        con.executemany(f"INSERT INTO {name} VALUES ({marks})", [list(r.values()) for r in rows])
+    return con.execute(transpile(statement, "duckdb", generated=False)).fetchall()
+
+
+@pytest.mark.parametrize("over", ["the table", "a row rule", "a view"])
+@pytest.mark.parametrize("key", _KEYS)
+async def test_a_key_the_role_reads_masked_or_not_at_all_tells_rows_apart(
+    governed_in, pg, key, over
+):
+    """By its real value, as the judged condition does: each two people of one manager, and eve,
+    whose key is null, with herself too."""
+    kind, mask, second = _KEYS[key]
+    tables = [
+        {
+            "id": table_id,
+            "source_id": "pg",
+            "domain_id": "shop",
+            "schema_name": "public",
+            "table_name": name,
+            "columns": [
+                {
+                    "column_name": c,
+                    "visible_to": ["other"]
+                    if (key, table_id, c) == ("hidden", PEOPLE, "id")
+                    else ["admin"],
+                }
+                for c in _PEOPLE_COLUMNS
+            ],
+            "write_ops": [],
+            "write_returns_rows": False,
+            "write_refused_forms": [],
+        }
+        for table_id, name in ((PEOPLE, "people"), (STAFF, "staff"))
+    ]
+    context = build_context(
+        SchemaInput(
+            tables=tables,
+            relationships=_PEOPLE_RELATIONSHIPS,
+            column_types={
+                table_id: [
+                    ColumnMetadata(
+                        column_name=c,
+                        data_type="varchar" if c == "name" else kind,
+                        is_nullable=True,
+                    )
+                    for c in _PEOPLE_COLUMNS
+                ]
+                for table_id in (PEOPLE, STAFF)
+            },
+            naming_rules=[],
+            role={"id": "admin", "capabilities": ["query_development"], "domain_access": ["*"]},
+            domains=[{"id": "shop", "description": "Shop"}],
+        )
+    )
+    shown = "name <> 'cy'" if over == "a row rule" else "TRUE"
+    rls = RLSContext(rules={PEOPLE: as_rule(shown)} if over == "a row rule" else {})
+    if second is not None:
+        rls.member_reads = {
+            PEOPLE: MemberReads(
+                flags=(as_rule("name = 'bob'"), as_rule(shown)),
+                columns={"id": ((PLAIN, None, kind), second)},
+            )
+        }
+    as_kind = str if kind == "varchar" else int
+    rows = [
+        {
+            "id": None if key_ is None else as_kind(key_),
+            "name": name,
+            "manager_id": None if manager is None else as_kind(manager),
+        }
+        for key_, name, manager in _PEOPLE_ROWS
+    ]
+    held = {"public.people": rows, "public.staff": rows}
+    ran = await governed_in(
+        _translated_in(context, tables, _SAME_MANAGER),
+        context,
+        tables,
+        rls=rls,
+        masks={(PEOPLE, "admin"): {"id": (mask, kind)}} if mask is not None else {},
+        views={"public.people": "SELECT id, name, manager_id FROM public.staff"}
+        if over == "a view"
+        else None,
+    )
+    assert not ran.governed_tree.find(exp.Exists)
+    assert _CASE in ran.governed_tree.sql(dialect="trino")
+    team = ["bob", "eve"] if over == "a row rule" else ["bob", "cy", "eve"]
+    expected = Counter((a, "ann", b) for a in team for b in team if a != b or a == "eve")
+    statement = _in_one_database(ran)
+    assert Counter(pg.answer(statement, held)) == expected
+    assert Counter(_on_duckdb(statement, held)) == expected
