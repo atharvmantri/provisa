@@ -380,6 +380,8 @@ ORDER BY n.nspname, c.relname, i.indexrelid, k.place
 #: * validated, not deferred, and enforced by triggers of which none is off (one stated NOT ENFORCED
 #:   has none); neither table is written by a subscription, which checks no foreign key;
 #: * neither table is partitioned or has others inherit from it, whose rows the key does not cover;
+#: * it is a key as it was declared: one to a partitioned table has a row per partition too, whose
+#:   parent is the key's own, and each row of the first names a row of one of them, not of each;
 #: * every reader of the first may read every row of the second there;
 #: * each column is NOT NULL and of the type, length and collation of the one it references, a type
 #:   whose equal values are one value (1.0 and 1.00 are two numerics).
@@ -405,7 +407,7 @@ JOIN pg_catalog.pg_namespace rn ON rn.oid = r.relnamespace
 CROSS JOIN LATERAL unnest(f.conkey, f.confkey) WITH ORDINALITY AS k(attnum, to_attnum, place)
 JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
 JOIN pg_catalog.pg_attribute ra ON ra.attrelid = r.oid AND ra.attnum = k.to_attnum
-WHERE f.contype = 'f' AND f.convalidated AND NOT f.condeferrable
+WHERE f.contype = 'f' AND f.convalidated AND NOT f.condeferrable AND f.conparentid = 0
   AND c.relkind = 'r' AND NOT c.relhassubclass AND r.relkind = 'r' AND NOT r.relhassubclass
   AND NOT r.relrowsecurity AND has_table_privilege(r.oid, 'SELECT')
   AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger g WHERE g.tgconstraint = f.oid)

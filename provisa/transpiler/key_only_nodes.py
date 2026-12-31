@@ -103,6 +103,9 @@ def _name(identifier: exp.Expr | None) -> str | None:
 
 
 def _relation_name(relation: exp.Expr) -> str | None:
+    """The one name columns of ``relation`` are read by; None where it has none, or others."""
+    if relation.args.get("joins"):
+        return None
     alias = relation.args.get("alias")
     if isinstance(alias, exp.TableAlias):
         return _name(alias.this)
@@ -163,8 +166,11 @@ def _reader(column: exp.Expr, relation: str) -> exp.Select | None:
         ):
             beside = True
         elif isinstance(node, exp.Select):
-            if any(_relation_name(r) == relation for r in _relations(node)):
+            names = [_relation_name(r) for r in _relations(node)]
+            if relation in names:
                 return None if beside else node
+            if None in names:
+                return None  # a join of its own may hold a relation of that name
             beside = False
         inside, node = node, node.parent
     return None
@@ -208,6 +214,12 @@ def _reads_of(select: exp.Select, name: str, node: _Read) -> list[exp.Column] | 
             return None
         reads.append(column)
     return reads
+
+
+def _is_read_as(select: exp.Select, name: str, reads: Iterable[exp.Column]) -> bool:
+    """Whether ``name``, written in each place of ``reads``, reads ``select``'s relation of it: a
+    query within may have a relation of that name too."""
+    return all(_reader(column, name) is select for column in reads)
 
 
 def _conditions(condition: exp.Expr | None) -> list[exp.Expr]:
@@ -360,7 +372,11 @@ def _one_left_out(select: exp.Select, values: Values) -> bool:
             match = _joined_by(
                 select, (at, place), (name, str(names[place])), (node, witness), reference
             )
-            if match is not None and all(_name(c.this) in match.stands_for for c in read):
+            if (
+                match is not None
+                and all(_name(c.this) in match.stands_for for c in read)
+                and _is_read_as(select, str(names[place]), read)
+            ):
                 _leave_out(select, at, place, read, match)
                 return True
     return False

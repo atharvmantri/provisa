@@ -36,6 +36,7 @@ from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.directives import NO_CACHE_HINT
 from provisa.compiler.params import entry_statement
 from provisa.compiler.rls import HIDDEN, PLAIN, MemberReads, RLSContext, as_rule
+from provisa.compiler.sql_gen import TableMeta
 from provisa.compiler.sql_rewrite import lowered_to_physical
 from provisa.core import source_indexes
 from provisa.core.source_indexes import Reference, SourceIndexes, TableValues
@@ -339,12 +340,16 @@ def test_the_rules_of_the_table_that_holds_the_key_stay(source, monkeypatch):
 
 
 def _plan(state, role: str, query: str, hint: str | None = None):
+    return _plan_of(state, role, entry_statement(_translated(("f",), query), []), hint)
+
+
+def _plan_of(state, role: str, statement, hint: str | None = None):
     from provisa.pgwire import _pipeline
 
     extra = {} if hint is None else {"steward_hint": hint}
     return asyncio.run(
         _pipeline._govern_and_route_compiled(
-            entry_statement(_translated(("f",), query), []),
+            statement,
             role,
             state=state,
             cache_hint=NO_CACHE_HINT,
@@ -405,6 +410,140 @@ def test_a_foreign_key_gone_from_the_source_is_read_for_again(source, served):
     assert len(source.execute(text).fetchall()) == 4
 
 
+def _both_ways(source, state, role: str, statement) -> tuple[exp.Expr, exp.Expr]:
+    """``statement`` as sent for ``role`` with nothing known of the source's keys, and as sent with
+    ``state``'s own; both answer the same."""
+    known = state.source_indexes
+    sent = sqlglot.parse_one(_sent_text(_plan_of(state, role, statement)), read="postgres")
+    state.source_indexes = SourceIndexes(values={"pg": {}}, turns={"pg": 9})
+    every = sqlglot.parse_one(_sent_text(_plan_of(state, role, statement)), read="postgres")
+    state.source_indexes = known
+    assert _answer(source, sent) == _answer(source, every), sent.sql(dialect="postgres")
+    return every, sent
+
+
+_HOPS = [
+    "MATCH (p:Papers)-[:MOVES]->(v:Venues) RETURN p.id, v.id",
+    "MATCH (p:Papers)-[:MOVES]->(v:Venues) RETURN count(*) AS n",
+    "MATCH (p:Papers) OPTIONAL MATCH (p)-[:MOVES]->(v:Venues) RETURN p.id, v.id",
+]
+
+
+@pytest.mark.parametrize("query", _HOPS)
+@pytest.mark.parametrize("served_to", [_ROLES, ["admin"]])
+def test_a_key_to_a_partitioned_table_is_of_none_of_its_partitions(
+    source, monkeypatch, query, served_to
+):
+    """The catalog holds a row per partition beside the key's own; ``venues`` is one of two."""
+    import provisa.api.app as app_mod
+
+    source.execute(
+        "DROP TABLE venues CASCADE;"
+        "CREATE TABLE every_venue (id int PRIMARY KEY, name text) PARTITION BY RANGE (id);"
+        "CREATE TABLE venues PARTITION OF every_venue FOR VALUES FROM (0) TO (3);"
+        "CREATE TABLE venues_rest PARTITION OF every_venue FOR VALUES FROM (3) TO (100);"
+        "INSERT INTO every_venue VALUES (1, 'x'), (2, 'y'), (3, 'z');"
+        "ALTER TABLE mv ADD FOREIGN KEY (f) REFERENCES every_venue"
+    )
+    known = _known(source)
+    assert {r.table for r in known["public", "mv"].references} == {("public", "papers")}
+    state = _state(("f",), known=known)
+    state.tables = [
+        {
+            **table,
+            "columns": [
+                {**c, "visible_to": served_to}
+                if (table["table_name"], c["column_name"]) == ("mv", "f")
+                else c
+                for c in table["columns"]
+            ],
+        }
+        for table in _FOR_BOTH
+    ]
+    monkeypatch.setattr(app_mod, "state", state, raising=False)
+    monkeypatch.setattr("provisa.audit.pipeline.write_audit", AsyncMock(return_value=None))
+    statement = entry_statement(_translated(("f",), query), [])
+    every, sent = _both_ways(source, state, "ruled", statement)
+    assert _reads(sent)["venues"] == _reads(every)["venues"]
+
+
+#: A hop within a condition ends at a node of the pattern around it, and its junction there has the
+#: name of the one the node is reached by.
+_CO = (
+    "MATCH (p:Papers)-[:MOVES]->(v:Venues), (p)-[:MOVES]->(w:Venues), (q:Papers)-[:MOVES]->(w) "
+    "WHERE {} RETURN q.id, v.id"
+)
+
+
+@pytest.mark.parametrize(
+    "asked",
+    ["NOT (q)-[:MOVES]->(v)", "(q)-[:MOVES]->(v)", "NOT EXISTS { (q)-[:MOVES]->(v) }"],
+)
+def test_a_node_read_beside_another_relation_of_its_junction_s_name(source, served, asked):
+    statement = entry_statement(_translated(("f",), _CO.format(asked)), [])
+    every, sent = _both_ways(source, served, "admin", statement)
+    # The other venue, read by no such condition, is still left out.
+    assert 1 <= _reads(sent)["venues"] < _reads(every)["venues"]
+
+
+def test_a_junction_s_masked_key_is_not_read_of_another_junction(source, monkeypatch):
+    """The junction read by ``g`` in the condition gives no ``f``."""
+    query = "MATCH (p:Papers)-[:MOVES]->(v:Venues) WHERE (p)-[:MOVES]->(v) RETURN v.id, p.id"
+    masks = _masked(MV, "f")
+    governed, sent = _sent(monkeypatch, ("f", "g"), query, _known(source), masks=masks)
+    assert _answer(source, sent) == _answer(source, governed)
+
+
+@pytest.mark.parametrize(
+    ("within", "reads"),
+    [
+        ("", {"mv": 1}),
+        (
+            " WHERE EXISTS (SELECT 1 FROM shop.mv k WHERE k.g = v.id AND k.paper_id = 12)",
+            {"mv": 2, "venues": 1},
+        ),
+    ],
+)
+def test_a_view_whose_body_holds_the_join(source, served, within, reads):
+    from tests.sql_text import entry_statement as of_text
+
+    body = f"SELECT k.id, v.id AS venue FROM shop.mv k JOIN shop.venues v ON k.f = v.id{within}"
+    view = TableMeta(
+        table_id=4,
+        field_name="moved",
+        type_name="Moved",
+        source_id="__derived__",
+        catalog_name="__derived__",
+        schema_name="views",
+        table_name="moved",
+        domain_id="shop",
+    )
+    for role in _ROLES:
+        served.contexts[role].tables["moved"] = view
+        served.roles[role]["capabilities"] = ["full_results", "ignore_relationships"]
+    served.tables = [
+        *served.tables,
+        {
+            "id": 4,
+            "source_id": "__derived__",
+            "schema_name": "views",
+            "table_name": "moved",
+            "domain_id": "shop",
+            "view_sql": body,
+            "columns": [
+                {"column_name": c, "data_type": "integer", "visible_to": _ROLES}
+                for c in ("id", "venue")
+            ],
+        },
+    ]
+    served.view_sql_map = {"views.moved": body}
+    statement = of_text('SELECT "id", "venue" FROM "shop"."moved"')
+    every, sent = _both_ways(source, served, "admin", statement)
+    assert _reads(every)["venues"] == 1 and _reads(sent) == reads, sent.sql()
+    _, sent = _both_ways(source, served, "ruled", statement)  # who does not read every venue
+    assert _reads(sent)["venues"] == 1
+
+
 # --- The statement itself --------------------------------------------------------------------------
 
 
@@ -451,6 +590,18 @@ _ON = '"k"."f" = "v"."id"'
             f'SELECT "k"."id" FROM {_K} JOIN {_V} ON {_ON} WHERE EXISTS (SELECT 1 FROM'
             f' {_of("papers", "q", "a")} WHERE "q"."a" = "v"."id")',
             {"mv": 1, "papers": 1},
+        ),
+        # The same, where its witness's name is another relation's: beside it, or in a join of its own.
+        (
+            f'SELECT "k"."id", "v"."id" AS v FROM {_K} JOIN {_V} ON {_ON} WHERE EXISTS (SELECT 1'
+            f' FROM {_K} WHERE "k"."g" = "v"."id" AND "k"."paper_id" = 12)',
+            {"mv": 2, "venues": 1},
+        ),
+        (
+            f'SELECT "k"."id", "v"."id" AS v FROM {_K} JOIN {_V} ON {_ON} WHERE EXISTS (SELECT 1'
+            f' FROM ({_K} JOIN {_P} ON "k"."paper_id" = "p"."id") WHERE "k"."g" = "v"."id"'
+            ' AND "p"."id" = 12)',
+            {"mv": 2, "venues": 1, "papers": 1},
         ),
     ],
 )  # fmt: skip
