@@ -63,6 +63,7 @@ from tests.helpers import stand_in_plan
 from tests.hot_rows import ProcessMarks
 from tests.integration.worker_boot_harness import WorkerBoot, _config, kept_reads_settled
 from tests.unit import test_http_graphql_adapter as graphql
+from tests.unit.table_version import VERSIONS_QUERY, version_in
 from tests.unit.test_duckdb_arrow_rows import _SHAPES, _VALUES
 from tests.unit.test_duckdb_engine_reads_kept import _MORE_VALUES
 from tests.unit.test_http_graphql_adapter import (
@@ -163,15 +164,15 @@ def _table(source: str, name: str, columns: dict[str, str], *, copied: bool) -> 
     }
 
 
-def _zone_of(trips: str, zones: str) -> dict[str, Any]:
+def _zone_of(trips: str, zones: str, alias: str = "zone") -> dict[str, Any]:
     return {
-        "id": f"{trips}-zone",
+        "id": f"{trips}-{alias}",
         "source_table_id": trips,
         "target_table_id": zones,
         "source_column": "zone_id",
         "target_column": "id",
         "cardinality": "many-to-one",
-        "graphql_alias": "zone",
+        "graphql_alias": alias,
     }
 
 
@@ -212,6 +213,10 @@ def _launched(
         engine=engine,
         extra_config={
             "federation_engine": engine,
+            "domains": [
+                {"id": "sales", "description": "boot harness"},
+                {"id": "hr", "description": "Holds no table."},
+            ],
             **({} if auth is None else {"auth": auth}),
             "server": {"config_reload_interval": 0.5},
             "sources": [sales, fares, {**fares, "id": "places-pg"}],
@@ -248,7 +253,11 @@ def _launched(
             "relationships": [
                 _zone_of("trips", "zones"),
                 _zone_of("live_trips", "live_zones"),
-                _zone_of("live_slow", "live_zones"),
+                # The two sources are one database: only with a copy is it the engine that joins them.
+                _zone_of("live_slow", "zones"),
+                _zone_of("live_trips", "zones", "copied"),
+                _zone_of("trips", "live_zones", "live"),
+                _zone_of("trips", "leaving", "leaving"),
             ],
             "roles": [_role("masked"), _role("member", session_vars={"zone": "1"})],
             "rls_rules": [
@@ -311,7 +320,8 @@ def _stays_kept(boot: WorkerBoot, *asked: Any, **how: Any) -> None:
     try:
         _is_kept(boot, *asked, **how)
     except AssertionError as failed:
-        raise AssertionError(_state(boot)["why"]) from failed
+        answer = how.pop("ask", _ask)(boot, *asked, **how)
+        raise AssertionError(_state(boot)["why"], answer) from failed
 
 
 _ALL = ", ".join(_TRIPS)
@@ -740,14 +750,13 @@ _COUNTED: dict[str, tuple[Any, str, str]] = {
     "SQL": (
         _ask,
         "/data/sql",
-        "SELECT t.id, t.note, z.name FROM sales.live_slow t JOIN sales.live_zones z "
-        "ON t.zone_id = z.id",
+        "SELECT t.id, t.note, z.name FROM sales.live_slow t JOIN sales.zones z ON t.zone_id = z.id",
     ),
     "SQL aggregate": (
         _ask,
         "/data/sql",
         "SELECT count(*) AS n, max(t.note) AS last FROM sales.live_slow t "
-        "JOIN sales.live_zones z ON t.zone_id = z.id",
+        "JOIN sales.zones z ON t.zone_id = z.id",
     ),
     "GraphQL aggregate": (
         graphql._ask,
@@ -756,6 +765,10 @@ _COUNTED: dict[str, tuple[Any, str, str]] = {
         "{ aggregate { count max { note } } } }",
     ),
 }
+
+
+#: Why the adapter gave Python a request whose client left (rust/ops/http_graphql/src/core/why.rs).
+_LEFT = "its client left"
 
 
 def _begun(conn: Any) -> int:
@@ -815,9 +828,12 @@ def _leaves(on: Any, path: str, body: bytes, headers: dict[str, str], running: A
 
 def _ends_as_pythons(on: Any, path: str, body: bytes, running: Any, reads: Any) -> None:
     pythons = _leaves(on, path, body, _PYTHONS, running, reads)
+    left = _state(on.boot)["passed"].get(_LEFT, 0)
     for _ in range(3):
         kept = _leaves(on, path, body, {}, running, reads)
         print(on.engine, path, "Python", pythons, "kept", kept)
+        assert _state(on.boot)["passed"][_LEFT] == left + 1
+        left += 1
         assert (kept.records, kept.reads) == (pythons.records, pythons.reads)
         assert kept.recorded < pythons.recorded + 1.5
         assert kept.ended < pythons.ended + 1.5
@@ -854,7 +870,7 @@ def test_a_long_computation_a_client_left_ends_as_pythons_does(on, postgres):
 
         def running() -> bool:
             if on.engine == "duckdb":
-                return _state(on.boot)["duckdb_running"] > 0
+                return _state(on.boot)["duckdb_open"] > 0
             busy = conn.execute(
                 "SELECT count(*) FROM pg_stat_activity WHERE state = 'active' "
                 "AND query LIKE '%40000%' AND pid <> pg_backend_pid()"
@@ -862,7 +878,7 @@ def test_a_long_computation_a_client_left_ends_as_pythons_does(on, postgres):
             return busy.fetchone()[0] > 0
 
         def reads() -> int:
-            return _state(on.boot)["duckdb_runs"]
+            return _state(on.boot)["duckdb_prepared"]
 
         _ends_as_pythons(on, "/data/sql", _sent(_SLOW, [_ROWS], {}), running, reads)
     assert _ask(on.boot, _SLOW, [1]).status == 200
@@ -871,7 +887,7 @@ def test_a_long_computation_a_client_left_ends_as_pythons_does(on, postgres):
 def test_a_read_that_fails_is_run_once(on, postgres):
     """A cast a row's value fails: the failure is the kept run's, and Python runs it no second time."""
     sql = (
-        "SELECT CAST(t.note AS integer) AS v FROM sales.live_slow t JOIN sales.live_zones z "
+        "SELECT CAST(t.note AS integer) AS v FROM sales.live_slow t JOIN sales.zones z "
         "ON t.zone_id = z.id"
     )
     _query_log(on.boot, True)
@@ -888,7 +904,11 @@ def test_a_read_that_fails_is_run_once(on, postgres):
             answer = _ask(on.boot, sql, **headers)
             return answer, _begun(conn) - before, [r["status_code"] for r in on.records.rest()]
 
-        kept, pythons = failed(), failed(**_PYTHONS)
+        passed = _state(on.boot)["passed"]
+        kept = failed()
+        assert _state(on.boot)["passed"] == passed  # the adapter ran it
+        pythons = failed(**_PYTHONS)
+    print(on.engine, "Python", pythons, "kept", kept)
     assert kept == pythons
     assert kept[0].status >= 400
     assert kept[1] == 1
@@ -904,6 +924,7 @@ def test_a_failure_a_kept_read_met_is_raised_before_the_engine_is_asked(monkeypa
         raise AssertionError("the engine was asked")
 
     monkeypatch.setattr(_pipeline, "engine_statement", lambda plan, engine: None)
+    monkeypatch.setattr(_pipeline, "plan_authorization", lambda plan: None)
     engine = SimpleNamespace(execute_engine=ran, execute_engine_sync=drained)
     state = SimpleNamespace(federation_engine=engine)
     threshold = SimpleNamespace(config=SimpleNamespace(threshold=2))
@@ -953,13 +974,15 @@ def _as_python(on: Any, asked: tuple[Any, ...], *, ask: Any = _ask, **how: Any) 
 
 
 def _mask_zone_names(boot: WorkerBoot, value: str | None) -> None:
-    engine = sa.create_engine(boot.url, poolclass=sa.pool.NullPool)
-    with engine.connect() as conn:
-        conn.execute(sa.text("SET search_path TO org_default, public"))
-        version = conn.execute(
-            sa.text("SELECT version FROM registered_tables WHERE table_name = 'live_zones'")
-        ).scalar_one()
-    engine.dispose()
+    with _connect(boot) as sock:
+        tables = _send(
+            sock,
+            "POST",
+            "/admin/graphql",
+            json.dumps({"query": VERSIONS_QUERY}).encode(),
+            {"X-Provisa-Role": "org_admin"},
+        )
+    version = version_in(json.loads(tables.body), "places-pg", "live_zones")
     readers = json.dumps(_ROLES)
     masks = (
         "[]"
@@ -978,10 +1001,13 @@ def _mask_zone_names(boot: WorkerBoot, value: str | None) -> None:
 
 
 def test_a_mask_change_ends_a_kept_read(on):
-    rows = (READS["a join read at its sources"][0], None)
+    rows = (
+        "SELECT t.id, z.name FROM sales.trips t JOIN sales.live_zones z "
+        "ON t.zone_id = z.id ORDER BY t.id",
+        None,
+    )
     aggregate = (
-        "SELECT max(z.name) AS last FROM sales.live_trips t JOIN sales.live_zones z "
-        "ON t.zone_id = z.id",
+        "SELECT max(z.name) AS last FROM sales.trips t JOIN sales.live_zones z ON t.zone_id = z.id",
         None,
     )
 
@@ -1022,7 +1048,11 @@ def _member(boot: WorkerBoot, *, domains: list[str], zone: str) -> None:
 def test_a_change_of_a_role_ends_its_kept_reads(on):
     """Its session's value, its rule's other rows; and its domains, whose tables it reads no more."""
     ruled = ("SELECT id, zone_id FROM sales.trips ORDER BY id", None)
-    joined = (READS["a join read at its sources"][0], None)
+    joined = (
+        "SELECT t.id, z.name FROM sales.live_trips t JOIN sales.zones z "
+        "ON t.zone_id = z.id ORDER BY t.id",
+        None,
+    )
     try:
         if on.engine == "pg":  # test_a_sessions_value_is_read_as_python_reads_it
             _stays_kept(on.boot, *ruled, role="member")
@@ -1031,7 +1061,7 @@ def test_a_change_of_a_role_ends_its_kept_reads(on):
         _member(on.boot, domains=["*"], zone="2")
         assert _ids(_as_python(on, ruled, role="member")) == [2]
         _stays_kept(on.boot, *joined, role="member")
-        _member(on.boot, domains=[], zone="1")
+        _member(on.boot, domains=["hr"], zone="1")
         assert _as_python(on, joined, role="member").status >= 400
     finally:
         _member(on.boot, domains=["*"], zone="1")
@@ -1073,7 +1103,7 @@ def test_a_change_of_a_roles_members_ends_their_kept_reads(signed_in):
 def test_a_table_dropped_ends_its_kept_reads(on, postgres):
     """At its source, then from the model."""
     sql = (
-        "SELECT t.id, z.name FROM sales.live_trips t JOIN sales.leaving z "
+        "SELECT t.id, z.name FROM sales.trips t JOIN sales.leaving z "
         "ON t.zone_id = z.id ORDER BY t.id"
     )
     _stays_kept(on.boot, sql)
