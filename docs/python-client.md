@@ -222,7 +222,7 @@ GraphQL responses carry the data under a root field name; `query_df()` extracts 
 df = client.flight_df("SELECT * FROM events")
 ```
 
-Arrow preserves column types. Integers stay integers and timestamps stay timestamps, which JSON can't promise. When the schema matters, that alone is reason to prefer Flight.
+For a SQL or GraphQL query, Arrow preserves column types. Integers stay integers and timestamps stay timestamps, which JSON can't promise. When the schema matters, that alone is reason to prefer Flight. A Cypher result has column types of its own: see [Export large Cypher results with Arrow Flight](cypher-over-flight.md#what-each-value-looks-like-in-arrow).
 
 Flight connects on port 8815 by default. Pass `flight_port=` to the `ProvisaClient` constructor if your server uses a different port.
 
