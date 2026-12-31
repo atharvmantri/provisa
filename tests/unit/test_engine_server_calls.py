@@ -50,6 +50,9 @@ _PLACES = (
     "SELECT {f}() AS v FROM sales.orders",
     "SELECT length({f}('a', 1)) AS v FROM sales.orders",
     "SELECT id FROM sales.orders WHERE id IN (SELECT {f}('a'))",
+)
+#: Where a name of another schema is a table's, which V006 judges.
+_RELATION_PLACES = (
     "SELECT * FROM {f}('a')",
     "SELECT o.id FROM sales.orders o, LATERAL {f}(o.region) AS f",
 )
@@ -62,8 +65,10 @@ _OWN = [
 
 @pytest.mark.parametrize(("engine", "name"), _OWN)
 def test_a_function_that_reads_or_acts_on_the_engine_is_refused(engine, name):
-    for place in _PLACES:
+    for place in (*_PLACES, *_RELATION_PLACES):
         for call in _spellings(name):
+            if place in _RELATION_PLACES and call.startswith("public."):
+                continue
             said = _said(place.format(f=call), engine)
             assert any(v.startswith(f"V007 Function '{name}'") for v in said), (place, call, said)
 
