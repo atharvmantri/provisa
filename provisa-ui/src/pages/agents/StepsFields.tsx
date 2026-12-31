@@ -273,24 +273,26 @@ export function StepsFields({
     <>
       {plan.map((step, i) => (
         <FormEntry key={i} data-testid={`agent-step-${i}`}>
-          <FormField size="full">
-            <div className="agent-layout-block__head">
-              <Title order={6}>
-                <LabelWithHelp
-                  label={heading(step, i)}
-                  help={t("agents.stepHelp")}
-                  docs="define-an-agent/#steps"
+          <FieldGroup row>
+            <FormField size="full">
+              <div className="agent-layout-block__head">
+                <Title order={6}>
+                  <LabelWithHelp
+                    label={heading(step, i)}
+                    help={t("agents.stepHelp")}
+                    docs="define-an-agent/#steps"
+                  />
+                </Title>
+                <MoveButtons
+                  what={step.name}
+                  at={i}
+                  count={plan.length}
+                  onMove={(to) => onPlan(moved(plan, i, to))}
                 />
-              </Title>
-              <MoveButtons
-                what={step.name}
-                at={i}
-                count={plan.length}
-                onMove={(to) => onPlan(moved(plan, i, to))}
-              />
-              <Remove what={step.name} onRemove={() => onPlan(plan.filter((_, n) => n !== i))} />
-            </div>
-          </FormField>
+                <Remove what={step.name} onRemove={() => onPlan(plan.filter((_, n) => n !== i))} />
+              </div>
+            </FormField>
+          </FieldGroup>
           <StepEditor agent={agent} at={i} takes={takes} onPlan={onPlan} />
           {step.does === "model" && (
             <>
