@@ -87,6 +87,7 @@ from provisa.compiler.stage2 import (
     approved_join_key,
     key_name,
     bind_fields,
+    in_a_condition,
     flatten_leftmost_join_groups,
     parenthesised_join_message,
     parenthesised_join_tables,
@@ -1550,7 +1551,8 @@ def _scope_columns(select: exp.Select) -> list[exp.Column]:  # REQ-039
     whole-row ``t.*`` inside an expression (``to_jsonb(c.*)``) is judged here, as a column. In an
     administrator's view body only the select list is judged: its other clauses are the
     administrator's (REQ-039, amended 2026-11-04) -- but for its FROM items, whose values the
-    select list reads (:func:`_in_from_item`, REQ-039 amended 2026-12-26)."""
+    select list reads (:func:`_in_from_item`, REQ-039 amended 2026-12-26). Those of a query in a
+    condition of the body (``stage2.in_a_condition``) give the select list none."""
     list_items = {id(e) for e in select.expressions}
     in_view = _in_view_body(select)
     return [
@@ -1558,7 +1560,11 @@ def _scope_columns(select: exp.Select) -> list[exp.Column]:  # REQ-039
         for col in _own_scope_nodes(select)
         if isinstance(col, exp.Column)
         and not (isinstance(col.this, exp.Star) and id(col) in list_items)
-        and (not in_view or _in_select_list(col, select) or _in_from_item(col, select))
+        and (
+            not in_view
+            or _in_select_list(col, select)
+            or (_in_from_item(col, select) and not in_a_condition(col))
+        )
     ]
 
 
@@ -1654,13 +1660,9 @@ Around = Mapping[int, list[ItemsShown]]
 
 
 def _items_around(col: exp.Column, around: Around) -> list[ItemsShown]:
-    """The FROM items around ``col``, nearest first: those of the reference it stands in, for a
-    column inside one (a call qualified by its schema parses as a column)."""
-    node: exp.Expr | None = col
-    while node is not None and id(node) not in around:
-        node = node.find_ancestor(exp.Column)
-    assert node is not None, "every column reference of the statement is walked"
-    return around[id(node)]
+    """The FROM items around ``col``, a reference of the statement ``around`` was read of, nearest
+    first."""
+    return around[id(col)]
 
 
 def _registered(items: list[exp.Expr], gov_ctx: GovernanceContext) -> dict[str, int]:

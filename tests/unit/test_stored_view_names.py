@@ -1304,7 +1304,7 @@ async def test_a_stored_view_an_item_would_choose_the_rows_of_is_not_built(
 ):
     definition = _reads_an_item(item, read, nearer, clause)
     view = _View(monkeypatch, "no alias", definition, history=True)
-    with pytest.raises(duckdb.BinderException):
+    with pytest.raises((duckdb.BinderException, sql_validator.GovernanceRefused)):
         await view.build(engine(view.columns))
 
 
@@ -1351,7 +1351,7 @@ async def test_a_view_gives_no_column_its_reader_is_not_served(engine, monkeypat
     assert await view.read(run, (), said) == [("raw-title",), ("two-title",)]
     try:
         rows = await view.read(run, (), said, hidden=("title",))
-    except duckdb.BinderException:
+    except (duckdb.BinderException, sql_validator.GovernanceRefused):
         return
     assert "title" not in str(rows)
 

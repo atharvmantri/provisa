@@ -133,6 +133,15 @@ async def test_an_item_reads_no_item_it_is_not_shown(engine, state, item):
         await _view_rows(engine, state, _of(_BEFORE_THE_ITEM_THAT_HAS_IT[item]))
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", ["p.ssn", "ssn"])
+@pytest.mark.parametrize("sibling", ["", f" CROSS JOIN {_LATER}"])
+async def test_an_item_of_the_view_s_own_filter_reads_every_column(engine, state, read, sibling):
+    listed = f"SELECT 1 FROM unnest(ARRAY[{read}]) AS u{sibling} WHERE u LIKE 'one%'"
+    body = f"SELECT p.id, 'n' AS a FROM s.people p WHERE EXISTS ({listed})"
+    assert await _view_rows(engine, state, body) == [(1, "n")]
+
+
 _AFTER_THE_ITEM_THAT_HAS_IT = {
     "a function's argument": f"u FROM {_LATER}, unnest(ARRAY[ssn]) AS u",
     "a qualified argument": f"u FROM {_LATER}, unnest(ARRAY[y1.ssn]) AS u",

@@ -91,7 +91,7 @@ class _Scope:
     """What a reference finds at one statement around it: ``shown``, the relations PostgreSQL
     reads it at there; ``held``, every one of that statement, any of which an engine might;
     ``rows``, the names of rows that are no relation of it; ``before``, the relations of a FROM
-    written before the reference, where DuckDB shows it more of them than PostgreSQL does."""
+    written before the reference, where another engine shows it more of them than PostgreSQL."""
 
     shown: list[_Relation]
     held: _Held
@@ -100,7 +100,7 @@ class _Scope:
 
     @property
     def seen(self) -> list[_Relation]:
-        """The relations either engine may read the reference at there."""
+        """The relations an engine may read the reference at there."""
         if self.held.write:
             return self.held
         return self.shown if self.before is None else self.before
@@ -185,6 +185,7 @@ class _Walk:
             node, around = self._due.pop()
             if isinstance(node, exp.Column):
                 (self.reads if node.args.get("table") else self.bare).append(_Read(node, around))
+                self._children(node, around)  # a star's REPLACE, the arguments of a call
             elif isinstance(node, exp.Select):
                 self._select(node, around)
             elif isinstance(node, exp.Merge):
@@ -277,7 +278,8 @@ class _Walk:
             given.extend(self._item(lateral, given, held, around))
         # A CTE of the statement reads none of its FROM; a row lock's names are no columns.
         self._under(node, "with_", around)
-        inside = _Around(_Scope(given, held), around)
+        # ClickHouse reads the relation of a SEMI join past its ON: one ``held`` and not ``given``.
+        inside = _Around(_Scope(given, held, before=held), around)
         self._children(node, inside, but=("with_", "from_", "joins", "laterals", "locks"))
 
     def _under(self, node: exp.Expr, key: str, around: _Around | None) -> None:
@@ -708,7 +710,7 @@ def shown_to_each(tree: exp.Expr) -> Iterator[tuple[exp.Column, list[list[exp.Ex
 @dataclass(frozen=True, eq=False)
 class ItemsShown:
     """The FROM items of one statement around a column reference, a write's target among its own:
-    ``shown``, those PostgreSQL shows it; ``seen``, those it or DuckDB does; ``held``, them all.
+    ``shown``, those PostgreSQL shows it; ``seen``, those any engine does; ``held``, them all.
     ``write``: whether the statement is a write."""
 
     shown: list[exp.Expr]
