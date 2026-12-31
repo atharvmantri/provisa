@@ -69,7 +69,8 @@ const MODELING_CONTROLS = [
   "sql-modeling-tab-history",
 ];
 
-/** Every control is drawn whole: inside each box that would clip it, its label not squeezed. */
+/** Every control is drawn whole: inside each box that would clip it (down to one that scrolls to
+ *  it), its label not squeezed. */
 async function expectNoneCut(dialog: Locator, controls: string[]) {
   const cutOff = () =>
     dialog.evaluate((root, ids) => {
@@ -81,9 +82,14 @@ async function expectNoneCut(dialog: Locator, controls: string[]) {
           continue;
         }
         const b = el.getBoundingClientRect();
+        let scrolls = false;
         for (let up = el.parentElement; up !== null && root.contains(up); up = up.parentElement) {
-          if (getComputedStyle(up).overflowX === "visible") continue;
+          const { overflowX, overflowY } = getComputedStyle(up);
           const u = up.getBoundingClientRect();
+          scrolls ||= overflowY === "auto" || overflowY === "scroll";
+          if (!scrolls && overflowY === "hidden" && (b.top < u.top - 1 || b.bottom > u.bottom + 1))
+            cut.push(`${id} is ${b.top}-${b.bottom} high in ${u.top}-${u.bottom}`);
+          if (overflowX === "visible") continue;
           if (b.left < u.left - 1 || b.right > u.right + 1)
             cut.push(`${id} spans ${b.left}-${b.right} in ${u.left}-${u.right}`);
         }
@@ -204,6 +210,14 @@ for (const width of [1280, 1900]) {
         await expect(tree).toBeVisible();
         await expectNoneCut(dialog, MODELING_CONTROLS);
         await shot(page, "modeling-polly-widest-schema");
+        // A run widens the tabs with their counts: they wrap to more rows, and all stay in reach.
+        await dialog.locator(".cm-content").click();
+        await page.keyboard.type("SELECT 1 AS id");
+        await page.getByTestId("sql-modeling-run").click();
+        await expect(page.getByTestId("sql-results-download-csv")).toBeAttached();
+        await expectNoneCut(dialog, MODELING_CONTROLS);
+        await page.getByTestId("sql-modeling-tab-history").click();
+        await shot(page, "modeling-polly-widest-schema-run");
         await page.getByTestId("chat-panel-close").click();
         await expect(chat).toHaveCount(0);
       }

@@ -610,7 +610,9 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
               style={{
                 display: topTab === "sql" ? "flex" : "none",
                 flex: 1,
-                overflow: "hidden",
+                // Where the wrapped toolbars leave the results too little height, the pane scrolls.
+                overflowX: "hidden",
+                overflowY: "auto",
                 flexDirection: "column",
               }}
             >
@@ -825,7 +827,13 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
 
                 {/* Results tabs + content */}
                 <div
-                  style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}
+                  style={{
+                    flex: 1,
+                    minHeight: "16rem",
+                    display: "flex",
+                    flexDirection: "column",
+                    overflow: "hidden",
+                  }}
                 >
                   <Tabs
                     value={resultTab}
@@ -835,7 +843,6 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
                   >
                     <Group
                       justify="space-between"
-                      wrap="nowrap"
                       style={{
                         borderBottom: "1px solid var(--border)",
                         flexShrink: 0,
