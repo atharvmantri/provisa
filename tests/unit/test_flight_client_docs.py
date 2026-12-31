@@ -105,7 +105,8 @@ def test_the_handshake_takes_no_credential_and_the_security_page_says_so():
                 client.authenticate_basic_token("alice", "secret")
     finally:
         server.shutdown()
-    (row,) = re.findall(r"^\| Arrow Flight \|.*$", _SECURITY, re.MULTILINE)
+    credentials = _section(_SECURITY, "Surfaces and credentials")
+    (row,) = re.findall(r"^\| Arrow Flight \|.*$", credentials, re.MULTILINE)
     assert "`token` in the ticket payload" in row
     assert "the handshake takes no credential" in row
 
