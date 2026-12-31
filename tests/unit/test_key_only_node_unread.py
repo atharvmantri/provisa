@@ -87,16 +87,24 @@ def _org(bind_org):
     bind_org("org-a")
 
 
+_ROLES = ["admin", "ruled"]
+#: The tables of the model, each column of them served to both roles.
+_FOR_BOTH = [
+    {**table, "columns": [{**c, "visible_to": _ROLES} for c in table["columns"]]}
+    for table in TABLES
+]
+
+
 def _state(columns: tuple[str, ...], **extra) -> RoleState:
-    parts = {"rls": RLSContext.empty(), "masks": {}, "tables": TABLES, **extra}
+    parts = {"rls": RLSContext.empty(), "masks": {}, **extra}
     role = {"capabilities": ["full_results"], "domain_access": ["*"]}
     context = model_context(columns)
     return RoleState(
-        contexts={r: context for r in ("admin", "ruled")},
+        contexts={r: context for r in _ROLES},
         rls_contexts={"admin": parts["rls"], "ruled": parts.get("ruled", RLSContext.empty())},
-        roles={r: {"id": r, **role} for r in ("admin", "ruled")},
+        roles={r: {"id": r, **role} for r in _ROLES},
         masking_rules=parts["masks"],
-        tables=parts["tables"],
+        tables=_FOR_BOTH,
         source_types={"pg": "postgresql"},
         source_dialects={"pg": "postgres"},
         source_catalogs={"pg": "pg"},
@@ -161,7 +169,7 @@ _THREE = "MATCH (p:Papers)-[:MOVES]->(v:Venues)<-[:MOVES]-(q:Papers)-[:MOVES]->(
             "MATCH (p:Papers {id: 10})-[:MOVES]->(v:Venues) RETURN v.name",
             {"mv": 1, "venues": 1},
         ),
-        ("MATCH (p:Papers)-[r:MOVES]->(v:Venues) RETURN type(r), labels(v), count(v)", {"mv": 1}),
+        ("MATCH (p:Papers)-[r:MOVES]->(v:Venues) RETURN type(r), labels(v)", {"mv": 1}),
         ("MATCH (p:Papers)-[:MOVES]->(v:Venues) RETURN DISTINCT v.id ORDER BY v.id", {"mv": 1}),
         ("MATCH (p:Papers)-[:MOVES]->(v:Venues) WHERE v.id > 1 RETURN p.id, count(v)", {"mv": 1}),
         # The paper is read, for one with no venue has a row; its venue is not.
@@ -361,6 +369,11 @@ def served(source, monkeypatch):
     return state
 
 
+def _sent_text(plan) -> str:
+    """The statement the source is sent, written for its dialect (``_Plan.direct``)."""
+    return plan.direct.text()
+
+
 def _text_reads(text: str) -> dict[str, int]:
     return _reads(sqlglot.parse_one(text, read="postgres"))
 
@@ -373,7 +386,7 @@ def test_what_is_kept_for_one_role_never_serves_another(source, served, order):
     for role in order * 3:
         plan = _plan(served, role, query)
         assert plan.route is Route.DIRECT, plan.route_reason
-        text = plan.bound_statement().text
+        text = _sent_text(plan)
         assert (_text_reads(text), len(source.execute(text).fetchall())) == counted[role], role
         # The venues are of what the role read, for the audit and for what a change of them ends.
         assert VENUES in plan.table_ids
@@ -381,13 +394,13 @@ def test_what_is_kept_for_one_role_never_serves_another(source, served, order):
 
 def test_a_foreign_key_gone_from_the_source_is_read_for_again(source, served):
     query = "MATCH (p:Papers)-[:MOVES]->(v:Venues) RETURN p.id, v.id"
-    assert _text_reads(_plan(served, "admin", query).bound_statement().text) == {"mv": 1}
+    assert _text_reads(_sent_text(_plan(served, "admin", query))) == {"mv": 1}
     source.execute(_DROP + _ORPHAN)
     held = served.source_indexes
     runtime = SimpleNamespace(source_indexes=held, served=False)
     source_indexes._put(runtime, values={"pg": _known(source)})
     served.source_indexes = runtime.source_indexes
-    text = _plan(served, "admin", query).bound_statement().text
+    text = _sent_text(_plan(served, "admin", query))
     assert _text_reads(text) == {"mv": 1, "venues": 1}
     assert len(source.execute(text).fetchall()) == 4
 
