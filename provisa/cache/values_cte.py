@@ -266,12 +266,22 @@ def _cte_literal(value: Any, ir_type: str | None = None) -> Any:  # noqa: ANN401
     if ir_type is not None:
         served = _inlined_type(ir_type)
         if served != ir_type and value is not None:
-            value = float(value)
+            value = _as_double(value, ir_type)
         return _typed_literal(value, served)
     literal = literal_expr(value)
     if isinstance(value, float):
         return exp.cast(literal, "DOUBLE PRECISION")
     return literal
+
+
+def _as_double(value: Any, ir_type: str) -> float:  # noqa: ANN401 — any value a hot row holds
+    """``value`` as a double; refused naming the type it was read for and not the value, which can
+    be of a row the reader's rules hide (REQ-2087)."""
+    try:
+        return float(value)
+    except (ValueError, TypeError, OverflowError):
+        pass  # refused below, where Python's own error is no longer the context of the refusal
+    raise ValueError(f"a value read for a column of type {ir_type} is not a number")
 
 
 def _typed_literal(value: Any, ir_type: str) -> Any:  # noqa: ANN401 — a sqlglot expression
