@@ -1135,6 +1135,37 @@ async def test_a_column_defined_anew_by_its_entity_and_a_table_in_service_waits(
     assert not steward.startswith("refused") and "***" not in steward, steward
 
 
+@pytest.mark.parametrize("within", [False, True], ids=["as adopted", "within the owner's"])
+async def test_an_attribute_added_while_its_entity_is_out_leaves_the_others_rules(org, within):
+    """REQ-1922: it is added to the query the record joins too, which the others are read beside."""
+    from provisa.core import model_change
+    from provisa.core.repositories import table as table_repo
+    from provisa.entities import golden
+
+    def record(*more: golden.RecordColumn) -> dict:
+        sql, names = golden.record_sql("party", more), golden.column_names(more)
+        if within:
+            sql = f"SELECT {', '.join(f'g.{n}' for n in names)} FROM ({sql}) AS g"
+        return _over_party("golden_party", sql, *names, golden_record={"entity": "party"})
+
+    raw = _with_party(record())
+    await org.load(raw)
+    async with org.state.model_db.acquire() as held, model_change.scope("test"):
+        of = select(registered_tables.c.id).where(_named("golden_party"))
+        table_id = (await held.execute_core(of)).scalar_one()
+        mine = {"masks": [{"mask": {"type": "constant", "value": "MINE"}}]}
+        await table_repo.update_column_values(held, table_id, "display_name", mine)
+    await org.build(raw)
+    await _party_in_service(org, raw, False)
+    colour = golden.RecordColumn("colour", "attribute", "colour")
+    out = _with_party(record(colour), declared=False)
+    await org.load(out)
+    await _refused_to_both("colour")
+    await _party_in_service(org, out, True)
+    await org.load(out)
+    assert all("MINE" in told for told in await _told())
+
+
 async def test_a_filter_edited_while_its_entity_is_out_leaves_a_golden_records_rules(org):
     raw = _with_party(_golden_party())
     await org.load(raw)
@@ -1174,3 +1205,33 @@ def test_a_column_written_by_the_name_of_one_defined_anew_is_too():
     before = Defined("SELECT t.x AS a, upper(a) AS b, t.y AS c FROM t", [], None, None)
     now = Defined("SELECT t.z AS a, upper(a) AS b, t.y AS c FROM t", [], None, None)
     assert now.given_anew(before, {"a", "b", "c"}) == {"a", "b"}
+
+
+_JOINED = "SELECT h.a, v.b, v.c FROM t AS h LEFT JOIN (SELECT k, b, c FROM u) AS v ON v.k = h.k"
+
+
+@pytest.mark.parametrize(
+    "old, new, changed",
+    [
+        ("k, b, c FROM u", "k, b, c, d FROM u", set()),
+        ("k, b, c FROM u", "k, b, a AS c FROM u", {"c"}),
+        ("k, b, c FROM u", "a AS k, b, c FROM u", {"a", "b", "c"}),
+        ("k, b, c FROM u", "k, b, c FROM w", {"a", "b", "c"}),
+        ("k, b, c FROM u) AS v", "k, b, c, d FROM u) AS v(k, c, b)", {"a", "b", "c"}),
+        ("h.a, v.b", "h.b AS a, v.b", {"a"}),
+    ],
+)
+def test_the_columns_a_changed_query_read_from_gives_otherwise(old, new, changed):
+    from provisa.mv.source_rules import Defined
+
+    before = Defined(_JOINED, [], None, None)
+    now = Defined(_JOINED.replace(old, new), [], None, None)
+    assert now.given_anew(before, {"a", "b", "c"}) == changed
+
+
+def test_a_whole_row_of_a_changed_query_is_given_otherwise():
+    from provisa.mv.source_rules import Defined
+
+    before = Defined("SELECT v AS a, v.b FROM (SELECT b, c FROM t) AS v", [], None, None)
+    now = Defined("SELECT v AS a, v.b FROM (SELECT b, d AS c FROM t) AS v", [], None, None)
+    assert now.given_anew(before, {"a", "b"}) == {"a"}
