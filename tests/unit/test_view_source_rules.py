@@ -1047,3 +1047,130 @@ async def test_a_golden_record_gains_a_masked_source_while_its_entity_is_out(org
     reader, steward = await _told()
     assert "****" in reader, reader
     assert not steward.startswith("refused") and "***" not in steward, steward
+
+
+def _party_read_within(*columns: str) -> dict:
+    """:func:`_party_read_as`, the columns named in a query it reads from."""
+    made = _party_read_as(*columns)
+    names = ", ".join(f"r.{c['name']}" for c in made["columns"])
+    return {**made, "view_sql": f"SELECT {names} FROM ({made['view_sql']}) AS r"}
+
+
+@pytest.mark.parametrize("how", ["load", "save"])
+@pytest.mark.parametrize(
+    "read, fed",
+    [
+        (_party_read_as, "g.display_name AS hub_key"),
+        (_party_read_as, "upper(g.display_name) AS hub_key"),
+        (_party_read_as, "(SELECT max(p.display_name) FROM entities.party p) AS hub_key"),
+        (_party_read_within, "g.display_name AS hub_key"),
+    ],
+    ids=["named", "computed", "queried", "within"],
+)
+async def test_a_column_defined_anew_while_its_entity_is_out_waits_for_its_rules(
+    org, how, read, fed
+):
+    """REQ-1922, REQ-2281: as a column added then does; one whose definition stays keeps what its
+    owner made of it."""
+    raw = _with_party(read("g.hub_key", "g.display_name", "g.sources"))
+    await org.load(raw)
+    await _open_to_both("hub_key")
+    await _masked_for_reader_alone()
+    await _party_in_service(org, raw, False)
+
+    out = _with_party(read(fed, "g.display_name", "g.sources"), declared=False)
+
+    async def change() -> None:
+        await (org.load(out) if how == "load" else org.save(out, "golden_party"))
+
+    await change()
+    await _refused_to_both("hub_key")
+    await change()
+    await _refused_to_both("hub_key")
+    await _party_in_service(org, out, True)
+    await _refused_to_both("hub_key")
+    await change()
+    reader, steward = await _told("hub_key")
+    assert "***" in reader, reader
+    assert not steward.startswith("refused") and "***" not in steward, steward
+
+
+@pytest.mark.parametrize("how", ["load", "save"])
+async def test_a_column_defined_anew_leaves_the_others_as_their_owner_made_them(org, how):
+    raw = _with_party(_party_read_as("g.hub_key", "g.display_name"))
+    await org.load(raw)
+    await _owner_opens_in(org, raw)
+    await _party_in_service(org, raw, False)
+    moved = _party_read_as("g.display_name AS hub_key", "g.display_name")
+    if how == "save":  # the admin saves the masks it shows
+        moved["columns"][1]["masks"] = []
+    out = _with_party(moved, declared=False)
+    for in_service in (False, True):
+        if in_service:
+            await _party_in_service(org, out, True)
+        await (org.load(out) if how == "load" else org.save(out, "golden_party"))
+    await _masked_for_reader_alone("hub_key")
+    await _open_to_both()
+
+
+async def test_a_column_defined_anew_by_its_entity_and_a_table_in_service_waits(org):
+    """REQ-1922: the table's rules alone are not all of its rules."""
+
+    def raw(*columns: str, declared: bool = True) -> dict[str, Any]:
+        made = _with_party(_party_read_as(*columns), declared=declared)
+        made["tables"][0]["columns"].append(_column("ssn"))
+        return made
+
+    first = raw("g.hub_key", "g.display_name")
+    await org.load(first)
+    await _party_in_service(org, first, False)
+    fed = "g.display_name || (SELECT max(c.ssn) FROM sales.customers c) AS hub_key"
+    out = raw(fed, "g.display_name", declared=False)
+    await org.load(out)
+    await _refused_to_both("hub_key")
+    await _party_in_service(org, out, True)
+    await org.load(out)
+    reader, steward = await _told("hub_key")
+    assert "***" in reader, reader
+    assert not steward.startswith("refused") and "***" not in steward, steward
+
+
+async def test_a_filter_edited_while_its_entity_is_out_leaves_a_golden_records_rules(org):
+    raw = _with_party(_golden_party())
+    await org.load(raw)
+    await _party_in_service(org, raw, False)
+    await org.load(_with_party(_golden_party(EDITED), declared=False))
+    await _masked_for_reader_alone()
+
+
+@pytest.mark.parametrize(
+    "now, changed",
+    [
+        ("SELECT a, b FROM t", set()),
+        ("SELECT a, b FROM t WHERE a > 1", set()),
+        ("SELECT b, a FROM t", set()),
+        ("SELECT a, b, c FROM t", {"c"}),
+        ("SELECT b AS a, b FROM t", {"a"}),
+        ("SELECT a, b FROM u", {"a", "b", "c"}),
+        ("SELECT a, b FROM (SELECT b AS a, b FROM t) t", {"a", "b", "c"}),
+        ("SELECT a, b FROM t UNION ALL SELECT b, a FROM t", {"a", "b", "c"}),
+        ("SELECT *, b FROM t", {"a", "b", "c"}),
+        ("SELECT a, b, d AS a FROM t", {"a", "c"}),
+    ],
+)
+def test_the_columns_a_changed_definition_gives_otherwise(now, changed):
+    """REQ-1922: by what each is written as, and by all they are read from."""
+    from provisa.mv.source_rules import Defined
+
+    before = Defined("SELECT a, b FROM t", [], None, None)
+    names = {"a", "b", "c"} if "c" in changed else {"a", "b"}
+    assert Defined(now, [], None, None).given_anew(before, names) == changed
+
+
+def test_a_column_written_by_the_name_of_one_defined_anew_is_too():
+    """An engine may read another item of the SELECT by its name."""
+    from provisa.mv.source_rules import Defined
+
+    before = Defined("SELECT t.x AS a, upper(a) AS b, t.y AS c FROM t", [], None, None)
+    now = Defined("SELECT t.z AS a, upper(a) AS b, t.y AS c FROM t", [], None, None)
+    assert now.given_anew(before, {"a", "b", "c"}) == {"a", "b"}
