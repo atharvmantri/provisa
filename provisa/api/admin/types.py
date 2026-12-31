@@ -1548,7 +1548,9 @@ class TagInput:  # REQ-1373
     reason_policy: str = "optional"  # hidden | optional | required
     expires_policy: str = "optional"
     param_policy: str = "none"  # REQ-1467: none | required
-    sensitive: bool = False  # REQ-1943: the Sensitive data option
+    # REQ-1943: the Sensitive data option. Left out (None), a saved tag keeps what it has; a new
+    # one is not sensitive.
+    sensitive: bool | None = None
     # REQ-2208: each assignment must cite a library document or section (a gap, never refused).
     requires_citation: bool = False
     # REQ-2208 (THE TAGS REPORT): required on every object of the kinds applies_to lists; the tags

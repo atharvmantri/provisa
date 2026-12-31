@@ -225,6 +225,8 @@ export interface Tag {
   // REQ-1467: a parameterized tag is assigned as "{id}:{value}", e.g. "entity:customer".
   paramPolicy: TagParamPolicy;
   paramValues: TagParamValue[];
+  // REQ-1943: a column carrying the tag is a sensitive column.
+  sensitive: boolean;
   // Each assignment of the tag must cite a library document or section (a gap when it does not).
   requiresCitation: boolean;
   // Every object of the kinds in appliesTo must carry the tag; one without it is a missing row in
