@@ -105,7 +105,7 @@ const add = async (kind: string) => {
 /** The options of one dropdown, opened: every other one on the form has a list of its own. */
 const optionsOf = async (id: string) => {
   const field = screen.getByTestId(id);
-  if (field.getAttribute("aria-expanded") !== "true") fireEvent.click(field);
+  if (!field.hasAttribute("aria-controls")) fireEvent.click(field);
   const list = await waitFor(() => {
     const found = document.getElementById(field.getAttribute("aria-controls") ?? "");
     expect(found).not.toBeNull();
