@@ -63,7 +63,7 @@ CREATE FUNCTION public.soundex(a text) RETURNS integer LANGUAGE sql SECURITY DEF
 CREATE FUNCTION public.hidden_step(s integer, i integer) RETURNS integer LANGUAGE sql
     SECURITY DEFINER AS $$ SELECT public.tally(i) $$;
 CREATE AGGREGATE public.hidden_sum(integer) (SFUNC = public.hidden_step, STYPE = integer);
-CREATE OPERATOR public.+++ (FUNCTION = public.hidden_step, LEFTARG = integer, RIGHTARG = integer);
+CREATE OPERATOR public.|+| (FUNCTION = public.hidden_step, LEFTARG = integer, RIGHTARG = integer);
 CREATE FUNCTION public.twice(i integer) RETURNS integer LANGUAGE sql IMMUTABLE AS
     $$ SELECT i * 2 $$
 """
@@ -249,8 +249,8 @@ def test_it_is_refused_wherever_it_stands(server, counted, form, name):
         "hidden_up(o)",
         "(o).hidden_up",
         "o.hidden_up",
-        "id OPERATOR(public.+++) 1",
-        "id +++ 1",
+        "id OPERATOR(public.|+|) 1",
+        "id |+| 1",
     ],
 )
 def test_no_spelling_of_a_call_passes(server, counted, call):
