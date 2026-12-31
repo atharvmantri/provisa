@@ -315,6 +315,7 @@
     "parameter_routeHelp": "顯示查詢的執行方式：直接在一個來源上、跨多個來源，或來自快取。",
     "parameter_basisHelp": "在代理提供依據時，顯示每個估計值的依據。",
     "parameter_targetHelp": "按鈕使用的內容：它傳送的問題、它執行的命令的名稱，或它開啟的頁面在 Provisa 中的地址。",
-    "liveWaiting": "請為代理指定名稱、網域和至少一個角色，以便在此查看其頁面。"
+    "liveWaiting": "請為代理指定名稱、網域和至少一個角色，以便在此查看其頁面。",
+    "mcpAddress": "MCP 位址"
   }
 }

@@ -58,7 +58,6 @@ vi.mock("../../../api/actions", async (original) => ({
 vi.mock("../../../api/admin", async (original) => ({
   ...(await original<typeof import("../../../api/admin")>()),
   fetchOrgRoles: vi.fn(async () => roles.list),
-  fetchMcpServer: vi.fn(async () => ({ enabled: true, url: "https://acme/mcp" })),
 }));
 const roles = vi.hoisted(() => ({
   list: [] as { id: string; parents?: string[] }[],
@@ -79,14 +78,19 @@ vi.mock("../../../api/agents", async (original) => ({
 
 import { CommandsPage } from "../../CommandsPage";
 
-const DESK: AgentDefinition = {
+/** What a save of the desk sends: its definition, without the address the server answers it with. */
+const DESK_SENT: AgentDefinition = {
   ...EMPTY_AGENT,
   name: "sales_desk",
   domainId: "sales",
   roles: ["seller"],
   purpose: "Answers questions about sales",
 };
-const HEADLESS: AgentDefinition = { ...DESK, name: "night_run", chatPage: false };
+const DESK: AgentDefinition = {
+  ...DESK_SENT,
+  mcpAddress: "https://acme/mcp/agents/sales_desk",
+};
+const HEADLESS: AgentDefinition = { ...DESK, name: "night_run", chatPage: false, mcpAddress: null };
 const SHIPPED: AgentDefinition = {
   ...EMPTY_AGENT,
   name: "ask_your_data",
@@ -435,7 +439,7 @@ describe("agents on the Commands page", () => {
     save();
     await waitFor(() =>
       expect(api.saveAgentDefinition).toHaveBeenCalledWith({
-        ...DESK,
+        ...DESK_SENT,
         instructions: "Use net sales.",
         skills: [{ name: "month-end", files: { "SKILL.md": "Close the month." } }],
       }),
@@ -499,7 +503,7 @@ describe("agents on the Commands page", () => {
     save();
     await waitFor(() =>
       expect(api.saveAgentDefinition).toHaveBeenCalledWith({
-        ...DESK,
+        ...DESK_SENT,
         plan: FIXED,
         instructions: "Use net sales.",
       }),
@@ -518,7 +522,9 @@ describe("agents on the Commands page", () => {
     });
     save();
     const plan = [{ name: "answer", does: "model", provider: "openai", model: "gpt-y" }];
-    await waitFor(() => expect(api.saveAgentDefinition).toHaveBeenCalledWith({ ...DESK, plan }));
+    await waitFor(() =>
+      expect(api.saveAgentDefinition).toHaveBeenCalledWith({ ...DESK_SENT, plan }),
+    );
     fireEvent.click(await screen.findByTestId("agent-section-steps"));
     expect(await screen.findByText("openai · gpt-y")).toBeInTheDocument();
   });
@@ -591,6 +597,27 @@ describe("agents on the Commands page", () => {
     expect(read).toHaveTextContent("Answers questions about sales");
     fireEvent.click(screen.getByTestId("command-duplicate-agent"));
     expect(await screen.findByTestId("agent-name")).toHaveValue("sales_desk_copy");
+  });
+});
+
+describe("the MCP address in the form", () => {
+  it("is shown with a copy button, and is no part of what is saved", async () => {
+    open("/commands?command=agent%3Asales_desk", { editAgent: "sales_desk" });
+    const form = await screen.findByTestId("agent-form");
+    const address = within(form).getByTestId("agent-address");
+    expect(address).toHaveTextContent("https://acme/mcp/agents/sales_desk");
+    expect(
+      within(address).getByRole("button", { name: "Copy the MCP address" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("agent-save"));
+    await waitFor(() => expect(api.saveAgentDefinition).toHaveBeenCalled());
+    expect(api.saveAgentDefinition.mock.calls[0][0]).not.toHaveProperty("mcpAddress");
+  });
+
+  it("is not shown where the MCP server is off", async () => {
+    open("/commands?command=agent%3Anight_run", { editAgent: "night_run" });
+    const form = await screen.findByTestId("agent-form");
+    expect(within(form).queryByTestId("agent-address")).toBeNull();
   });
 });
 

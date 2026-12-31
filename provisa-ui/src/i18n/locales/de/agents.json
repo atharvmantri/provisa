@@ -315,6 +315,7 @@
     "parameter_routeHelp": "Zeigt, wie die Abfrage lief: direkt auf einer Quelle, über mehrere Quellen oder aus dem Cache.",
     "parameter_basisHelp": "Zeigt, worauf jede Schätzung beruht, sofern der Agent es angibt.",
     "parameter_targetHelp": "Was die Schaltfläche verwendet: die Frage, die sie sendet, den Namen des Befehls, den sie ausführt, oder die Adresse der Seite in Provisa, die sie öffnet.",
-    "liveWaiting": "Geben Sie dem Agenten einen Namen, eine Domäne und mindestens eine Rolle, um hier seine Seite zu sehen."
+    "liveWaiting": "Geben Sie dem Agenten einen Namen, eine Domäne und mindestens eine Rolle, um hier seine Seite zu sehen.",
+    "mcpAddress": "MCP-Adresse"
   }
 }

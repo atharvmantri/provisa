@@ -315,6 +315,7 @@
     "parameter_routeHelp": "显示查询的运行方式：直接在一个源上、跨多个源，或来自缓存。",
     "parameter_basisHelp": "在代理提供依据时，显示每个估计值的依据。",
     "parameter_targetHelp": "按钮使用的内容：它发送的问题、它运行的命令的名称，或它打开的页面在 Provisa 中的地址。",
-    "liveWaiting": "请为代理指定名称、域和至少一个角色，以便在此查看其页面。"
+    "liveWaiting": "请为代理指定名称、域和至少一个角色，以便在此查看其页面。",
+    "mcpAddress": "MCP 地址"
   }
 }

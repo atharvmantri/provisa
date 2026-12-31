@@ -13,7 +13,7 @@
 
 import { useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { ActionIcon, Badge, Button, Code, Group, Table, Tabs, Text } from "@mantine/core";
+import { ActionIcon, Badge, Button, Group, Table, Tabs, Text } from "@mantine/core";
 import { MessageCircle, Pencil } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
@@ -25,7 +25,6 @@ import {
   saveAgentDefinition,
   type AgentDefinition,
 } from "../../api/agents";
-import { CopyButton } from "../../components/CopyButton";
 import { DetailTabList } from "../../components/detail/DetailTabList";
 import { entityName } from "../../components/entityName";
 import { FormFooter, FormLayout, FormRead, FormSections } from "../../components/form/FormLayout";
@@ -54,6 +53,7 @@ import {
   type AgentEssential,
   type AgentSection,
 } from "./agentDraft";
+import { AgentAddress } from "./AgentAddress";
 import { AgentFields } from "./AgentFields";
 import type { AgentFieldChoices } from "./fieldParts";
 
@@ -223,7 +223,6 @@ export function AgentPanel({
   section,
   onSection,
   choices,
-  mcpAddress,
   mayChat,
   onSaved,
   onDuplicate,
@@ -235,17 +234,18 @@ export function AgentPanel({
   section: AgentSection;
   onSection: (section: AgentSection) => void;
   choices: AgentFieldChoices;
-  mcpAddress: string | null;
   mayChat: boolean;
   onSaved: () => Promise<void>;
   onDuplicate: () => void;
   onDeleted: () => Promise<void>;
 }) {
   const { t } = useTranslation();
+  const address = agent.mcpAddress ? <AgentAddress address={agent.mcpAddress} /> : null;
   if (editing)
     return (
       <AgentForm
         start={draftOf(agent)}
+        address={address}
         section={section}
         onSection={onSection}
         choices={choices}
@@ -278,14 +278,7 @@ export function AgentPanel({
               {t("agents.open")}
             </Button>
           )}
-          {mcpAddress !== null && (
-            <Group gap={4} wrap="nowrap" miw={0}>
-              <Code className="agent-card__address" title={mcpAddress}>
-                {mcpAddress}
-              </Code>
-              <CopyButton text={mcpAddress} size={14} hint={t("agents.copyAddress")} />
-            </Group>
-          )}
+          {address}
         </Group>
       )}
       <FormRead>
@@ -336,6 +329,7 @@ function AgentForm({
   start,
   taken,
   type,
+  address,
   section,
   onSection,
   choices,
@@ -346,6 +340,8 @@ function AgentForm({
   /** Of a new agent: the names it cannot have. Without them the agent exists and keeps its name. */
   taken?: ReadonlySet<string>;
   type?: ReactNode;
+  /** Its MCP address, to copy; null where the MCP server is off. A new agent has none yet. */
+  address?: ReactNode;
   section: AgentSection;
   onSection: (section: AgentSection) => void;
   choices: AgentFieldChoices;
@@ -393,6 +389,7 @@ function AgentForm({
     <form id="agent-form" onSubmit={save} data-testid="agent-form">
       <PanelBody>
         <SectionTabs value={section} onChange={onSection} />
+        {section === "command" && address}
         <FormLayout>
           <FormSections active={section} fallback="command" onSections={noSections}>
             {type}

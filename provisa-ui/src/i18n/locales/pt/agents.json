@@ -315,6 +315,7 @@
     "parameter_routeHelp": "Mostra como a consulta foi executada: diretamente em uma fonte, em várias fontes ou a partir do cache.",
     "parameter_basisHelp": "Mostra em que cada estimativa se baseia, quando o agente informa.",
     "parameter_targetHelp": "O que o botão usa: a pergunta que envia, o nome do comando que executa ou o endereço no Provisa da página que abre.",
-    "liveWaiting": "Dê ao agente um nome, um domínio e pelo menos uma função para ver a página dele aqui."
+    "liveWaiting": "Dê ao agente um nome, um domínio e pelo menos uma função para ver a página dele aqui.",
+    "mcpAddress": "Endereço MCP"
   }
 }

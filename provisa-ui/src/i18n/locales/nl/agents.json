@@ -315,6 +315,7 @@
     "parameter_routeHelp": "Toont hoe de query is uitgevoerd: rechtstreeks op één bron, over meerdere bronnen of uit de cache.",
     "parameter_basisHelp": "Toont waarop elke schatting berust, als de agent dat aangeeft.",
     "parameter_targetHelp": "Wat de knop gebruikt: de vraag die hij stuurt, de naam van het commando dat hij uitvoert of het adres in Provisa van de pagina die hij opent.",
-    "liveWaiting": "Geef de agent een naam, een domein en ten minste één rol om hier zijn pagina te zien."
+    "liveWaiting": "Geef de agent een naam, een domein en ten minste één rol om hier zijn pagina te zien.",
+    "mcpAddress": "MCP-adres"
   }
 }

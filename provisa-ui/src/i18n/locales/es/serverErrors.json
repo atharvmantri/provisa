@@ -232,7 +232,8 @@
     "environments": {
       "in_use": "{{env}} sigue siendo referido por {{count}} elemento(s). Quite o cambie cada uno y vuelva a eliminarlo.",
       "owner_not_member": "{{user}} creó el entorno {{env}}, pero no es miembro de {{org}}; actuar en él como su propietario requiere ser miembro.",
-      "token_addresses_another": "Este token se emitió para el entorno {{token_env}} y no puede actuar sobre {{env}}."
+      "token_addresses_another": "Este token se emitió para el entorno {{token_env}} y no puede actuar sobre {{env}}.",
+      "materialize_view_required": "Materializar una vista, o cambiar la consulta de una materializada, requiere el derecho 'materialize_view' en cada dominio al que pertenece o que lee. Vistas: {{views}}. Dominios: {{domains}}"
     },
     "front_door": {
       "coordinator_waking": "El entorno se está iniciando. Estará listo en unos cinco minutos.",
@@ -337,7 +338,8 @@
       "org_id_sandbox_prefix": "Los identificadores de organización que empiezan por {{prefix}} están reservados para los sandboxes de demostración.",
       "no_suspension": "No existe esa suspensión en esta organización",
       "suspension_target": "Indique exactamente una suspensión que levantar: un token o una persona",
-      "token_addresses_another": "Este token se emitió para el entorno {{token_env}}; un cambio en la organización necesita uno emitido para prod."
+      "token_addresses_another": "Este token se emitió para el entorno {{token_env}}; un cambio en la organización necesita uno emitido para prod.",
+      "member_by_invitation": "Aquí solo se puede elegir a un miembro de su organización. Invite primero a la persona a unirse a ella."
     },
     "platform": {
       "control_plane_role_required": "Se requiere un administrador de la plataforma.",
@@ -635,7 +637,14 @@
       "trigger_agent_required": "Disparador {{trigger}}: un disparador de agente nombra el agente que inicia",
       "trigger_table_unread": "Disparador {{trigger}}: está en {{table}}, que su rol {{role}} no lee. Un disparador de agente actúa como usted, así que debe estar en una tabla que usted lee",
       "view_calls_agent": "No guardado: la vista {{view}} llama al agente {{agent}}, y una vista no llama a ningún agente. Pregunte al agente en la instrucción que lee la vista.",
-      "view_pivot_refused": "La vista '{{view}}' no se guardó. {{reason}}"
+      "view_pivot_refused": "La vista '{{view}}' no se guardó. {{reason}}",
+      "view_sql_from_entity": "El SQL de la vista '{{view}}' se genera a partir de la entidad '{{entity}}': cambie la entidad o cree una vista propia que la lea",
+      "view_sql_from_entities": "El SQL de la vista '{{view}}' se genera a partir de las entidades de la organización: cambie la entidad o cree una vista propia que la lea",
+      "view_sql_from_library": "El SQL de la vista '{{view}}' se genera a partir de la biblioteca de referencia: cambie sus documentos o cree una vista propia que la lea",
+      "view_sql_from_metrics": "El SQL de la vista '{{view}}' se genera a partir de sus métricas: cámbielas, cambie qué métricas y dimensiones la componen o cree una vista propia que la lea",
+      "golden_record_materialized": "La vista '{{view}}' contiene los registros maestros de la entidad '{{entity}}', por lo que sigue materializada; elimine la vista para dejar de adoptarlos",
+      "materialize_view_required": "Materializar la vista {{view}} requiere el derecho 'materialize_view' en cada dominio al que pertenece o que lee: {{domains}}",
+      "metric_rewrites_materialized": "Cambiar la métrica {{metric}} cambiaría la consulta de las vistas materializadas {{views}}, lo que requiere el derecho 'materialize_view' en cada dominio al que pertenecen o que leen."
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",
@@ -726,7 +735,8 @@
       "no_fields_to_update": "No hay campos para actualizar",
       "self_role_change": "Un usuario no puede cambiar su propio rol. Solicite a otro administrador.",
       "user_not_found": "No se encontró el usuario",
-      "username_taken": "El usuario '{{username}}' ya existe"
+      "username_taken": "El usuario '{{username}}' ya existe",
+      "account_beyond_org": "Esta cuenta también pertenece a otra organización o tiene un derecho de plataforma. Solo la propia persona o un administrador de la plataforma puede cambiarla; usted puede quitarla de su organización."
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
@@ -760,6 +770,8 @@
       "undefined_variable_property": "{{clause}} lee {{variable}}, que nada en la sentencia vincula: una variable se vincula con un patrón MATCH, WITH, UNWIND o CALL. Vinculadas aquí: {{bound}}. ¿Quería decir {{suggestion}}? {{owner}} está vinculada a :{{label}}, que tiene una propiedad {{variable}}.",
       "undefined_variable_properties": "{{clause}} lee {{variable}}, que nada en la sentencia vincula: una variable se vincula con un patrón MATCH, WITH, UNWIND o CALL. Vinculadas aquí: {{bound}}. ¿Quería decir {{suggestions}}? Cada una está vinculada a una etiqueta con una propiedad {{variable}}.",
       "non_finite_number": "La respuesta contiene un número que JSON no puede representar: {{column}} es {{value}}.",
+      "nested_too_deep": "La consulta está anidada a demasiada profundidad para que este motor la planifique. Cada salto de una ruta añade un nivel: dé a la ruta un límite de saltos, o uno menor.",
+      "too_many_stages": "La consulta tiene más etapas de las que este motor ejecuta en una consulta. Cada salto de una ruta añade etapas: dé a la ruta un límite de saltos menor o indique menos tipos de relación.",
       "try_cast_needs_postgres_16": "toInteger, toFloat y toBoolean de un valor que puede no convertirse requieren PostgreSQL 16 o posterior en este motor.",
       "relationship_unread": "No se pudo leer una relación, así que sus aristas no se muestran: {{statement}}: {{reason}}",
       "_modelPartKept": "Los datos del modelo que esta sentencia escribió antes de fallar se conservan; lo que escribió en la sesión de grafo se ha deshecho."
@@ -1026,7 +1038,8 @@
     "import": {
       "include_outside_upload": "{{path}} está fuera del proyecto subido; un proyecto solo lee sus propios archivos.",
       "filter_value_refused": "{{value}} no puede ser un valor en un filtro de permiso: un valor es una cadena, un número, true, false, null, una lista de estos o una variable de sesión.",
-      "filter_operator_refused": "{{operator}} no es un operador con el que se pueda convertir un filtro de permiso."
+      "filter_operator_refused": "{{operator}} no es un operador con el que se pueda convertir un filtro de permiso.",
+      "materialize_view_required": "Materializar una vista, o cambiar la consulta de una materializada, requiere el derecho 'materialize_view' en cada dominio al que pertenece o que lee. Vistas: {{views}}. Dominios: {{domains}}"
     },
     "relationship": {
       "name_taken": "El nombre «{{name}}» lo ocupa la relación «{{held_by}}». Dé otro nombre a esta.",
@@ -1223,7 +1236,8 @@
       "no_source": "El bloque {{at}} de la página de {{name}} no lee filas de una fuente propia",
       "value_refused": "Se rechazó un valor de la página: {{reason}}",
       "widget_refused": "Se denegaron los datos de este widget: {{reason}}",
-      "plan_not_fixed": "El plan no se puede fijar: {{reason}}"
+      "plan_not_fixed": "El plan no se puede fijar: {{reason}}",
+      "command_outside_domains": "No se guardó: el comando {{command}} está en el dominio {{domain}}, que no es uno de los dominios del agente. Añada {{domain}} en Otros dominios o quite el comando."
     },
     "improvement_request": {
       "sign_in_required": "Inicie sesión para pedir una corrección.",
@@ -1258,6 +1272,9 @@
       "term_not_offered": "Ningún término en servicio que pueda elegir se llama {{type}}.",
       "separate_taken": "Ya existe un término llamado {{name}}.",
       "bad_choice": "Elija un término existente, o uno aparte, para un tipo de nombre encontrado en el texto."
+    },
+    "config": {
+      "materialize_view_required": "Materializar una vista, o cambiar la consulta de una materializada, requiere el derecho 'materialize_view' en cada dominio al que pertenece o que lee. Vistas: {{views}}. Dominios: {{domains}}"
     }
   }
 }

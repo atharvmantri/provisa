@@ -235,6 +235,7 @@ for (const width of [1280, 1900]) {
     const {
       name: _name,
       uri: _uri,
+      mcpAddress: _mcpAddress,
       ...body
     } = await (await request.get(definition, { headers })).json();
     const plan = [

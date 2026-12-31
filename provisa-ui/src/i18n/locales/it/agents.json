@@ -315,6 +315,7 @@
     "parameter_routeHelp": "Mostra come è stata eseguita la query: direttamente su una sorgente, su più sorgenti o dalla cache.",
     "parameter_basisHelp": "Mostra su che cosa si basa ogni stima, quando l'agente lo indica.",
     "parameter_targetHelp": "Ciò che il pulsante usa: la domanda che invia, il nome del comando che esegue o l'indirizzo in Provisa della pagina che apre.",
-    "liveWaiting": "Dai all'agente un nome, un dominio e almeno un ruolo per vedere qui la sua pagina."
+    "liveWaiting": "Dai all'agente un nome, un dominio e almeno un ruolo per vedere qui la sua pagina.",
+    "mcpAddress": "Indirizzo MCP"
   }
 }

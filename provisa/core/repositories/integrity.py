@@ -546,9 +546,9 @@ class TableNames:
     """What SQL text may call one registered table, letter case aside: the one answer for a view,
     a materialized view, a metric, a row filter and an agent's query (REQ-1918, REQ-2438).
 
-    Its registered name is it whatever qualifies it. Any other of its ``names`` -- its alias, the
-    name its naming convention serves -- is it only bare or qualified by its own domain or schema:
-    a view served as ``orders`` is not the ``raw.orders`` it reads."""
+    Each of its ``names`` -- its registered name, its alias, the name its naming convention
+    serves -- is it bare or qualified by its own domain or schema: a view registered or served as
+    ``orders`` is not the ``raw.orders`` it reads."""
 
     registered: str
     names: frozenset[str]
@@ -569,8 +569,6 @@ class TableNames:
     def include(self, said: Said) -> bool:
         """Whether ``said`` names this table."""
         qualifier, name = said[0], said[1].lower()
-        if name == self.registered:
-            return True
         return name in self.names and (qualifier is None or qualifier.lower() in self.qualifiers)
 
 
@@ -586,10 +584,16 @@ def names_in_sql(sql: str) -> tuple[set[str], set[str]]:
     return {name for _, name in said}, metric_names
 
 
-def _said_in_sql(sql: str) -> tuple[set[Said], set[str]]:
+def tables_in_sql(sql: str) -> set[Said]:
+    """The tables a SQL text names, each with what qualifies it (:meth:`TableNames.include`).
+    Read as a view's or a row filter's save reads it. ``ValueError`` for text that does not parse."""
+    return _said_in_sql(sql, read="postgres")[0]
+
+
+def _said_in_sql(sql: str, read: str | None = None) -> tuple[set[Said], set[str]]:
     """:func:`names_in_sql`, each relation with what qualifies it."""
     try:
-        statement = sqlglot.parse_one(sql)
+        statement = sqlglot.parse_one(sql, read=read)
     except SqlglotError as e:
         raise ValueError(f"SQL could not be parsed, so what it reads is unknown: {e}") from e
     relations: set[Said] = set()

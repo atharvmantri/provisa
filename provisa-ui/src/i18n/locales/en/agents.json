@@ -315,6 +315,7 @@
     "parameter_routeHelp": "Shows how the query ran: directly on one source, across several sources, or from the cache.",
     "parameter_basisHelp": "Shows what each estimate rests on, where the agent gives it.",
     "parameter_targetHelp": "What the button uses: the question it sends, the name of the command it runs, or the address in Provisa of the page it opens.",
-    "liveWaiting": "Give the agent a name, a domain and at least one role to see its page here."
+    "liveWaiting": "Give the agent a name, a domain and at least one role to see its page here.",
+    "mcpAddress": "MCP address"
   }
 }
