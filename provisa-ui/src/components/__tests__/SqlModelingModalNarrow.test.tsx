@@ -15,6 +15,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { act, fireEvent, render, screen } from "../../test-utils/render";
 import i18n from "../../i18n";
+import { setStored } from "../../lib/browserStorage";
 
 vi.mock("../../context/AuthContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../context/AuthContext")>()),
@@ -104,7 +105,7 @@ describe("SqlModelingModal's schema pane in a narrow dialog", () => {
   });
 
   it("is drawn no wider than leaves the controls their room, and keeps the width chosen", () => {
-    localStorage.setItem("provisa.sqlModeling.schemaWidth", "640");
+    setStored("provisa.sqlModeling.schemaWidth", "640");
     modalAt(780);
     expect(paneWidth()).toBeLessThanOrEqual(780 - 320);
     resizeTo(1700);

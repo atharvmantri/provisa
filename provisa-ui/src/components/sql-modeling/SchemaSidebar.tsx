@@ -19,7 +19,17 @@ import { Tip } from "../Tip";
 import { SplitHandle } from "../list/SplitHandle";
 import { useResizableSize } from "../../hooks/useResizableSize";
 
+/** The least and the most the tree is wide (px). */
+const PANE_MIN = 160;
+const PANE_MAX = 640;
+/** What the tree leaves the editor and the toolbars beside it (px). */
+const BESIDE_MIN = 320;
+/** Below this width of the row the tree and the editor do not fit side by side: it is folded. */
+const SIDE_BY_SIDE_MIN = 640;
+
 interface SchemaSidebarProps {
+  /** The width of the row the tree shares with the editor; null until it is laid out. */
+  rowWidth: number | null;
   domainGroups: Record<string, ListedTable[]>;
   expandedDomains: Set<string>;
   toggleDomain: (d: string) => void;
@@ -31,6 +41,7 @@ interface SchemaSidebarProps {
 }
 
 export function SchemaSidebar({
+  rowWidth,
   domainGroups,
   expandedDomains,
   toggleDomain,
@@ -41,20 +52,29 @@ export function SchemaSidebar({
   insertAtCursor,
 }: SchemaSidebarProps) {
   const { t } = useTranslation();
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // REQ-2277 (POLLY LEAVES THE PAGE ITS ROOM): folded in a narrow row, with its tab to open it. The
+  // reader's choice is held apart for each, so the tree comes back with the room.
+  const [openWide, setOpenWide] = useState(true);
+  const [openNarrow, setOpenNarrow] = useState(false);
+  const narrow = rowWidth !== null && rowWidth < SIDE_BY_SIDE_MIN;
+  const sidebarOpen = narrow ? openNarrow : openWide;
+  const setSidebarOpen = narrow ? setOpenNarrow : setOpenWide;
+  const most = rowWidth === null ? PANE_MAX : Math.min(PANE_MAX, rowWidth - BESIDE_MIN);
   // REQ-2277: the tree's width is dragged at its right edge and kept per browser, as the SQL
   // page's schema tree is (SchemaBrowser).
   const {
     ref: paneRef,
-    size: paneWidth,
+    size: keptWidth,
     startResize,
     onHandleKeyDown,
   } = useResizableSize<HTMLDivElement>("provisa.sqlModeling.schemaWidth", {
     initial: 210,
-    min: 160,
-    max: 640,
+    min: PANE_MIN,
+    max: most,
     edge: "right",
   });
+  // The kept width is untouched where the row has no room for it.
+  const paneWidth = Math.max(PANE_MIN, Math.min(keptWidth, most));
 
   return (
     <div
