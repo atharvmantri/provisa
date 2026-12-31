@@ -1910,8 +1910,14 @@ async def _load_and_build(
 
     await _load_org_settings(state._default_runtime())
 
+    # REQ-120: which announcement that sign-in was turned on the file read below is as new as.
+    from provisa.auth import sign_in_turned_on
+
+    turned_on = sign_in_turned_on.about_to_read_config(state.admin_db)
+
     path = Path(config_path)
     if not path.exists():
+        sign_in_turned_on.config_read(state.admin_db, turned_on)
         return
 
     # read_config_with_includes (not a bare yaml.safe_load) — config_path may be a wrapper file
@@ -1974,6 +1980,7 @@ async def _load_and_build(
     from provisa.auth.wiring import bind_auth_config
 
     bind_auth_config(state, raw_config.get("auth"))
+    sign_in_turned_on.config_read(state.admin_db, turned_on)
 
     # Load config into PG (and create the engine catalogs)
     from provisa.core.demo_secrets import launched_directory, resolving

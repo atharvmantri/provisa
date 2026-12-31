@@ -785,7 +785,6 @@ export function CommandsPage() {
           await load();
           setNewAgent(null);
           openCommand("agent", name);
-          setEditingAgent(name);
         }}
         onCancel={() => setNewAgent(null)}
       />
