@@ -450,6 +450,39 @@ def test_a_reader_of_one_domain_follows_it_to_nothing_and_is_told_no_name(party)
     assert [w for w in ("billing", "accounts", "entity_pairs", "entitypairs") if w in said] == []
 
 
+def _listed(boot, user: str, role: str) -> tuple[set[str], set[tuple[str, str]]]:
+    """The domains the admin lists for ``role``, and its tables, each by its domain and alias."""
+    query = "{ domains { id } tables { domainId tableName alias } }"
+    out = _call(boot, user, role, "POST", "/admin/graphql", {"query": query})
+    assert "errors" not in out, out
+    return (
+        {d["id"] for d in out["data"]["domains"]},
+        {(t["domainId"], t["alias"] or t["tableName"]) for t in out["data"]["tables"]},
+    )
+
+
+def test_a_reader_of_one_domain_walks_to_nothing_in_cypher(party):
+    found = _cypher(
+        party,
+        "carla",
+        "crm_reader",
+        "MATCH (c)-[:IS_PARTY]->(p) OPTIONAL MATCH (c)-[:PARTY_HAS_ACCOUNT]->(a) "
+        "RETURN c.id AS customer, a AS account",
+    )
+    assert found["rows"] == [{"customer": 1, "account": None}], found
+
+
+def test_the_admin_lists_the_key_map_to_the_readers_of_both_domains_and_no_other(party):
+    key_map = ("billing", "billing__crm__entity_pairs")
+    domains, tables = _listed(party, "beth", "both_reader")
+    assert key_map in tables
+    # Its reader holds no right in the Entities domain, and is not listed it.
+    assert "entities" not in domains
+    domains, tables = _listed(party, "carla", "crm_reader")
+    assert "billing" not in domains
+    assert {t for t in tables if t[0] == "billing"} == set()
+
+
 def test_a_rows_rules_and_masks_hold_along_the_cross_domain_relationship(party):
     # The one customer is withheld from this role, and with it the way from the account to it.
     accounts, _ = _root(party, "rita", "ruled", "accounts")
