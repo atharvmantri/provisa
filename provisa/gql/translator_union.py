@@ -45,6 +45,7 @@ from provisa.gql.select_builder import (
 from provisa.gql.translator_helpers import (
     _const_literal,
     _make_junction_joins,
+    composite_key_on,
     edge_properties_column,
     edge_type_column,
     via_alias_for,
@@ -228,6 +229,35 @@ DOMAIN_UNION = "provisa_domain_union"
 #: Meta of a read of every relationship that reads none (_build_all_rels_union): no relationship
 #: the hop can be, so it matches no row.
 READS_NOTHING = "provisa_reads_nothing"
+
+
+def _union_hop_on(rm: "RelationshipMapping", sa: str, ta: str) -> exp.Expr:
+    """The join condition of an FK/PK relationship read from ``sa`` to ``ta``."""
+    composite = composite_key_on(rm, sa, ta)
+    if composite is not None:
+        return composite
+    return exp.EQ(
+        this=(
+            _const_literal(rm.source_constant)
+            if rm.source_constant is not None
+            else (
+                fill_alias(rm.source_expr, sa, quoted=False)
+                if rm.source_expr is not None
+                else exp.Column(
+                    this=exp.Identifier(this=rm.source_read, quoted=True),
+                    table=exp.Identifier(this=sa),
+                )
+            )
+        ),
+        expression=(
+            fill_alias(rm.target_expr, ta, quoted=False)
+            if rm.target_expr is not None
+            else exp.Column(
+                this=exp.Identifier(this=rm.target_read, quoted=True),
+                table=exp.Identifier(this=ta),
+            )
+        ),
+    )
 
 
 @dataclass(frozen=True, eq=False)
@@ -866,28 +896,7 @@ class _UnionMixin:  # mixin for _Translator
                         ),
                         alias=ta,
                     ),
-                    on=exp.EQ(
-                        this=(
-                            _const_literal(rm.source_constant)
-                            if rm.source_constant is not None
-                            else (
-                                fill_alias(rm.source_expr, sa, quoted=False)
-                                if rm.source_expr is not None
-                                else exp.Column(
-                                    this=exp.Identifier(this=rm.source_read, quoted=True),
-                                    table=exp.Identifier(this=sa),
-                                )
-                            )
-                        ),
-                        expression=(
-                            fill_alias(rm.target_expr, ta, quoted=False)
-                            if rm.target_expr is not None
-                            else exp.Column(
-                                this=exp.Identifier(this=rm.target_read, quoted=True),
-                                table=exp.Identifier(this=ta),
-                            )
-                        ),
-                    ),
+                    on=_union_hop_on(rm, sa, ta),
                     join_type="INNER",
                 )
             own_nm = self._lm.nodes[rm.source_label]

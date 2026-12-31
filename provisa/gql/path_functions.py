@@ -46,7 +46,12 @@ from provisa.gql.expr_ast import Literal as CypherLiteral
 from provisa.gql.expr_ast import walk as expr_nodes
 from provisa.gql.ir import MatchClause, NodePattern, PathFunction, RelPattern, WhereClause
 from provisa.gql.path_walk import UNLABELLED_ENDS, _json_list, concat
-from provisa.gql.translator_helpers import _make_junction_joins, is_bound, via_column  # REQ-1586
+from provisa.gql.translator_helpers import (  # REQ-1586
+    _make_junction_joins,
+    composite_key_on,
+    is_bound,
+    via_column,
+)
 
 # Requirements: REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-2376
 
@@ -417,6 +422,9 @@ def _select_candidate_paths(
 
 def _hop_on(rel: RelationshipMapping, src_ref: str, tgt_alias: str) -> Any:
     """The ON condition of a single FK/PK hop from ``src_ref`` to ``tgt_alias``."""
+    composite = composite_key_on(rel, src_ref, tgt_alias)
+    if composite is not None:
+        return composite
     return exp.EQ(
         this=(
             exp.Literal.string(str(rel.source_constant))
@@ -1490,28 +1498,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             nxt_nm = self._lm.nodes[rel_mapping.target_label]
             is_last = i == len(path) - 1
             nxt_alias = (tgt_var or nxt_nm.table_name) if is_last else f"_hop{i + 1}"
-            on_cond = exp.EQ(
-                this=(
-                    exp.Literal.string(str(rel_mapping.source_constant))
-                    if rel_mapping.source_constant is not None
-                    else (
-                        fill_alias(rel_mapping.source_expr, prev_alias)
-                        if rel_mapping.source_expr is not None
-                        else exp.Column(
-                            this=exp.Identifier(this=rel_mapping.source_read, quoted=True),
-                            table=exp.Identifier(this=prev_alias),
-                        )
-                    )
-                ),
-                expression=(
-                    fill_alias(rel_mapping.target_expr, nxt_alias)
-                    if rel_mapping.target_expr is not None
-                    else exp.Column(
-                        this=exp.Identifier(this=rel_mapping.target_read, quoted=True),
-                        table=exp.Identifier(this=nxt_alias),
-                    )
-                ),
-            )
+            on_cond = _hop_on(rel_mapping, prev_alias, nxt_alias)
             join_table = exp.alias_(
                 exp.Table(
                     this=exp.Identifier(this=nxt_nm.sql_table_name, quoted=True),

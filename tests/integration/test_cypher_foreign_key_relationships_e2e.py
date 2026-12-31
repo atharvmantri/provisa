@@ -69,10 +69,8 @@ def _table(source: str, schema: str, name: str, *columns: tuple[str, str], **of:
                 "not_null": c in of.get("required", ("id",)),
                 **(
                     {
-                        "masks": [
-                            {"to": [_WRITER, _READER], "mask": None},
-                            {"mask": {"type": "constant", "value": 0}},
-                        ]
+                        # A reader no entry names reads it as null (REQ-2153).
+                        "masks": [{"to": [_WRITER, _READER], "mask": None}]
                     }
                     if c == keyed
                     else {}

@@ -146,6 +146,32 @@ def test_a_composite_key_is_set_in_each_empty_column(s, verb, visit, set_):
     assert [c for c in ("region", "code") if f'"{c}"' in written] == set_
 
 
+@pytest.mark.parametrize(
+    "read",
+    [
+        "MATCH (v:Visit)-[:AT]->(t:Site) RETURN v.id AS v, t.name AS t",
+        "MATCH (t:Site)<-[:AT]-(v:Visit) RETURN v.id AS v, t.name AS t",
+        "MATCH (v:Visit)-[r]->(t:Site) RETURN v.id AS v, t.name AS t",
+        "MATCH (v:Visit)-[:AT]->(t) RETURN v.id AS v, t.name AS t",
+        "MATCH (v:Visit)-[:AT]->(t:Site) WITH v, t RETURN v.id AS v, t.name AS t",
+        "MATCH p = shortestPath((v:Visit {id: 2})-[:AT]->(t:Site)) RETURN v.id AS v, t.name AS t",
+    ],
+)
+def test_a_composite_keys_relationship_is_read_by_every_column_of_it(s, read):
+    # Visit 3 is of a site 1 of another region: one column of the key is not the key.
+    s.duck.execute("UPDATE s.visit SET code = 1 WHERE id IN (2, 3)")
+    assert s.run(read) == [{"v": 2, "t": "s1"}]
+
+
+def test_a_delete_empties_each_column_of_a_composite_key(s):
+    s.duck.execute("UPDATE s.visit SET code = 1 WHERE id = 2")
+    done = Run(s, "MATCH (:Visit)-[r:AT]->(:Site) DELETE r")
+    assert s.duck.execute("SELECT region, code FROM s.visit WHERE id = 2").fetchall() == [
+        (None, None)
+    ]
+    assert done.counted.relationships_deleted == 1
+
+
 def test_a_composite_key_partly_another_rows_is_the_sessions(s):
     done = Run(s, "MATCH (v:Visit {id: 3}), (t:Site {region: 'eu', code: 1}) CREATE (v)-[:AT]->(t)")
     assert s.sent == []
