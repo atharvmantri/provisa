@@ -116,6 +116,22 @@ class GraphModel(ModelView):
         # False: a rebuild has replaced the context since the request read it.
         self.current = context is self.surface.context
 
+    def masked(self) -> dict[int, frozenset[str]]:
+        """By table id, each column the role does not read as it is stored (REQ-665): through a mask
+        or a fake of its own, or, for a set of held roles, where any of them reads it so or is not
+        served it, whichever row it is of."""
+        from provisa.compiler.rls import PLAIN
+
+        out: dict[int, set[str]] = {}
+        for (table_id, reader), columns in self.masking_rules.items():
+            if reader == self.role_id:
+                out.setdefault(table_id, set()).update(columns)
+        for table_id, reads in self.surface.rls.member_reads.items():
+            for column, treatments in reads.columns.items():
+                if any(rank != PLAIN for rank, _, _ in treatments):
+                    out.setdefault(table_id, set()).add(column)
+        return {table_id: frozenset(columns) for table_id, columns in out.items()}
+
 
 def kept_label_map(
     model: GraphModel,

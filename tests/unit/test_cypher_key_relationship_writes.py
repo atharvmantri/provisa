@@ -1,0 +1,435 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 3c6622c5-983c-4617-b06f-8016b89ca51c
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A Cypher write of a relationship a foreign key gives (REQ-665, amended 2026-12-29): what could
+update the model does, otherwise it goes into the session, and the answer says why."""
+
+# Requirements: REQ-665, REQ-2176
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from typing import Any
+
+import pytest
+
+from provisa.compiler.write_admission import WriteNotAdmitted, WriteNotSupported
+from provisa.core.statement_warnings import collecting
+from provisa.cypher import key_relationships as kr
+from provisa.cypher.counters import counting
+from provisa.cypher.parser import CypherParseError
+from provisa.cypher.write_translator import CypherWriteParseError
+from provisa.ephemeral import seam, store
+from provisa.ephemeral.then import Answered
+from provisa.gql.label_map import ColumnFacts, RelationshipMapping
+from tests.unit.ephemeral_harness import Session
+
+pytestmark = pytest.mark.unit
+
+_MODEL = {
+    "Person": ({"id": "integer", "name": "text"}, "(1, 'ann'), (2, 'bo')"),
+    "Pet": (
+        {"id": "integer", "name": "text", "owner_id": "integer"},
+        "(1, 'rex', 1), (2, 'tom', NULL)",
+    ),
+    "Site": ({"region": "text", "code": "integer", "name": "text"}, "('eu', 1, 's1')"),
+    "Visit": (
+        {"id": "integer", "region": "text", "code": "integer"},
+        "(1, NULL, NULL), (2, 'eu', NULL), (3, 'us', NULL)",
+    ),
+}
+
+
+def _key(rel_type: str, source: str, target: str, on: str, to: str, **given) -> Any:
+    return RelationshipMapping(
+        rel_type, source, target, on, to, rel_type.lower(), registered=True, **given
+    )
+
+
+class Run:
+    """What one statement did: its answer, its counters and what it said."""
+
+    def __init__(self, s: Session, statement: str, **params: Any) -> None:
+        with collecting() as said, counting() as counted:
+            self.made = asyncio.run(
+                seam.write(statement, params, s.model, s.session, s.state, s.read, s.write)
+            )
+            if self.made is None:
+                asyncio.run(s.write(statement, params))
+        self.whole = self.made is None
+        self.said = [(w.params["type"], w.params["reason"]) for w in said]
+        self.counted = counted
+
+    @property
+    def rows(self) -> list[dict[str, Any]]:
+        assert isinstance(self.made, Answered)
+        return self.made.rows
+
+
+@pytest.fixture
+def s(monkeypatch) -> Session:
+    s = Session(
+        monkeypatch,
+        _MODEL,
+        relationships=[
+            _key("OWNED_BY", "Pet", "Person", "owner_id", "id"),
+            _key("OWNS", "Person", "Pet", "id", "owner_id", many=True),
+            _key("AT", "Visit", "Site", "region,code", "region,code"),
+        ],
+    )
+    site = s.model.nodes["Site"]
+    site.pk_columns, site.id_column = ["region", "code"], "region"
+    site.column_facts = ColumnFacts(frozenset({"region", "code"}), frozenset())
+    return s
+
+
+def _facts(s: Session, label: str, *, not_null=("id",), masked=()) -> None:
+    s.model.nodes[label].column_facts = ColumnFacts(frozenset(not_null), frozenset(masked))
+
+
+def _owner(s: Session, pet: int) -> Any:
+    return s.duck.execute(f"SELECT owner_id FROM s.pet WHERE id = {pet}").fetchall()[0][0]
+
+
+def _owners(s: Session, pet: int) -> list[str]:
+    read = f"MATCH (:Pet {{id: {pet}}})-[:OWNED_BY]->(p:Person) RETURN p.name AS n"
+    return sorted(r["n"] for r in s.run(read))
+
+
+def _ends(pet: int, person: int) -> str:
+    return f"MATCH (a:Pet {{id: {pet}}}), (b:Person {{id: {person}}}) "
+
+
+_VERBS = pytest.mark.parametrize("verb", ["CREATE", "MERGE"])
+
+
+# --- the key is set in the row that holds it -----------------------------------------------------
+
+
+@_VERBS
+@pytest.mark.parametrize(
+    "made", ["(a)-[:OWNED_BY]->(b)", "(b)<-[:OWNED_BY]-(a)", "(b)-[:OWNS]->(a)"]
+)
+def test_an_empty_key_is_set_whichever_end_holds_it(s, verb, made):
+    done = Run(s, f"{_ends(2, 2)}{verb} {made}")
+    assert _owner(s, 2) == 2
+    assert done.counted.relationships_created == 1
+    assert done.said == []
+    assert store.graph(s.session).empty
+    [sent] = s.sent
+    # One governed UPDATE, whose own condition is that the key is still empty.
+    assert sent.startswith("UPDATE") and '"owner_id" IS NULL' in sent
+    assert _owners(s, 2) == ["bo"]
+
+
+@_VERBS
+@pytest.mark.parametrize(("visit", "set_"), [(1, ["region", "code"]), (2, ["code"])])
+def test_a_composite_key_is_set_in_each_empty_column(s, verb, visit, set_):
+    done = Run(
+        s,
+        f"MATCH (v:Visit {{id: {visit}}}), (t:Site {{region: 'eu', code: 1}}) {verb} (v)-[:AT]->(t)",
+    )
+    assert s.duck.execute(f"SELECT region, code FROM s.visit WHERE id = {visit}").fetchall() == [
+        ("eu", 1)
+    ]
+    assert done.counted.relationships_created == 1
+    [sent] = s.sent
+    written = sent.split(" WHERE ")[0]
+    assert [c for c in ("region", "code") if f'"{c}"' in written] == set_
+
+
+def test_a_composite_key_partly_another_rows_is_the_sessions(s):
+    done = Run(s, "MATCH (v:Visit {id: 3}), (t:Site {region: 'eu', code: 1}) CREATE (v)-[:AT]->(t)")
+    assert s.sent == []
+    assert done.said == [("AT", kr.HELD)]
+
+
+# --- it points there already, or elsewhere -------------------------------------------------------
+
+
+@_VERBS
+def test_a_row_that_points_there_already_is_left_and_nothing_is_sent(s, verb):
+    done = Run(s, f"{_ends(1, 1)}{verb} (a)-[:OWNED_BY]->(b)")
+    assert s.sent == []
+    assert done.said == []
+    assert done.counted.relationships_created == 0
+    assert store.graph(s.session).empty
+
+
+@_VERBS
+def test_a_row_that_points_elsewhere_keeps_it_and_the_session_has_the_other(s, verb):
+    done = Run(s, f"{_ends(1, 2)}{verb} (a)-[:OWNED_BY]->(b)")
+    assert s.sent == []
+    assert _owner(s, 1) == 1
+    assert done.said == [("OWNED_BY", kr.HELD)]
+    assert done.counted.relationships_created == 1
+    assert _owners(s, 1) == ["ann", "bo"]
+
+
+def test_a_merge_of_one_the_session_has_matches_it(s):
+    Run(s, f"{_ends(1, 2)}MERGE (a)-[:OWNED_BY]->(b)")
+    again = Run(s, f"{_ends(1, 2)}MERGE (a)-[:OWNED_BY]->(b)")
+    assert again.counted.relationships_created == 0
+    assert again.said == []
+    assert _owners(s, 1) == ["ann", "bo"]
+
+
+def test_the_sessions_is_read_beside_the_models_every_way(s):
+    Run(s, f"{_ends(1, 2)}CREATE (a)-[:OWNED_BY {{since: 4}}]->(b)")
+    read = "MATCH (a:Pet)-[r]->(b:Person) RETURN b.name AS b, type(r) AS t"
+    assert sorted(tuple(r.values()) for r in s.run(read)) == [
+        ("ann", "OWNED_BY"),
+        ("bo", "OWNED_BY"),
+    ]
+    assert len(s.run("MATCH (b:Person)<-[:OWNED_BY]-(a:Pet) RETURN b.name AS b")) == 2
+    assert s.run("MATCH (:Pet)-[r:OWNED_BY]->(:Person) RETURN count(r) AS n") == [{"n": 2}]
+    since = "MATCH (:Pet)-[r:OWNED_BY {since: 4}]->(b:Person) RETURN b.name AS b"
+    assert s.run(since) == [{"b": "bo"}]
+    # The row still holds the key it held.
+    assert s.run("MATCH (a:Pet {id: 1}) RETURN a.owner_id AS o") == [{"o": 1}]
+
+
+def test_one_with_properties_is_the_sessions_and_reads_nothing_of_the_key(s):
+    done = Run(s, f"{_ends(2, 2)}CREATE (a)-[:OWNED_BY {{since: 4}}]->(b)")
+    assert s.sent == []
+    assert _owner(s, 2) is None
+    assert done.said == [("OWNED_BY", kr.HAS_PROPERTIES)]
+
+
+def test_a_key_naming_no_one_row_is_the_sessions(s):
+    s.model.nodes["Person"].pk_columns = ["name"]
+    done = Run(s, f"{_ends(2, 2)}CREATE (a)-[:OWNED_BY]->(b)")
+    assert s.sent == []
+    assert done.said == [("OWNED_BY", kr.NO_ONE_ROW)]
+
+
+# --- what the role and the source take, and what an answer may tell ------------------------------
+
+
+def _refuse(exc: Exception):
+    def admit(sql: str) -> None:
+        raise exc
+
+    return admit
+
+
+@_VERBS
+@pytest.mark.parametrize(
+    ("exc", "why"),
+    [
+        (WriteNotAdmitted("role r may not update pet: owner_id = 7 is secret"), kr.NOT_THE_ROLES),
+        (WriteNotSupported("pet", "update"), kr.NOT_THE_SOURCES),
+    ],
+)
+def test_a_write_the_model_does_not_take_is_the_sessions(s, verb, exc, why):
+    s.admit = _refuse(exc)
+    done = Run(s, f"{_ends(2, 2)}{verb} (a)-[:OWNED_BY]->(b)")
+    assert s.sent == []
+    assert _owner(s, 2) is None
+    assert done.said == [("OWNED_BY", why)]
+    assert _owners(s, 2) == ["bo"]
+
+
+def test_an_error_of_the_statement_itself_is_still_one(s):
+    s.admit = _refuse(RuntimeError("the source failed"))
+    with pytest.raises(RuntimeError, match="the source failed"):
+        Run(s, f"{_ends(2, 2)}CREATE (a)-[:OWNED_BY]->(b)")
+    assert store.graph(s.session).empty
+
+
+def _hide_owner(s: Session) -> None:
+    pet = s.model.nodes["Pet"]
+    s.model.nodes["Pet"] = replace(
+        pet,
+        properties={k: v for k, v in pet.properties.items() if k != "owner_id"},
+        physical_properties={k: v for k, v in pet.physical_properties.items() if k != "owner_id"},
+        property_types=tuple(t for t in pet.property_types if t[0] != "owner_id"),
+    )
+
+
+@pytest.mark.parametrize("how", ["hidden", "masked key", "masked referenced"])
+def test_a_key_the_role_does_not_read_tells_nothing_of_where_it_points(s, how):
+    if how == "hidden":
+        _hide_owner(s)
+    elif how == "masked key":
+        _facts(s, "Pet", masked=("owner_id",))
+    else:
+        _facts(s, "Person", masked=("id",))
+    # Points there, elsewhere, and nowhere: one answer, one count, and nothing is sent.
+    for pet, person in ((1, 1), (1, 2), (2, 2)):
+        done = Run(s, f"{_ends(pet, person)}CREATE (a)-[:OWNED_BY]->(b)")
+        assert done.said == [("OWNED_BY", kr.NOT_THE_ROLES)]
+        assert done.counted.relationships_created == 1
+    assert s.sent == []
+    assert (_owner(s, 1), _owner(s, 2)) == (1, None)
+
+
+# --- two writers ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("other", "said"), [(1, [("OWNED_BY", kr.HELD)]), (2, [])])
+def test_a_key_another_writer_set_since_it_was_read_is_not_overwritten(s, other, said):
+    s.admit = lambda sql: s.duck.execute(f"UPDATE s.pet SET owner_id = {other} WHERE id = 2")
+    done = Run(s, f"{_ends(2, 2)}CREATE (a)-[:OWNED_BY]->(b)")
+    assert _owner(s, 2) == other
+    assert done.said == said
+    assert done.counted.relationships_created == len(said)
+
+
+# --- a row the CREATE makes ----------------------------------------------------------------------
+
+
+def test_a_row_made_with_its_relationship_is_written_with_the_key(s):
+    done = Run(s, "MATCH (b:Person {id: 2}) CREATE (a:Pet {id: 7, name: 'new'})-[:OWNED_BY]->(b)")
+    [sent] = s.sent
+    assert sent.startswith("INSERT") and '"owner_id"' in sent
+    assert _owner(s, 7) == 2
+    assert (done.counted.nodes_created, done.counted.relationships_created) == (1, 1)
+    assert done.said == []
+
+
+def test_both_rows_made_the_one_the_key_names_is_first(s):
+    done = Run(s, "CREATE (a:Pet {id: 7, name: 'new'})-[:OWNED_BY]->(b:Person {id: 9, name: 'di'})")
+    assert ["person" in q for q in s.sent] == [True, False]
+    assert _owner(s, 7) == 9
+    assert (done.counted.nodes_created, done.counted.relationships_created) == (2, 1)
+
+
+def test_a_row_made_where_the_matched_one_holds_the_key(s):
+    done = Run(
+        s, "MATCH (a:Pet {id: 2}) CREATE (b:Person {id: 9, name: 'di'}), (a)-[:OWNED_BY]->(b)"
+    )
+    assert _owner(s, 2) == 9
+    assert (done.counted.nodes_created, done.counted.relationships_created) == (1, 1)
+
+
+def test_a_row_made_with_two_owners_holds_the_first(s):
+    done = Run(
+        s,
+        "MATCH (b:Person {id: 1}), (c:Person {id: 2}) "
+        "CREATE (a:Pet {id: 7}), (a)-[:OWNED_BY]->(b), (a)-[:OWNED_BY]->(c)",
+    )
+    assert _owner(s, 7) == 1
+    assert done.said == [("OWNED_BY", kr.HELD)]
+    assert _owners(s, 7) == ["ann", "bo"]
+
+
+def test_a_row_made_whose_key_the_role_may_not_write_is_made_without_it(s):
+    def admit(sql: str) -> None:
+        if "owner_id" in sql:
+            raise WriteNotAdmitted("no")
+
+    s.admit = admit
+    done = Run(s, "CREATE (a:Pet {id: 7, name: 'new'})-[:OWNED_BY]->(b:Person {id: 9})")
+    assert _owner(s, 7) is None
+    assert done.said == [("OWNED_BY", kr.NOT_THE_ROLES)]
+    assert s.run("MATCH (:Pet {id: 7})-[:OWNED_BY]->(p:Person) RETURN p.id AS i") == [{"i": 9}]
+
+
+def test_a_new_row_named_by_a_key_it_does_not_state_is_refused_before_a_write(s):
+    with pytest.raises(CypherParseError, match="names a Person by its id"):
+        Run(s, "CREATE (a:Pet {id: 7})-[:OWNED_BY]->(b:Person {name: 'di'})")
+    assert s.sent == []
+
+
+# --- read in the same statement ------------------------------------------------------------------
+
+
+@_VERBS
+@pytest.mark.parametrize(("pet", "person"), [(2, 2), (1, 1), (1, 2)])
+def test_it_is_returned_by_its_own_statement(s, verb, pet, person):
+    done = Run(
+        s,
+        f"{_ends(pet, person)}{verb} (a)-[r:OWNED_BY]->(b) "
+        "RETURN a.id AS a, type(r) AS t, b.id AS b",
+    )
+    assert done.rows == [{"a": pet, "t": "OWNED_BY", "b": person}]
+
+
+def test_a_models_beside_the_sessions_between_the_same_rows_is_found_once(s):
+    Run(s, f"{_ends(1, 1)}CREATE (a)-[:OWNED_BY {{since: 4}}]->(b)")
+    done = Run(s, f"{_ends(1, 1)}CREATE (a)-[r:OWNED_BY]->(b) RETURN r.since AS n")
+    assert done.rows == [{"n": None}]
+
+
+def test_merges_of_its_ends_and_it(s):
+    for created in ((1, 1), (0, 0)):
+        done = Run(
+            s,
+            "MERGE (b:Person {id: 9}) ON CREATE SET b.name = 'di' "
+            "MERGE (a:Pet {id: 2}) MERGE (a)-[:OWNED_BY]->(b)",
+        )
+        assert (done.counted.nodes_created, done.counted.relationships_created) == created
+        assert done.said == []
+    assert _owner(s, 2) == 9
+
+
+# --- DELETE --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path", ["(a:Pet {id: 1})-[r:OWNED_BY]->(b:Person)", "(b:Person)-[r:OWNS]->(a:Pet {id: 1})"]
+)
+def test_a_delete_empties_the_key(s, path):
+    done = Run(s, f"MATCH {path} DELETE r")
+    assert _owner(s, 1) is None
+    assert done.counted.relationships_deleted == 1
+    [sent] = s.sent
+    # Only where the row still points to the end the relationship was read to.
+    assert '"owner_id" = 1' in sent.split(" WHERE ")[1]
+
+
+def test_a_delete_of_a_key_that_may_not_be_empty_is_refused_by_name(s):
+    _facts(s, "Pet", not_null=("id", "owner_id"))
+    with pytest.raises(CypherWriteParseError, match="OWNED_BY relationship is the owner_id"):
+        Run(s, "MATCH (:Pet)-[r:OWNED_BY]->(:Person) DELETE r")
+    assert s.sent == []
+
+
+def test_a_delete_of_a_key_the_role_reads_masked_is_refused(s):
+    _facts(s, "Pet", masked=("owner_id",))
+    with pytest.raises(CypherWriteParseError, match="is not deleted"):
+        Run(s, "MATCH (:Pet)-[r:OWNED_BY]->(:Person) DELETE r")
+    assert s.sent == []
+
+
+def test_a_delete_of_the_sessions_and_the_models_together(s):
+    Run(s, f"{_ends(1, 2)}CREATE (a)-[:OWNED_BY]->(b)")
+    done = Run(s, "MATCH (:Pet {id: 1})-[r:OWNED_BY]->(:Person) DELETE r")
+    assert _owner(s, 1) is None
+    assert _owners(s, 1) == []
+    assert done.counted.relationships_deleted == 2
+
+
+def test_a_delete_of_both_is_refused_before_either_is_written(s):
+    Run(s, f"{_ends(1, 2)}CREATE (a)-[:OWNED_BY]->(b)")
+    _facts(s, "Pet", not_null=("id", "owner_id"))
+    with pytest.raises(CypherParseError, match="may not be empty"):
+        Run(s, "MATCH (:Pet {id: 1})-[r:OWNED_BY]->(:Person) DELETE r")
+    assert _owners(s, 1) == ["ann", "bo"]
+
+
+# --- what stays as it is -------------------------------------------------------------------------
+
+
+def test_with_no_session_to_keep_it_in_it_is_refused_by_name(s):
+    with pytest.raises(CypherWriteParseError, match="derived from a foreign key"):
+        asyncio.run(s.write(f"{_ends(2, 2)}CREATE (a)-[:OWNED_BY]->(b)", {}))
+    assert s.sent == []
+
+
+def test_one_on_a_constant_is_refused_as_it_was(s):
+    rel = s.model.relationships["owned_by"]
+    s.model.relationships["owned_by"] = made = replace(rel, source_constant=1)
+    s.model.aliases["OWNED_BY"] = [made]
+    with pytest.raises((CypherParseError, CypherWriteParseError), match="derived from a foreign"):
+        Run(s, f"{_ends(2, 2)}CREATE (a)-[:OWNED_BY]->(b)")
+    assert s.sent == []

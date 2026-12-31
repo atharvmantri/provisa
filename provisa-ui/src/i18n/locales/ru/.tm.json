@@ -9058,6 +9058,7 @@
   "ru/serverErrors.json::serverErrors.cypher.column_name_conflict": "{{clause}} names two columns {{column}}: each column has its own name. Rename one with AS.",
   "ru/serverErrors.json::serverErrors.cypher.command_call_refused": "{{reason}}",
   "ru/serverErrors.json::serverErrors.cypher.count_unknown": "A count could not be made, so the total is unknown: {{statement}}: {{reason}}",
+  "ru/serverErrors.json::serverErrors.cypher.relationship_kept_in_session": "The relationship {{type}} was kept in the session only: {{reason}}",
   "ru/serverErrors.json::serverErrors.cypher.engine_refused": "The engine refused the query: {{error}}",
   "ru/serverErrors.json::serverErrors.cypher.integer_overflow": "{{value}} is outside the range of an integer, -9223372036854775808 to 9223372036854775807.",
   "ru/serverErrors.json::serverErrors.cypher.invalid_limit": "LIMIT {{value}} is not a whole number of rows: LIMIT takes a count of 0 or more, e.g. LIMIT 10.",

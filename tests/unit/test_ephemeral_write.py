@@ -25,7 +25,7 @@ import pytest
 from provisa.compiler.temp_tables import TempSession
 from provisa.cypher.parser import CypherParseError
 from provisa.cypher.write_translator import CypherWriteParseError
-from provisa.ephemeral import seam, store, write
+from provisa.ephemeral import store, write
 from provisa.gql.label_map import RelationshipMapping
 from tests.unit.ephemeral_harness import Session
 from tests.unit.test_ephemeral_classify import _model
@@ -188,7 +188,9 @@ def test_a_model_type_from_a_matched_node_of_the_sessions_is_read_beside_the_mod
             "(1, 'ann', NULL), (2, 'bo', 1)",
         )
     }
-    boss = RelationshipMapping("IS_BOSS", "Person", "Person", "boss_id", "id", "boss")
+    boss = RelationshipMapping(
+        "IS_BOSS", "Person", "Person", "boss_id", "id", "boss", registered=True
+    )
     s = Session(monkeypatch, people, relationships=[boss])
     s.run("CREATE (:Chum {name: 'x'})")
     for _ in range(2 if verb == "MERGE" else 1):
@@ -203,12 +205,10 @@ def test_a_model_type_from_a_matched_node_of_the_sessions_is_read_beside_the_mod
     assert own == [{"a": "x", "b": "bo", "n": 4}]
     models = s.run("MATCH (a:Person)-[r:IS_BOSS]->(b:Person) RETURN a.name AS a, b.name AS b")
     assert models == [{"a": "bo", "b": "ann"}]
-    # Between two model rows it is still the governed path's, which refuses a foreign key's.
-    between = f"MATCH (a:Person {{id: 1}}), (b:Person {{id: 2}}) {verb} (a)-[:IS_BOSS]->(b)"
-    done = seam.write(between, {}, s.model, s.session, s.state, s.read, s.write)
-    assert asyncio.run(done) is None
-    with pytest.raises(CypherWriteParseError, match="derived from a foreign key"):
-        asyncio.run(s.write(between, {}))
+    # Between two model rows it is the key column of the row that holds it.
+    s.run(f"MATCH (a:Person {{id: 1}}), (b:Person {{id: 2}}) {verb} (a)-[:IS_BOSS]->(b)")
+    assert len(s.sent) == 1 and s.sent[0].startswith("UPDATE")
+    assert s.duck.execute("SELECT boss_id FROM s.person ORDER BY id").fetchall() == [(2,), (1,)]
 
 
 def test_an_ephemeral_create_ends_its_statement(written):

@@ -21,8 +21,10 @@ earlier one made, and matches it.
 It is MATCH, then insert -- not an upsert. Transactions are a no-op by design (REQ-883), so two
 MERGEs at once may both find nothing and both insert. A relationship is the model's by its type and
 its two ends' tables (classify.of_model, REQ-665). A MERGE of model data the session layer
-does not write -- a model relationship, several MERGE clauses of model nodes, or a property ON
-CREATE / ON MATCH SET of model nodes -- is the governed path's (provisa.cypher.merge_writer).
+does not write -- a junction's relationship, several MERGE clauses of model nodes, or a property ON
+CREATE / ON MATCH SET of model nodes -- is the governed path's (provisa.cypher.merge_writer). One a
+foreign key gives is made as a CREATE makes it (write.write_rows, REQ-665, amended 2026-12-29), and
+a statement with it is done a MERGE at a time.
 """
 
 # Requirements: REQ-2176, REQ-883, REQ-665
@@ -52,7 +54,9 @@ from provisa.ephemeral.write import (
     Read,
     RowIds,
     Write,
+    bound_rel,
     directed,
+    identified,
     refuse_unwritable,
     settled,
     write_rows,
@@ -385,7 +389,9 @@ async def merge_bound(
 
     graph = store.graph(session)
     if await governed(statement, params, label_map, graph, read):
-        return None
+        if keep is None:
+            return None
+        return await _governed_head(statement, params, label_map, graph, read, governed_write, keep)
     keep = keep or ()
     m = merge_of(statement, keep)
     if m is None:
@@ -451,7 +457,7 @@ async def merge_bound(
         session,
         state,
         governed_write,
-        identify=frozenset(index[v] for v in named if v in index),
+        identify=identified(m.pattern, {i: v for v, i in index.items()}, named),
     )
     on_create = _resolved(m.on_create, label_map)
     on_match = _resolved(m.on_match, label_map)
@@ -469,9 +475,7 @@ async def merge_bound(
                 out[var] = bound_value(row.get(f"_v_{var}"), label_map, graph)
             elif var in rel_at:
                 j = rel_at[var]
-                rel_type = m.pattern.rels[j].rel_type
-                held = rel_ids[at]
-                out[var] = ("r", held[j], rel_type) if j in held else ("m", None, rel_type)
+                out[var] = bound_rel(m.pattern.rels[j], rel_ids[at].get(j), ids[at], label_map)
             else:
                 node_id, labels = ids[at][index[var]]
                 out[var] = ("n", node_id, labels)
@@ -495,6 +499,32 @@ async def merge_bound(
                 governed_write,
             )
     return created, [{var: row[var] for var in keep} for row in bound_rows]
+
+
+async def _governed_head(
+    statement: str,
+    params: dict[str, Any],
+    label_map: Any,
+    graph: store.Graph,
+    read: Read,
+    governed_write: Write,
+    keep: tuple[str, ...],
+) -> tuple[Created, list[dict[str, Any]]]:
+    """A MERGE that is the governed path's, of a statement done a MERGE at a time: written there,
+    then each row's bindings of ``keep`` read, the pattern matching what it made."""
+    from provisa.ephemeral.then import bound_value
+
+    m = merge_of(statement, keep)
+    assert m is not None, "a governed MERGE merges"
+    await governed_write(statement, params)
+    rows = await read(m.read, params)
+    if any(row[f"_v_{v}"] is None for row in rows for v in m.own):
+        raise CypherParseError(
+            "A MERGE followed by another finds its node again by the pattern it states, which its "
+            "ON CREATE or ON MATCH SET changed: write it in a statement of its own"
+        )
+    bound = [{v: bound_value(row[f"_v_{v}"], label_map, graph) for v in keep} for row in rows]
+    return Created(0, 0, 0), bound
 
 
 def _named_by_sets(m: MergeOf) -> tuple[str, ...]:
@@ -575,7 +605,8 @@ async def governed(
     patterns all model data, and a model relationship, more than one MERGE clause, or a property
     ON CREATE / ON MATCH SET -- what the session layer does not write of model data. One of a
     model type between tables the model has it not between is the session's (REQ-665, amended
-    2026-12-29), and a statement with it beside model data is done a MERGE at a time."""
+    2026-12-29), one a foreign key gives the model's or the session's as each row decides, and a
+    statement with either beside model data is done a MERGE at a time."""
     from provisa.cypher.parser import parse_cypher_statement, has_write_clause
     from provisa.gql.ir import MergeClause
 

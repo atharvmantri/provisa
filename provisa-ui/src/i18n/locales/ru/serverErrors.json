@@ -741,6 +741,7 @@
     "cypher": {
       "command_call_refused": "{{reason}}",
       "count_unknown": "Не удалось выполнить подсчёт, поэтому итог неизвестен: {{statement}}: {{reason}}",
+      "relationship_kept_in_session": "Связь {{type}} сохранена только в сеансе: {{reason}}",
       "access_violations": "Этой роли запрещено выполнять этот запрос:",
       "invalid_regex": "Шаблон \"{{pattern}}\" в {{expression}} не является допустимым регулярным выражением: {{reason}}. =~ принимает регулярное выражение, например \".*{{word}}.*\", или используйте CONTAINS \"{{word}}\".",
       "unknown_label": "Метки :{{label}} нет. Зарегистрированные метки: {{suggestions}}.",

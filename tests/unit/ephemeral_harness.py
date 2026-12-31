@@ -15,6 +15,7 @@ session's tables are landed in it as the store holds them, the model's tables si
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 
@@ -29,7 +30,7 @@ from provisa.cypher.write_translator import WriteTranslator, parse_cypher_write,
 from provisa.ephemeral import seam
 from provisa.gql.assembler import assemble_rows, to_serializable
 from provisa.gql.graph_rewriter import apply_graph_rewrites
-from provisa.gql.label_map import CypherLabelMap, NodeMapping
+from provisa.gql.label_map import ColumnFacts, CypherLabelMap, NodeMapping
 from provisa.gql.temporal import bindable
 from provisa.gql.translator import cypher_to_sql
 from provisa.pgwire import temp_exec
@@ -72,6 +73,7 @@ def model_node(label: str, columns: dict[str, str], domain: str | None = None) -
         properties={c: c for c in columns},
         physical_properties={c: c for c in columns},
         property_types=tuple(columns.items()),
+        column_facts=ColumnFacts(not_null=frozenset({"id"}), masked=frozenset()),
     )
 
 
@@ -171,6 +173,8 @@ class Session:
         self.session = TempSession()
         #: Each SQL statement the governed write path sent, in order.
         self.sent: list[str] = []
+        #: What a write is refused by before it is sent, as the pipeline's admission refuses one.
+        self.admit: Callable[[str], None] = lambda sql: None
         self.state = SimpleNamespace(
             federation_engine=SimpleNamespace(
                 engine=SimpleNamespace(name="duckdb", materialize_store=lambda: "duck")
@@ -282,6 +286,7 @@ class Session:
             statement: Any, bound: list[Any]
         ) -> tuple[list[str], list[list[Any]], int | None]:
             sql = statement.sql(dialect="postgres")
+            self.admit(sql)
             self.sent.append(sql)
             result = self.duck.execute(sql.replace('"memory".', ""), bound)
             columns = [d[0] for d in result.description or []]

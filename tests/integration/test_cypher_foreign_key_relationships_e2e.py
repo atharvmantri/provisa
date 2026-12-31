@@ -315,8 +315,9 @@ def test_a_key_that_points_elsewhere_is_kept_and_the_session_has_the_other(sourc
         _, counted, said = source.run(f"{_ends(1, 2)}MERGE (p)-[:OWNED_BY]->(o)")
         assert (source.owner(1), _created(counted), said) == (1, created, reason)
     assert source.read(1) == ["ann", "bo"]
-    # Seen by that session alone.
-    assert source.read(1, _READER) == ["ann"]
+    # The session's alone: with the session cleared, the row points where it did.
+    source.clear(_WRITER)
+    assert source.read(1) == ["ann"]
 
 
 def test_one_with_properties_is_the_sessions(source):
@@ -360,7 +361,8 @@ def test_a_role_with_no_right_to_the_row_has_it_in_its_session(source):
     _, _, said = source.run(f"{_ends(2, 2)}CREATE (p)-[:OWNED_BY]->(o)", _READER)
     assert (source.owner(2), said) == (None, _said(_NOT_THE_ROLES))
     assert source.read(2, _READER) == ["bo"]
-    assert source.read(2) == []
+    source.clear(_READER)
+    assert source.read(2, _READER) == []
     # A row the role's rule hides is no end.
     _, counted, said = source.run(f"{_ends(3, 2)}CREATE (p)-[:OWNED_BY]->(o)")
     assert (source.owner(3), _created(counted), said) == (None, 0, [])

@@ -22,6 +22,7 @@ by its id, any other value as it is. The rest then runs as one statement over th
     MATCH (n:L) WHERE provisa.nodeKey(n) = __b.n      -- a session node, by its id
     MATCH (m) WHERE provisa.nodeIdentity(m) = __b.m   -- a model node, by its identity
     MATCH ()-[r:T]->() WHERE r.__rel_id = __b.r  -- a session relationship, by its id
+    MATCH (s:A)-[r:T]->(e:B) WHERE <s and e are __b's>  -- a foreign key's, by its ends
     [WITH n, r, __b.x AS x]                    -- a value, as it was
     <rest>
 
@@ -46,8 +47,9 @@ from provisa.gql.label_map import SESSION_REL_ID
 from provisa.gql.translator_types import NODE_IDENTITY as IDENTITY, NODE_KEY
 
 #: A variable's binding after a write: ("n", graph identity, labels) for a node, ("r", rel id,
-#: type) for a session relationship, ("m", None, what) for a model relationship (which the rest
-#: cannot find again), ("v", value) for any other value; None for null.
+#: type) for a session relationship, ("m", ends, type) for a model relationship -- found again by
+#: its two ends (key_ends) where a foreign key gives it, else not at all, ends None --, ("v",
+#: value) for any other value; None for null.
 Bound = tuple | None
 #: The variables the rest names, each row's bindings of them.
 BoundRows = list[dict[str, Bound]]
@@ -339,7 +341,32 @@ def bound_value(value: Any, label_map: Any, graph: store.Graph) -> Bound:
         return ("v", value)
     if rel_id in graph.rel_ends:
         return ("r", rel_id, rel_type)
-    return ("m", None, rel_type)
+    if isinstance(value, Edge):
+        start, end = value.start_node, value.end_node
+    else:
+        start, end = value["startNode"], value["endNode"]
+    ends = (_identity(start, label_map, graph), _identity(end, label_map, graph))
+    return ("m", key_ends(label_map, rel_type, *ends), rel_type)
+
+
+def key_ends(
+    label_map: Any,
+    rel_type: str,
+    start: tuple[str, tuple[str, ...]],
+    end: tuple[str, tuple[str, ...]],
+) -> tuple[str, str, str, str] | None:
+    """What a foreign key's relationship between two rows (each its graph identity and the labels
+    it is read by) is found again by: each end's label and identity. A key gives one between two
+    rows; None for a junction's, which may hold several."""
+    from provisa.cypher.key_relationships import by_key
+
+    (start_id, (source, *_)), (end_id, (target, *_)) = start, end
+    if not any(
+        by_key(r) and (r.rel_type, r.source_label, r.target_label) == (rel_type, source, target)
+        for r in label_map.relationships.values()
+    ):
+        return None
+    return label_map.nodes[source].label, start_id, label_map.nodes[target].label, end_id
 
 
 def _quoted(name: str) -> str:
@@ -408,10 +435,27 @@ def rest_read(
             carried.append(f"{field} AS {name}")
             fields_of[var] = [var]
         elif kind == "m":
-            raise CypherParseError(
-                f"{var} is a model relationship: a read after a write finds a session's "
-                f"relationship again, not a model one; return it before the write"
+            between = {(b[1][0], b[1][2], b[2]) if b[1] else None for b in held if b is not None}
+            if None in between:
+                raise CypherParseError(
+                    f"{var} is a model relationship: a read after a write finds a session's "
+                    f"relationship again, or a foreign key's, not a junction's; return it before "
+                    f"the write"
+                )
+            if len(between) > 1:
+                raise CypherParseError(
+                    f"{var} is bound to relationships between several labels before the read"
+                )
+            [(source, target, rel_type)] = [b for b in between if b is not None]
+            start, end = _quoted(f"__s_{var}"), _quoted(f"__e_{var}")
+            matches.append(
+                f"MATCH ({start}:{source})-[{name}:{_quoted(rel_type)}]->({end}:{target}) "
+                f"WHERE {IDENTITY}({start}) = {field} "
+                f"AND {IDENTITY}({end}) = {ROW}.{_quoted(var + '__t')} "
+                f"AND {name}.{REL_ID} IS NULL"
             )
+            found.append(name)
+            fields_of[var] = [var, var + "__t"]
         elif kind == "r":
             types = {b[2] for b in held if b is not None}
             if len(types) > 1:
@@ -459,6 +503,8 @@ def rest_read(
                 out[var] = b[1]
             elif b[0] == "r":
                 out[var] = b[1]
+            elif b[0] == "m":
+                _, out[var], _, out[var + "__t"] = b[1]
             elif len(names) == 1:
                 out[var] = b[1]
             else:
