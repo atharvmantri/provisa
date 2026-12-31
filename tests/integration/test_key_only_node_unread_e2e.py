@@ -161,6 +161,7 @@ def _config() -> dict:
 
 @pytest_asyncio.fixture(scope="module", params=["duckdb", "pg", "trino"])
 async def server(request, tmp_path_factory):
+    from tests.embedded_pg import start_local_postgres
     from tests.integration.isolated_server import IsolatedServer, drop_org_schema
 
     await _on_pg(
@@ -172,12 +173,25 @@ async def server(request, tmp_path_factory):
     config = tmp_path_factory.mktemp("key_only") / "config.yaml"
     config.write_text(yaml.safe_dump(_config()))
     org = f"key_only_{request.param}"
-    instance = IsolatedServer(org, engine=request.param, config=str(config), enable_bolt=True)
-    instance.start()
+    # The PostgreSQL engine is one on this host, where the source's address is the source's: the
+    # test stack's own runs in a container, whose localhost is not.
+    store = start_local_postgres(fdws=True) if request.param == "pg" else None
+    env = {} if store is None else {"PROVISA_ENGINE_URL": store.dsn()}
+    instance = IsolatedServer(
+        org,
+        engine=request.param,
+        config=str(config),
+        enable_bolt=True,
+        env=env,
+        materialize_store_url=None if store is None else store.dsn(),
+    )
     try:
+        instance.start()
         yield instance
     finally:
         instance.stop_process()
+        if store is not None:
+            store.stop()
         await _on_pg(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         await drop_org_schema(org)
 
