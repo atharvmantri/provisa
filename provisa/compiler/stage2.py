@@ -3078,16 +3078,6 @@ def _found_among(
         out = relation.exposed(col.name, quoted, gov_ctx)
         if out is not None:
             (exact if _reads_as(out, col.this) else other).append((relation, out, item))
-    named = [one for one in (*exact, *other) if one[1].lower() == col.name.lower()]
-    if len(named) > 1 and any(
-        (j.args.get("side") or "").upper() in ("RIGHT", "FULL")
-        for holder in (select, *items)
-        for j in holder.args.get("joins") or []
-    ):
-        # Merged by an outer USING or NATURAL join: its value may be any of theirs.
-        for one in named:
-            if one[0].physical[one[1]] in one[0].hidden:
-                return one
     if exact:
         return exact[0]
     if supplied:
@@ -3291,43 +3281,6 @@ def _unsure_item(col: exp.Column, select: exp.Select | None) -> exp.Expr | bool:
     return False
 
 
-def _before_hidden(col: exp.Column, gov_ctx: GovernanceContext) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
-    """The FROM item with a column the unqualified ``col`` names but for its letter case, perhaps,
-    where a governed relation farther out exposes one of that name hidden from the reader: an
-    engine that compares the case reads past the item. None where there is no such relation, or
-    the items surely have the column as ``col`` is written: a join's USING says so, or
-    :func:`_only`."""
-    if col.args.get("table") or isinstance(col.this, exp.Star) or _names_another_output(col):
-        return None
-    scopes = _scopes(col)
-    at = next(
-        (n for n, s in enumerate(scopes) if any(_may_have(i, col.name) for i in s.seen)), None
-    )
-    if at is None or _joined_by(scopes[at], col):
-        return None
-    held = [i for i in scopes[at].seen if _may_have(i, col.name)]
-    if any(_relation(i) is not None for i in held):
-        return None
-    for relation in (_relation(i) for s in scopes[at + 1 :] for i in (*s.seen, *s.beside)):
-        out = None if relation is None else relation.exposed(col.name, False, gov_ctx)
-        if relation is not None and out is not None and relation.physical[out] in relation.hidden:
-            row = _row_named(col, scopes)
-            if row is not None and any(_has_column(i, col.name) for i in held):
-                return None  # DuckDB stops at the item's column, PostgreSQL reads the row
-            of = row or _only(held, scopes[at], col)
-            return of if isinstance(of, exp.Expr) else None
-    return None
-
-
-def _row_named(col: exp.Column, scopes: list[_Scope]) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
-    """The FROM item whose whole row the unqualified ``col`` is, as PostgreSQL reads it: the nearest
-    of its name, where no item has a column of it in that letter case."""
-    seen = [i for s in scopes for i in s.seen]
-    if any(_may_have(i, col.name) and _has_as_spelled(i, col) is not False for i in seen):
-        return None
-    return next((i for i in seen if _alias_of(i) == _folded(col.this)), None)
-
-
 def _only(items: list[exp.Expr], scope: _Scope, col: exp.Column) -> exp.Expr | bool:  # pyright: ignore[reportPrivateImportUsage]
     """The one of ``items`` of ``scope`` that may have the column ``col``; of several a join merges
     it of, one that holds its value: the first, or the last where each join keeps the rows of its
@@ -3373,9 +3326,9 @@ def _read_of_item(
     tree: exp.Expr, col: exp.Column, item: exp.Expr, gov_ctx: GovernanceContext
 ) -> None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
     """Name the unqualified ``col`` by the FROM item ``item``, IN PLACE: the engine reads its column
-    of that name, or finds none and says so; the item's row, where ``col`` is that
-    (:func:`_row_named`). The item is given an alias of its own where its name could itself be read
-    otherwise, or it has none. A function is read by its alias alone."""
+    of that name, or finds none and says so; the item's row, where ``col`` is that. The item
+    is given an alias of its own where its name could itself be read otherwise, or it has none. A
+    function is read by its alias alone."""
     called, written = _alias_of(item), col.this
     row = called == _folded(written) and not _may_have(item, written.name)
     if not called:
@@ -3902,9 +3855,6 @@ def _misread(col: exp.Column, *, stored: bool) -> exp.Expr | None:  # pyright: i
         nearer, others = others, [i for s in scopes for i in (*s.seen, *s.beside)]
         farther = [i for i in others if not any(i is n for n in (item, *nearer))]
         same = [i for i in farther if _alike(i, alias) and _has_column(i, col.name) is not False]
-        hiding = next((i for i in same if _shows_hidden(col, i)), None)
-        if hiding is not None:
-            return hiding
         by_item = of_items and _names_an_item(col)
         if same or by_item or held is False:
             if not (stored and by_item and _filters(col)):
@@ -3935,21 +3885,6 @@ def _alias_kept(col: exp.Column, item: exp.Expr, alias: str, *, stars: bool = Tr
         if not starred or any(_has_column(i, alias) is not False for i in named[1]):
             return True
     return False
-
-
-def _shows_hidden(col: exp.Column, item: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-    """Whether ``col``, read of ``item``, puts a column hidden from the reader in a select list:
-    its other clauses read it (:func:`_judge_view_selects`)."""
-    relation = _relation(item)
-    if relation is None:
-        return False
-    hidden = {o.lower() for o, physical in relation.columns if physical in relation.hidden}
-    select = col.find_ancestor(exp.Select)
-    return col.name.lower() in hidden and any(
-        c is col
-        for e in (() if select is None else select.expressions)
-        for c in e.find_all(exp.Column)
-    )
 
 
 #: What of a SELECT gives its rows their values, or reads no select item.
@@ -4085,11 +4020,7 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
             continue
         found = _resolve(col, gov_ctx)
         if found is None:
-            before = _before_hidden(col, gov_ctx)
-            if before is None:
-                _refuse_unserved(col, gov_ctx)
-            else:
-                unsure.append((col, before))
+            _refuse_unserved(col, gov_ctx)
             continue
         if _names_a_row(col, found):
             continue
