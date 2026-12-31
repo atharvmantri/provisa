@@ -2660,6 +2660,7 @@ async def _execute_cypher(
     internal: bool = False,
     packed_for: tuple[int, int] | None = None,
     ran: kept.Ran | None = None,
+    columnar: Any = None,
 ) -> tuple[list[str], Any, dict | None]:
     """Run Cypher through the Provisa pipeline; return (columns, rows-of-values, redirect-handle).
 
@@ -2667,6 +2668,9 @@ async def _execute_cypher(
     may then be its records (``answer.Records``), packed from the engine's batches (REQ-2404); of
     anything else, and with none given, they are values. ``ran``: that RUN, told of the plan whose
     rows its client pulls.
+
+    ``columnar`` (a ``graph_analytics.columnar.Reading`` or None): the rows of a governed read that
+    returns no node or relationship itself are then its columns (``columnar.Columns``, REQ-2448).
 
     ``internal``: a read the graph session's own write makes (REQ-2176), whose nodes and
     relationships keep their graph identities, as a read of a session holding ephemeral objects
@@ -2944,6 +2948,11 @@ async def _execute_cypher(
     )
     if ran is not None:
         ran.pulls(plan)
+    if columnar is not None and not graph_vars:
+        from provisa.graph_analytics.columnar import answered
+
+        found = await answered(plan, app_state, translation, columnar)
+        return found.names, found, None
     if packed_for is None or internal or involved:
         result = await _execute_plan(plan)
     else:
