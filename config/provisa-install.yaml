@@ -753,7 +753,7 @@ tables:
     - pet_analyst
   - description: Breed name, unique across the shelter's catalogue
     name: name
-    is_primary_key: true
+    # Its key: derived from the relationships that reference it (REQ-2141).
     data_type: varchar
     visible_to:
     - data_steward
@@ -2043,7 +2043,7 @@ tag_assignments:
   table_ref: inquiries-sqlite.default.users
   column_name: phone
 # REQ-2282: the columns holding sentences. Context > Text Search finds their rows by meaning and by
-# word, each located by its table's declared key (a breed's name, an inquiry's id).
+# word, each located by its table's key (a breed's name, an inquiry's id).
 - tag_id: natural_language
   object_type: column
   table_ref: graphql-demo.graphql.animal_breeds

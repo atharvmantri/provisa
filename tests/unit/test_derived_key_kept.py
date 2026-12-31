@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: da291a87-53ac-4c8b-8cdb-4d513ed0df2a
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -28,7 +29,7 @@ from provisa.discovery.declared_keys import DeclaredKeys
 pytestmark = pytest.mark.asyncio
 
 
-def _table(name: str, *columns: str, **keys: bool) -> Table:
+def _table(name: str, /, *columns: str, **keys: bool) -> Table:
     """``name`` as a configuration writes it: a column states is_primary_key only in ``keys``."""
     return Table(
         source_id="shop",
