@@ -320,6 +320,11 @@ class ExprContext(Protocol):
         a comprehension whose body reads a subquery, which no lambda holds."""
         ...
 
+    def walk_hops(self, name: str) -> exp.Expression | None:
+        """How many relationships the walk that gives ``name`` its relationships took, as the walk
+        counts them; None for any other variable."""
+        ...
+
     def is_bound(self, name: str) -> bool:
         """Whether the statement binds ``name`` where an expression reads it: a node,
         relationship or path variable, or any other value a clause before it names."""
@@ -2012,6 +2017,10 @@ class ExprLowering:
                 return exp.Literal.number(len(given.items))
             if isinstance(given, Literal) and given.kind == "null":
                 return exp.Null()
+            if isinstance(given, Variable):
+                hops = self._ctx.walk_hops(given.name)
+                if hops is not None:
+                    return hops
             if (
                 isinstance(given, Variable) and given.name in self._json_vars
             ) or self._ctx.is_json_value(given):

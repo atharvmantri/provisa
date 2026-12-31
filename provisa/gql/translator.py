@@ -2883,7 +2883,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         """An UNWIND source as a SQLGlot expression: a parameter is its Parameter node, as a parse
         of the statement's text reads ``$N`` (REQ-913), and a variable is its bare name, resolved
         by the engine."""
-        if isinstance(expr, Variable):
+        if isinstance(expr, Variable) and expr.name not in self._varlen_rel_vars:
             return exp.Column(this=exp.Identifier(this=expr.name, quoted=False))
         if isinstance(expr, ExprLiteral) and expr.kind == "null":
             # UNWIND null is no rows, as UNWIND [] is (openCypher).
@@ -3617,6 +3617,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 path = self._build_path_object(bare)
                 exprs.append(exp.alias_(path, alias or bare, quoted=True))
                 continue
+            if bare is not None and bare in self._varlen_rel_vars:
+                # The relationships of a walk go on as the list RETURN r answers.
+                exprs.append(exp.alias_(self._parse_expr(expr), alias or bare, quoted=True))
+                continue
             if bare is not None and bare in self._var_table:
                 expr_text = bare
                 held_in, meta = self._var_table[expr_text]
@@ -3858,6 +3862,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 self._path_vars.pop(key, None)
                 self._path_step_either_way.pop(key, None)
                 self._optional_paths.pop(key, None)
+        # The relationships of a walk (``[r*1..2]``) are, after the WITH, the list it carries.
+        for name in self._varlen_rel_vars:
+            self._walk_trails.pop(name, None)
+        self._varlen_rel_vars.clear()
         # A relationship or node of a union the WITH does not carry is out of scope after it: a
         # later MATCH naming it binds it anew (MATCH (me)-[r1]->() WITH me MATCH (me)-[r1]->()).
         self._all_rels_rel_vars &= set(new_var_table)

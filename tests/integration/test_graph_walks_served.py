@@ -191,6 +191,20 @@ _READS: dict[str, tuple[list[tuple], list[tuple]]] = {
         [("Ann", 2), ("Bo", 1), ("Cy", 2)],
         [("Ann", 1), ("Bo", 0), ("Cy", 2)],
     ),
+    # With no greatest number of hops: Cy-Ann-Bo-Mia too.
+    "MATCH (z:People)-[*]->(g:Pets) RETURN z.name AS z, g.name AS g": (
+        [*_REX, *_MIA, ("Cy", "Mia")],
+        _REX,
+    ),
+    # The relationships a walk took.
+    "MATCH (z:People)-[r*1..2]->(g:Pets) RETURN z.name AS z, size(r) AS n": (
+        [("Ann", 1), ("Ann", 2), ("Bo", 1), ("Cy", 1), ("Cy", 2)],
+        [("Ann", 1), ("Cy", 1), ("Cy", 2)],
+    ),
+    "MATCH (z:People)-[r*2..2]-(g:Pets) RETURN z.name AS z, [x IN r | type(x)] AS t": (
+        [(name, ["IS_BOSS", "IS_PET"]) for name in ("Ann", "Ann", "Bo", "Cy")],
+        [(name, ["IS_BOSS", "IS_PET"]) for name in ("Ann", "Bo", "Cy")],
+    ),
     # A type the label has none of.
     "MATCH (z:Pets)-[:IS_BOSS]->(g) RETURN z.name AS z, g.name AS g": ([], []),
     "MATCH (z:Pets)-[:IS_BOSS]->(g:People) RETURN z.name AS z, g.name AS g": ([], []),

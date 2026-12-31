@@ -342,17 +342,12 @@ class _Search:
         far: NodeMapping,
         turned: bool = False,
     ) -> Any:
-        """The relationship a hop takes, named the same whichever way it is taken: the labels it
-        joins, as one type may join several and two labels' keys be equal, and _edge_key's name.
-        ``turned``: named as if taken the other way."""
+        """The relationship a hop takes (path_functions._edge_key). ``turned``: named as if taken
+        the other way."""
         from provisa.gql.path_functions import _edge_key
 
         back = (id(rel) in hops.against_stored) != turned
-        labels = (
-            (rel.target_label, rel.source_label) if back else (rel.source_label, rel.target_label)
-        )
-        named = _edge_key(hops.type_of(rel), _key(near, "_cur"), _key(far, "_nxt"), back)
-        return concat(exp.Literal.string(f"{labels[0]}>{labels[1]}:"), named)
+        return _edge_key(rel, hops.type_of(rel), _key(near, "_cur"), _key(far, "_nxt"), back)
 
 
 def _fits(search: _Search, steps: list[tuple[_Side, int]]) -> bool:

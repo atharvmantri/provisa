@@ -412,14 +412,16 @@ class TranslatorExprContext:
             return self._t._walk_trails[name][1].copy()
         # A variable-length relationship variable over a path the schema resolves to fixed
         # hops: the list of its steps' relationships, as a session walk's is (JSON[]).
-        steps = self._t._path_steps.get(self._t._varlen_rel_vars.get(name, ""))
+        path = self._t._varlen_rel_vars.get(name, "")
+        steps = self._t._path_steps.get(path)
         if steps is not None:
-            return exp.Cast(
+            taken = exp.Cast(
                 this=exp.Array(
                     value_constructor=False, expressions=self._t._step_edge_objects(steps[1])
                 ),
                 to=exp.DataType.build("JSON[]", dialect="postgres"),
             )
+            return self._t._where_path_matched(path, taken)
         # A CALL-subquery return var is qualified with its CROSS JOIN LATERAL alias; otherwise a bare
         # variable denotes its query-scope alias (CTE-sourced vars keep their mapped alias).
         lateral = self._t._call_var_to_lateral.get(name)
@@ -1170,6 +1172,12 @@ class TranslatorExprContext:
             rows = rows.where(pred)
         rows = rows.order_by(exp.Ordered(this=exp.column("_o", table=alias), nulls_first=False))
         return _anon("ARRAY", rows)
+
+    def walk_hops(self, name: str) -> exp.Expression | None:
+        """How many relationships the walk that gives ``name`` its relationships took, which the
+        walk counts (#309, as length(p) reads it); None for any other variable."""
+        hops = self._t._walk_hops.get(self._t._varlen_rel_vars.get(name, ""))
+        return None if hops is None else hops.copy()
 
     def is_bound(self, name: str) -> bool:
         t = self._t

@@ -58,6 +58,7 @@ from provisa.compiler.governed_relation import (
     keep_each_read,
     names_read_of,
 )
+from provisa.compiler import walk_checks
 from provisa.compiler.join_groups import put_in_place
 from provisa.compiler.rls import (
     UNRESOLVED,
@@ -2564,7 +2565,10 @@ def _table_node_in_scope(
     while scope is not None:
         if isinstance(scope, exp.Select):
             for tbl, tid in _get_tables_from_select(scope, gov_ctx):
-                if _alias_for(tbl) == alias and tid is not None:
+                # Not one of a query its conditions hold (``ON EXISTS (SELECT .. FROM t AS g)``).
+                if _alias_for(tbl) != alias or tid is None:
+                    continue
+                if tbl.find_ancestor(exp.Select) is scope:
                     return tbl, tid
         scope = scope.parent
     return None
@@ -5342,7 +5346,10 @@ def approved_join_key(
     """Whether ``col`` is one side of a registered relationship's join condition: an equality
     (each side optionally cast) in a WHERE or JOIN ON of the two columns a relationship approves
     (``GovernanceContext.join_keys``). The role reaches the related rows through it; its value is
-    read by the engine to join and is not returned."""
+    read by the engine to join and is not returned. So is a key a Cypher walk written out hop by hop
+    reads through its relations, which the graph compiler marks (``walk_checks.as_key``)."""
+    if walk_checks.is_key(col):
+        return True
     side: exp.Expr = col  # pyright: ignore[reportPrivateImportUsage]
     while isinstance(side.parent, exp.Cast):
         side = side.parent

@@ -1267,6 +1267,9 @@ class _MatchedRowWhere:
     def graph_kind(self, name: str) -> str | None:
         return None
 
+    def walk_hops(self, name: str) -> exp.Expression | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        return None
+
     def is_bound(self, name: str) -> bool:
         return name in self._items or self._is_matched(name)
 

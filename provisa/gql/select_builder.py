@@ -930,7 +930,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             # REQ-751: a session walk's relationships, in the order it took them.
             return trail[1].copy()
         if path_step_info is not None:
-            return self._step_edges_json(path_step_info[1])
+            return self._where_path_matched(path_var, self._step_edges_json(path_step_info[1]))
         return exp.Null()
 
     def _step_edges_json(self, step_edges: list) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__

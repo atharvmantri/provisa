@@ -77,6 +77,9 @@ class _FakeCtx:
     def is_null(self, expr):
         return getattr(expr, "kind", None) == "null"
 
+    def walk_hops(self, name):
+        return None  # no walk in scope here
+
     def is_bound(self, name):
         return True  # every variable an expression here reads is bound
 
