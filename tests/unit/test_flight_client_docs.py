@@ -45,12 +45,19 @@ def _section(page: str, title: str) -> str:
 
 
 def test_the_adbc_example_reaches_the_server_with_its_credential_and_role(monkeypatch):
+    described: list[dict] = []
     asked: list[dict] = []
+
+    def _describe(self, context, query):
+        """Prepare's column description, absent as the protocol allows: governing the statement
+        needs an org's record, which this server has none of."""
+        described.append(self._caller_request(context, query))
 
     def _pipeline(self, request, ticket):  # noqa: ARG001  # the native ticket's signature
         asked.append(dict(request))
         return flight.RecordBatchStream(pa.table({"id": [1], "amount": [2.5]}))
 
+    monkeypatch.setattr(ProvisaFlightServer, "_described_schema", _describe)
     monkeypatch.setattr(ProvisaFlightServer, "_do_get_on_loop", _pipeline)
     server = ProvisaFlightServer(_State(), location="grpc://127.0.0.1:0")
     try:
@@ -64,11 +71,13 @@ def test_the_adbc_example_reaches_the_server_with_its_credential_and_role(monkey
     finally:
         server.shutdown()
     assert names["table"].to_pylist() == [{"id": 1, "amount": 2.5}]
-    assert asked[-1] == {
+    as_the_page_says = {
         "query": "SELECT id, amount FROM sales.orders",
         "token": "provisa_pat_...",
         "role": "analyst",
     }
+    assert described == [as_the_page_says]
+    assert asked == [as_the_page_says]
 
 
 def test_every_ticket_written_out_names_a_role():
