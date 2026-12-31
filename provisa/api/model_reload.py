@@ -746,12 +746,30 @@ async def reload_org_settings(rt: "OrgRuntime") -> None:
 
 async def _reload_operator_settings() -> None:
     """The operator settings, read again and applied; and the deployment's redaction rules, which
-    are a row of the same plane (REQ-2087)."""
+    are a row of the same plane (REQ-2087). Last, sign-in when setup turned it on through another
+    worker (REQ-120): on for the surfaces nobody has asked since."""
     from provisa.api.redaction_load import load_deployment_rules
     from provisa.core import settings_registry
 
     await settings_registry.reload_and_apply()
     await load_deployment_rules()
+    await _take_up_sign_in()
+
+
+async def _take_up_sign_in() -> None:
+    from provisa.api.app import _load_and_build, state
+    from provisa.auth import sign_in_turned_on
+
+    sign_in_turned_on.take_up(state)
+    if state.auth_config is None or state._default_runtime().model_stamp is not None:
+        return
+    # This worker started before there was a config file, so its boot built nothing: setup wrote
+    # the file, and this is the boot's per-worker half (REQ-1900).
+    token = set_current_org(state.org_id)
+    try:
+        await _load_and_build(apply=False)
+    finally:
+        reset_current_org(token)
 
 
 async def _stored_stamp(rt: "OrgRuntime") -> int:
