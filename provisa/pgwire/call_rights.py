@@ -68,7 +68,7 @@ def fields_modelled(gov_ctx: Any, state: Any, commands: Any) -> Any:
     """What the model says of what a statement reads fields of (``value_fields.Model``). A column
     may hold some where it is JSON, or of no known type; PostgreSQL's JSON has none, so where it
     may run the statement -- the engine, the table's source, whatever a view reads -- only a
-    composite does."""
+    composite does. A column the role is not served is read of nothing here: V003 refuses it."""
     from provisa.compiler.called_functions import written
     from provisa.compiler.naming import table_id_of
     from provisa.compiler.relation_columns import model_columns
@@ -81,6 +81,9 @@ def fields_modelled(gov_ctx: Any, state: Any, commands: Any) -> Any:
         table_id = table_id_of(table, gov_ctx.table_map)
         assert table_id is not None  # model_columns answered for it
         stored = {name, read_name(gov_ctx, table_id, name).lower()}
+        visible = gov_ctx.visible_columns[table_id]
+        if visible is not None and not stored & {column.lower() for column in visible}:
+            return True
         if not any(
             column.lower() in stored and (not dtype or is_json_type(dtype))
             for column, dtype in gov_ctx.all_columns[table_id]

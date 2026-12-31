@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 48edc1e4-4217-4994-8e40-52440dc40ab0
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -80,6 +81,14 @@ async def test_json_has_no_fields_where_postgresql_runs_it(
 async def test_a_column_that_has_fields_is_read_by_them(monkeypatch, sql, column, source, dialect):
     with pytest.raises(_Routed):
         await _govern_state(monkeypatch, sql, _with_meta(column, source, dialect))
+
+
+@pytest.mark.parametrize("sql", _READS)
+@pytest.mark.parametrize("data_type", ["json", "integer"])
+async def test_a_field_of_a_column_not_served_is_refused_as_the_column(monkeypatch, sql, data_type):
+    column = {**_column("meta", data_type), "visible_to": ["owner"]}
+    with pytest.raises(PermissionError, match="V003"):
+        await _govern_state(monkeypatch, sql, _with_meta(column, "postgresql", "duckdb"))
 
 
 async def test_a_mistyped_column_is_told_as_one(monkeypatch):
