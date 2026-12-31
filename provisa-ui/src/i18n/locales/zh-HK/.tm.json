@@ -1278,7 +1278,7 @@
   "zh-HK/chatPanel.json::chatPanel.suggestion.page": "What page am I on?",
   "zh-HK/chatPanel.json::chatPanel.suggestion.profile": "Profile the orders table",
   "zh-HK/chatPanel.json::chatPanel.suggestion.sources": "What data sources are registered?",
-  "zh-HK/chatPanel.json::chatPanel.toggleTooltip": "Polly, your data assistant",
+  "zh-HK/chatPanel.json::chatPanel.toggleTooltip": "Polly, your data assistant. Drag to move.",
   "zh-HK/chatPanel.json::chatPanel.tryAsking": "Try asking:",
   "zh-HK/chatPanel.json::chatPanel.typeAnswer": "Type your answer…",
   "zh-HK/chatPanel.json::chatPanel.typeSomethingElse": "Type something else",
