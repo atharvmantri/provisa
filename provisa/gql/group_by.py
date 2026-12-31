@@ -73,6 +73,7 @@ class GroupByMixin:  # REQ-653
     """Mixin for _Translator: builds implicit GROUP BY for aggregating queries."""
 
     _all_rels_name: str
+    _union_columns: dict[str, list[str]]
 
     def _parse_expr(self, expr: CypherExpr) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
         raise NotImplementedError
@@ -139,7 +140,7 @@ class GroupByMixin:  # REQ-653
             isinstance(expr, Variable)
             and held is not None
             and held[1] is None
-            and expr.name in getattr(self, "_union_columns", {})
+            and expr.name in self._union_columns
         ):
             return [*self._union_row_columns(expr.name)]
         return [self._group_by_expr_for_item(expr)]

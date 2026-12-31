@@ -10,8 +10,10 @@
 
 """A RETURN of graph values beside an aggregate groups by them on every engine (REQ-347, REQ-349).
 
-``RETURN r, collect(p.id)`` was the smallest statement refused: a relationship or a path is no
-column of the rows, and the implicit GROUP BY named it as one ("Referenced column "r" not found").
+``RETURN r AS rel, collect(p.id)`` was the smallest statement refused: a relationship or a path is
+no column of the rows, and the implicit GROUP BY named it as one ("Referenced column "r" not
+found"). Unrenamed, DuckDB and ClickHouse read that name as the select list's own, and PostgreSQL
+refused it as json, which it has no equality of.
 Each kind of value a RETURN answers is returned beside an aggregate alone and beside each other
 kind, on DuckDB, PostgreSQL and ClickHouse; the groups expected are worked out from the edges the
 tables hold."""
@@ -184,7 +186,7 @@ KINDS: dict[str, tuple[str, Callable[[Row], Any]]] = {
     "date": ("date('2026-01-02') AS date", lambda _e: "2026-01-02"),
     "node": ("p AS node", lambda e: ("node", e[0])),
     "rel": ("r AS rel", _rel),
-    "path": ("path", _path),
+    "path": ("path AS walk", _path),
     "list": ("[p.id, v.id] AS list", lambda e: (e[0], e[1])),
     "map": ("{of: p.id} AS map", lambda e: (("of", e[0]),)),
 }
@@ -203,9 +205,9 @@ PATTERNS = {
 }
 
 
-#: What ClickHouse answers of these when no aggregate is beside it either, or beside a plain column:
-#: it has no form of a path's JSON_ARRAY or a map's to_json, no correlated join (an OPTIONAL MATCH),
-#: and no LATERAL (an aggregate over several relationships). Its cases are the rest.
+#: What ClickHouse answers of these. With no aggregate either it has no form of a path's JSON_ARRAY
+#: or a map's to_json, nor a correlated join (an OPTIONAL MATCH); and an aggregate over several
+#: relationships, of a plain column too, is written with LATERAL, which it does not take.
 CLICKHOUSE_KINDS = [k for k in KINDS if k not in ("path", "map")]
 CLICKHOUSE_PATTERNS = ["foreign key", "junction", "no type"]
 
@@ -247,9 +249,10 @@ def _groups(ask: Ask, pattern: str, kinds: tuple[str, ...]) -> Counter:
     return Counter((*map(_plain, values), tuple(sorted(_plain(xs)))) for *values, xs in got)
 
 
-def test_a_relationship_beside_an_aggregate(ask):
+@pytest.mark.parametrize("returned", ["r", "r AS rel"])
+def test_a_relationship_beside_an_aggregate(ask, returned):
     """The smallest statement refused."""
-    got = ask(_label_map(("a",)), f"{TYPED} RETURN r, collect(p.id) AS ids")
+    got = ask(_label_map(("a",)), f"{TYPED} RETURN {returned}, collect(p.id) AS ids")
     assert Counter((_plain(r), _plain(ids)) for r, ids in got) == Counter(
         (_rel(e), (e[0],)) for e in _edges(("a",))
     )
@@ -327,13 +330,15 @@ _CARRIED = [
 
 
 @pytest.mark.parametrize(("ask", "pattern", "kinds"), _CARRIED, indirect=["ask"])
-def test_a_with_groups_by_a_graph_value(ask, pattern, kinds):
+@pytest.mark.parametrize("renamed", [False, True], ids=["as named", "renamed"])
+def test_a_with_groups_by_a_graph_value(ask, pattern, kinds, renamed):
     names = {"rel": "r", "path": "path", "node": "p"}
     columns, match = PATTERNS[pattern]
-    carried = ", ".join(names[k] for k in kinds)
+    keys = [f"{names[k]}_2" if renamed else names[k] for k in kinds]
+    carried = ", ".join(f"{names[k]} AS {names[k]}_2" if renamed else names[k] for k in kinds)
     got = ask(
         _label_map(columns),
-        f"{match} WITH {carried}, collect(v.id) AS xs RETURN {carried}, xs",
+        f"{match} WITH {carried}, collect(v.id) AS xs RETURN {', '.join(keys)}, xs",
     )
     assert Counter(
         (*map(_plain, values), tuple(sorted(_plain(xs)))) for *values, xs in got
