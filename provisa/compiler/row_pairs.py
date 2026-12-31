@@ -59,14 +59,22 @@ def compared_directly(tree: exp.Expr) -> exp.Expr:
 
 
 def _comparison(condition: exp.Expr) -> exp.Expr:
-    """The two rows of a :func:`held_apart` condition, compared: they differ in a column, or one
-    of them is null there. Both rows are of the table, so a row equal to both is each of them, and
-    a null equals nothing: the filter finds no row then, and holds. Written out, as a comparison
-    with a null is itself null, and Trino has no IS NOT TRUE."""
+    """The two rows of a :func:`held_apart` condition, compared: 0 where they are equal in every
+    column, else 1. Both rows are of the table, so a row equal to both is each of them, and a null equals
+    nothing: the filter finds no row then, and holds, as the CASE falls to its ELSE.
+
+    Equalities alone, as in the filter: a join may read the real value of a key its role reads
+    masked or is not served, and only in an equality (``stage2.approved_join_key``), so a test
+    that a key is null would read its mask, or be refused.
+
+    Told as not 0, never as 1: PostgreSQL takes an expression equal to a constant to keep few rows
+    and one unequal to it to keep nearly all, as this does, and orders its joins by that."""
     agree = condition.this.this.args["where"].this
     # The columns as the statement reads them now: held_apart wrote each pair's two in turn.
     reads = [cast(exp.EQ, equality).expression for equality in agree.flatten()]
-    pairs = list(zip(reads[::2], reads[1::2], strict=True))
+    pairs = zip(reads[::2], reads[1::2], strict=True)
     same = exp.and_(*(exp.EQ(this=a.copy(), expression=b.copy()) for a, b in pairs))
-    nulls = [exp.Is(this=read.copy(), expression=exp.Null()) for read in reads]
-    return exp.paren(exp.or_(exp.not_(same), *nulls))
+    told = exp.Case(
+        ifs=[exp.If(this=same, true=exp.Literal.number(0))], default=exp.Literal.number(1)
+    )
+    return exp.NEQ(this=told, expression=exp.Literal.number(0))

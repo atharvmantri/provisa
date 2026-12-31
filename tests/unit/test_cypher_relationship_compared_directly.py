@@ -299,25 +299,27 @@ def test_only_the_marked_condition_is_written_again():
     assert len(list(ran.find_all(exp.Exists))) == 1
 
 
-PEOPLE, STAFF = 1, 2
-_PEOPLE_COLUMNS = ["id", "name", "manager_id"]
-#: Bob, cy and eve are managed by ann, and dee by bob. Eve has no key.
+PEOPLE, TEAMS, STAFF = 1, 2, 3
+_PEOPLE_COLUMNS = {
+    PEOPLE: ("people", ["id", "name", "team_id"]),
+    TEAMS: ("teams", ["id", "name", "lead_id"]),
+    STAFF: ("staff", ["id", "name", "friend_id"]),
+}
+#: Bob, cy and eve are in the red team, and dee in the blue. Eve has no key.
 _PEOPLE_ROWS = [(1, "ann", None), (2, "bob", 1), (3, "cy", 1), (4, "dee", 2), (None, "eve", 1)]
-_SAME_MANAGER = (
-    "MATCH (a:People)-[:MANAGED_BY]->(m:People)<-[:MANAGED_BY]-(b:People) "
-    "RETURN a.name, m.name, b.name"
-)
+_TEAM_ROWS = [(1, "red"), (2, "blue")]
+_ONE_TEAM = "MATCH (a:People)-[:IN]->(t:Teams)<-[:IN]-(b:People) RETURN a.name, t.name, b.name"
 #: The person's own key is a key of the model's joins with itself, as KNOWS relates people by it.
 _PEOPLE_RELATIONSHIPS = [
     {
         "id": 1,
         "source_table_id": PEOPLE,
-        "target_table_id": PEOPLE,
-        "source_column": "manager_id",
+        "target_table_id": TEAMS,
+        "source_column": "team_id",
         "target_column": "id",
         "cardinality": "many-to-one",
-        "alias": "MANAGED_BY",
-        "graphql_alias": "boss",
+        "alias": "IN",
+        "graphql_alias": "team",
     },
     {
         "id": 2,
@@ -329,9 +331,20 @@ _PEOPLE_RELATIONSHIPS = [
         "alias": "KNOWS",
         "graphql_alias": "knows",
         "via_table_id": STAFF,
-        "via_source_column": "manager_id",
-        "via_target_column": "id",
+        "via_source_column": "id",
+        "via_target_column": "friend_id",
         "via_label_source": "fixed",
+    },
+    # What names the person's key where the role is not served it.
+    {
+        "id": 3,
+        "source_table_id": TEAMS,
+        "target_table_id": PEOPLE,
+        "source_column": "lead_id",
+        "target_column": "id",
+        "cardinality": "many-to-one",
+        "alias": "LED_BY",
+        "graphql_alias": "lead",
     },
 ]
 
@@ -375,8 +388,8 @@ def _on_duckdb(statement: str, held: dict[str, list[dict]]) -> list[tuple]:
 async def test_a_key_the_role_reads_masked_or_not_at_all_tells_rows_apart(
     governed_in, pg, key, over
 ):
-    """By its real value, as the judged condition does: each two people of one manager, and eve,
-    whose key is null, with herself too."""
+    """By its real value, as the judged condition does: each two people of one team, and eve, whose
+    key is null, with herself too."""
     kind, mask, second = _KEYS[key]
     tables = [
         {
@@ -392,13 +405,13 @@ async def test_a_key_the_role_reads_masked_or_not_at_all_tells_rows_apart(
                     if (key, table_id, c) == ("hidden", PEOPLE, "id")
                     else ["admin"],
                 }
-                for c in _PEOPLE_COLUMNS
+                for c in cols
             ],
             "write_ops": [],
             "write_returns_rows": False,
             "write_refused_forms": [],
         }
-        for table_id, name in ((PEOPLE, "people"), (STAFF, "staff"))
+        for table_id, (name, cols) in _PEOPLE_COLUMNS.items()
     ]
     context = build_context(
         SchemaInput(
@@ -411,9 +424,9 @@ async def test_a_key_the_role_reads_masked_or_not_at_all_tells_rows_apart(
                         data_type="varchar" if c == "name" else kind,
                         is_nullable=True,
                     )
-                    for c in _PEOPLE_COLUMNS
+                    for c in cols
                 ]
-                for table_id in (PEOPLE, STAFF)
+                for table_id, (_name, cols) in _PEOPLE_COLUMNS.items()
             },
             naming_rules=[],
             role={"id": "admin", "capabilities": ["query_development"], "domain_access": ["*"]},
@@ -426,33 +439,41 @@ async def test_a_key_the_role_reads_masked_or_not_at_all_tells_rows_apart(
         rls.member_reads = {
             PEOPLE: MemberReads(
                 flags=(as_rule("name = 'bob'"), as_rule(shown)),
-                columns={"id": ((PLAIN, None, kind), second)},
+                columns={
+                    "id": ((PLAIN, None, kind), second),
+                    "name": ((PLAIN, None, "varchar"),) * 2,
+                    "team_id": ((PLAIN, None, kind),) * 2,
+                },
             )
         }
-    as_kind = str if kind == "varchar" else int
-    rows = [
-        {
-            "id": None if key_ is None else as_kind(key_),
-            "name": name,
-            "manager_id": None if manager is None else as_kind(manager),
-        }
-        for key_, name, manager in _PEOPLE_ROWS
-    ]
-    held = {"public.people": rows, "public.staff": rows}
+
+    def key_of(value: int | None) -> int | str | None:
+        return str(value) if value is not None and kind == "varchar" else value
+
+    teams = [(key_of(k), name, key_of(1)) for k, name in _TEAM_ROWS]
+    held = {
+        "public.people": [
+            {"id": key_of(k), "name": name, "team_id": key_of(team)}
+            for k, name, team in _PEOPLE_ROWS
+        ],
+        "public.teams": [dict(zip(_PEOPLE_COLUMNS[TEAMS][1], team)) for team in teams],
+        "public.staff": [dict(zip(_PEOPLE_COLUMNS[STAFF][1], team)) for team in teams],
+    }
     ran = await governed_in(
-        _translated_in(context, tables, _SAME_MANAGER),
+        _translated_in(context, tables, _ONE_TEAM),
         context,
         tables,
         rls=rls,
         masks={(PEOPLE, "admin"): {"id": (mask, kind)}} if mask is not None else {},
-        views={"public.people": "SELECT id, name, manager_id FROM public.staff"}
+        views={"public.teams": "SELECT id, name, friend_id AS lead_id FROM public.staff"}
         if over == "a view"
         else None,
     )
-    assert not ran.governed_tree.find(exp.Exists)
-    assert _CASE in ran.governed_tree.sql(dialect="trino")
-    team = ["bob", "eve"] if over == "a row rule" else ["bob", "cy", "eve"]
-    expected = Counter((a, "ann", b) for a in team for b in team if a != b or a == "eve")
+    red = ["bob", "eve"] if over == "a row rule" else ["bob", "cy", "eve"]
+    expected = Counter((a, "red", b) for a in red for b in red if a != b or a == "eve")
     statement = _in_one_database(ran)
     assert Counter(pg.answer(statement, held)) == expected
     assert Counter(_on_duckdb(statement, held)) == expected
+    assert _reads(ran.governed_tree)["staff"] == (over == "a view")
+    assert not ran.governed_tree.find(exp.Exists)
+    assert _CASE in ran.governed_tree.sql(dialect="trino")
