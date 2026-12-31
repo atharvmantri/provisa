@@ -180,6 +180,28 @@ def test_the_postgres_engine_names_its_store_by_its_own_database(monkeypatch):
     assert not backend.names_its_store(None, "org_acme__shop")
 
 
+@pytest.mark.parametrize(
+    ("catalog_qualified", "copy"),
+    [(False, 'cache."r_1"'), (True, 'provisa.cache."r_1"')],
+)
+def test_a_kept_copy_is_named_by_its_schema_where_sql_has_no_catalog(catalog_qualified, copy):
+    """The catalog fold would name a schema the copy is not in; a source's table is still folded."""
+    import sqlglot
+
+    from provisa.pgwire._pipeline import _name_kept_copies_by_schema
+
+    engine = SimpleNamespace(
+        engine=SimpleNamespace(catalog_qualified=catalog_qualified),
+        names_its_store=lambda catalog: catalog == "provisa",
+    )
+    tree = sqlglot.parse_one(
+        'SELECT 1 FROM shop.public.orders JOIN provisa.cache."r_1" ON TRUE', read="postgres"
+    )
+    _name_kept_copies_by_schema(tree, {"shop"}, engine)
+    named = [t.sql(dialect="postgres") for t in tree.find_all(sqlglot.exp.Table)]
+    assert sorted(named) == sorted(["shop.public.orders", copy])
+
+
 async def test_promotion_target_is_a_quoted_schema_qualified_name(monkeypatch):
     import provisa.api.app as app
     from provisa.api_source import promotions, router_integration
