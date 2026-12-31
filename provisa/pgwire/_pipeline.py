@@ -10536,6 +10536,15 @@ async def _route_compiled(
                 from provisa.compiler.stage2 import apply_row_cap
 
                 physical = apply_row_cap(physical, _cap)
+            # REQ-345: governed for its role, and kept with that role's governed statement: a table
+            # joined for its key alone is left out where the source's own foreign key says its row
+            # is there. The source's statement alone, which reads both tables at one moment: the
+            # engine's may read a copy of one.
+            from provisa.transpiler.key_only_nodes import without_key_only_nodes
+
+            physical = without_key_only_nodes(
+                physical, source_indexes.values_of(state, _direct_sid)
+            )
             # The physical statement as the plan reports it, written before the dialect's
             # transpile takes the tree.
             physical_sql = physical.sql(dialect="postgres")
