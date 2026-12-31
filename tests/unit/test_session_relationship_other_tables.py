@@ -229,6 +229,22 @@ def test_between_its_own_tables_it_is_the_junctions_row(monkeypatch, verb, made)
     assert _held(s, "has_a_b") == [(1, 1, 2020), (2, 2, None)]
 
 
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "MATCH (a:A {id: 2}), (b:B {id: 2}) MERGE (a)-[r:HAS]->(b) RETURN type(r) AS t",
+        "MERGE (a:A {id: 2}) ON MATCH SET a.name = 'z' RETURN a.name AS n",
+    ],
+)
+def test_a_merge_the_governed_path_takes_whole_is_left_to_it_with_its_return(
+    monkeypatch, statement
+):
+    s = _session(monkeypatch)
+    made = asyncio.run(seam.write(statement, {}, s.model, s.session, s.state, s.read, s.write))
+    assert made is None
+    assert s.sent == []
+
+
 @pytest.mark.parametrize("verb", ["CREATE", "MERGE"])
 def test_a_foreign_keys_is_its_rows_key_column(monkeypatch, verb):
     s = _session(monkeypatch, foreign_key=True)

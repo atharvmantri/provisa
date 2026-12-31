@@ -53,6 +53,9 @@ _NOT_THE_ROLES = "this role may not write the key that relates them"
 _PROPERTIES = "it has properties, which a key column does not hold"
 
 
+_NOT_THE_SOURCES = "the source of the row holding the key does not take the write"
+
+
 def _table(source: str, schema: str, name: str, *columns: tuple[str, str], **of: Any) -> dict:
     keyed = "owner_id" if any(c == "owner_id" for c, _ in columns) else None
     return {
@@ -65,7 +68,7 @@ def _table(source: str, schema: str, name: str, *columns: tuple[str, str], **of:
                 "name": c,
                 "data_type": t,
                 "visible_to": [r for r in _ROLES if not (c == keyed and r == _BLIND)],
-                "is_primary_key": c == "id",
+                "is_primary_key": c in of.get("pk", ("id",)),
                 "not_null": c in of.get("required", ("id",)),
                 **(
                     {
@@ -82,36 +85,60 @@ def _table(source: str, schema: str, name: str, *columns: tuple[str, str], **of:
     }
 
 
-#: Each source's tables: its owners, its pets (the key may be empty) and its tags (it may not).
+#: Each source's tables: its owners, its pets (the key may be empty), its tags (it may not), its
+#: toys (related from the owner), its rooms (of a key of two columns) and the stays in them.
 _NAMES = {
-    "postgresql": ("owners", "pets", "tags"),
-    "sqlite": ("keepers", "birds", "rings"),
+    "postgresql": ("owners", "pets", "collars", "toys", "rooms", "stays"),
+    "sqlite": ("keepers", "birds", "rings", "bells", "cages", "perches"),
 }
 
 
 def _tables(source: str, schema: str, kind: str) -> list[dict]:
-    owners, pets, tags = _NAMES[kind]
+    owners, pets, tags, toys, rooms, stays = _NAMES[kind]
     key = ("owner_id", "integer")
+    room = (("house", "varchar"), ("door", "integer"))
     return [
         _table(source, schema, owners, ("id", "integer"), ("name", "varchar")),
         _table(source, schema, pets, ("id", "integer"), ("name", "varchar"), key),
         _table(source, schema, tags, ("id", "integer"), key, required=("id", "owner_id")),
+        _table(source, schema, toys, ("id", "integer"), key),
+        _table(
+            source,
+            schema,
+            rooms,
+            *room,
+            ("name", "varchar"),
+            pk=("house", "door"),
+            required=("house", "door"),
+        ),
+        _table(source, schema, stays, ("id", "integer"), *room),
+        # A view takes no write, whatever its roles are granted.
+        {
+            **_table("__derived__", "views", f"{pets}_seen", ("id", "integer"), key),
+            "view_sql": f'SELECT "id", "owner_id" FROM "{pets}"',
+        },
     ]
 
 
 def _relationships(kind: str) -> list[dict]:
-    owners, pets, tags = _NAMES[kind]
+    owners, pets, tags, toys, rooms, stays = _NAMES[kind]
     return [
         {
-            "id": f"{table}-owner",
-            "source_table_id": table,
-            "target_table_id": owners,
-            "source_column": "owner_id",
-            "target_column": "id",
-            "cardinality": "many-to-one",
+            "id": f"{source}-{alias.lower()}",
+            "source_table_id": source,
+            "target_table_id": target,
+            "source_column": on,
+            "target_column": to,
+            "cardinality": cardinality,
             "alias": alias,
         }
-        for table, alias in ((pets, "OWNED_BY"), (tags, "WORN_BY"))
+        for source, alias, target, on, to, cardinality in (
+            (pets, "OWNED_BY", owners, "owner_id", "id", "many-to-one"),
+            (tags, "WORN_BY", owners, "owner_id", "id", "many-to-one"),
+            (owners, "KEEPS", toys, "id", "owner_id", "one-to-many"),
+            (stays, "STAYS_IN", rooms, "house,door", "house,door", "many-to-one"),
+            (f"{pets}_seen", "SEEN_WITH", owners, "owner_id", "id", "many-to-one"),
+        )
     ]
 
 
@@ -167,11 +194,14 @@ def server() -> Iterator[Any]:
 
 
 def _ddl(kind: str) -> list[str]:
-    owners, pets, tags = _NAMES[kind]
+    owners, pets, tags, toys, rooms, stays = _NAMES[kind]
     return [
         f"CREATE TABLE {owners} (id integer PRIMARY KEY, name text)",
         f"CREATE TABLE {pets} (id integer PRIMARY KEY, name text, owner_id integer)",
         f"CREATE TABLE {tags} (id integer PRIMARY KEY, owner_id integer NOT NULL)",
+        f"CREATE TABLE {toys} (id integer PRIMARY KEY, owner_id integer)",
+        f"CREATE TABLE {rooms} (house text, door integer, name text, PRIMARY KEY (house, door))",
+        f"CREATE TABLE {stays} (id integer PRIMARY KEY, house text, door integer)",
     ]
 
 
@@ -198,11 +228,15 @@ class Source:
 
     def __init__(self, boot: Any, kind: str, surface: str) -> None:
         self.boot, self.kind, self.surface = boot, kind, surface
-        self.owners, self.pets, self.tags = _NAMES[kind]
+        self.owners, self.pets, self.tags, self.toys, self.rooms, self.stays = _NAMES[kind]
         self.labels = {
             "Owner": self.owners.capitalize(),
             "Pet": self.pets.capitalize(),
             "Tag": self.tags.capitalize(),
+            "Toy": self.toys.capitalize(),
+            "Room": self.rooms.capitalize(),
+            "Stay": self.stays.capitalize(),
+            "Seen": f"{self.pets}_seen".title().replace("_", ""),
         }
         _at(
             boot,
@@ -211,6 +245,9 @@ class Source:
             f"INSERT INTO {self.owners} VALUES (1, 'ann'), (2, 'bo')",
             f"INSERT INTO {self.pets} VALUES (1, 'rex', 1), (2, 'tom', NULL), (3, 'hidden', NULL)",
             f"INSERT INTO {self.tags} VALUES (1, 1)",
+            f"INSERT INTO {self.toys} VALUES (1, NULL)",
+            f"INSERT INTO {self.rooms} VALUES ('east', 1, 'e1'), ('west', 1, 'w1')",
+            f"INSERT INTO {self.stays} VALUES (1, NULL, NULL), (2, 'west', NULL)",
         )
         for role in _ROLES:
             self.clear(role)
@@ -346,6 +383,60 @@ def test_a_row_made_with_its_relationship_is_written_with_the_key(source):
     assert held == [(1, 1), (7, 2)]
 
 
+@pytest.mark.parametrize("verb", ["CREATE", "MERGE"])
+def test_the_key_is_set_in_the_end_the_relationship_leads_to(source, verb):
+    _, counted, said = source.run(
+        f"MATCH (o:Owner {{id: 2}}), (t:Toy {{id: 1}}) {verb} (o)-[:KEEPS]->(t)"
+    )
+    assert (_created(counted), said) == (1, [])
+    assert _at(source.boot, source.kind, f"SELECT owner_id FROM {source.toys}") == [(2,)]
+    rows, _, _ = source.run("MATCH (o:Owner)-[:KEEPS]->(t:Toy) RETURN o.name AS o, t.id AS t")
+    assert rows == [{"o": "bo", "t": 1}]
+
+
+@pytest.mark.parametrize("verb", ["CREATE", "MERGE"])
+def test_a_key_of_two_columns_is_set_read_and_emptied_whole(source, verb):
+    def held() -> list[tuple]:
+        return _at(
+            source.boot, source.kind, f"SELECT id, house, door FROM {source.stays} ORDER BY id"
+        )
+
+    east = "MATCH (s:Stay {id: 1}), (r:Room {house: 'east', door: 1})"
+    _, counted, said = source.run(f"{east} {verb} (s)-[:STAYS_IN]->(r)")
+    assert (_created(counted), said) == (1, [])
+    assert held() == [(1, "east", 1), (2, "west", None)]
+    for read in ("(s:Stay)-[:STAYS_IN]->(r:Room)", "(r:Room)<-[]-(s:Stay)"):
+        rows, _, _ = source.run(f"MATCH {read} RETURN s.id AS s, r.name AS r")
+        assert rows == [{"s": 1, "r": "e1"}]
+    # It has part of another room's key: nothing of it is overwritten.
+    _, _, said = source.run(
+        "MATCH (s:Stay {id: 2}), (r:Room {house: 'east', door: 1}) CREATE (s)-[:STAYS_IN]->(r)"
+    )
+    assert said == [f"The relationship STAYS_IN was kept in the session only: {_HELD}"]
+    source.clear(_WRITER)
+    _, counted, _ = source.run("MATCH (:Stay {id: 1})-[r:STAYS_IN]->(:Room) DELETE r")
+    assert counted["relationships-deleted"] == 1
+    assert held() == [(1, None, None), (2, "west", None)]
+
+
+def test_one_whose_key_a_view_holds_is_the_sessions(source):
+    _, counted, said = source.run(
+        "MATCH (p:Seen {id: 2}), (o:Owner {id: 2}) CREATE (p)-[:SEEN_WITH]->(o)"
+    )
+    assert said == [f"The relationship SEEN_WITH was kept in the session only: {_NOT_THE_SOURCES}"]
+    assert (source.owner(2), _created(counted)) == (None, 1)
+    rows, _, _ = source.run("MATCH (:Seen {id: 2})-[:SEEN_WITH]->(o:Owner) RETURN o.name AS n")
+    assert rows == [{"n": "bo"}]
+
+
+def test_one_given_a_property_after_it_is_made_is_the_sessions(source):
+    rows, _, said = source.run(
+        f"{_ends(2, 2)}CREATE (p)-[r:OWNED_BY]->(o) SET r.since = 4 RETURN r.since AS n"
+    )
+    assert (rows, said) == ([{"n": 4}], _said(_PROPERTIES))
+    assert source.owner(2) is None
+
+
 def test_a_delete_empties_the_key_or_is_refused_by_name(source):
     _, counted, _ = source.run("MATCH (:Pet {id: 1})-[r:OWNED_BY]->(:Owner) DELETE r")
     assert (source.owner(1), counted["relationships-deleted"]) == (None, 1)
@@ -375,6 +466,19 @@ def test_a_role_that_does_not_read_the_key_is_told_nothing_of_it(source, role):
         answers.append((counted, said))
     assert answers[0] == answers[1] == answers[2]
     assert answers[0][1] == _said(_NOT_THE_ROLES)
+    assert (source.owner(1), source.owner(2)) == (1, None)
+
+
+@pytest.mark.parametrize("role", [_MASKED, _BLIND])
+def test_a_merge_tells_that_role_no_more_than_its_match_does(source, role):
+    for pet, owner in ((1, 1), (1, 2), (2, 2)):
+        shown, _, _ = source.run(
+            f"MATCH (:Pet {{id: {pet}}})-[r:OWNED_BY]->(:Owner {{id: {owner}}}) RETURN type(r) AS t",
+            role,
+        )
+        _, counted, said = source.run(f"{_ends(pet, owner)}MERGE (p)-[:OWNED_BY]->(o)", role)
+        assert _created(counted) == 1 - len(shown)
+        assert said == ([] if shown else _said(_NOT_THE_ROLES))
     assert (source.owner(1), source.owner(2)) == (1, None)
 
 

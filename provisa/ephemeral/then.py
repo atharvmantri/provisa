@@ -37,7 +37,7 @@ is left to it whole.
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, fields
 from typing import Any
 
@@ -121,6 +121,8 @@ class Split:
     kind: str
     #: The variables in scope after the head, in order.
     scope: tuple[str, ...]
+    #: Those of them the rest writes a property of (written_later).
+    propertied: frozenset[str] = frozenset()
 
 
 def clause_starts(statement: str) -> list[int]:
@@ -189,6 +191,32 @@ def scope_of(steps: list[Any]) -> list[str]:
             for _, var in step.yields:
                 add(var)
     return out
+
+
+def written_later(scope: Collection[str], steps: list[Any]) -> frozenset[str]:
+    """Each variable of ``scope`` a clause of ``steps`` after it writes a property of, by its own
+    name or one a WITH gives it."""
+    from provisa.gql.expr_ast import Variable
+    from provisa.gql.ir import MergeClause, RemoveClause, SetClause, WithClause
+
+    named = {v: v for v in scope}  # each name it goes by -> the variable
+    out: set[str] = set()
+    for step in steps:
+        if isinstance(step, WithClause):
+            on = named if any(item.name == "*" for item in step.items) else {}
+            for item in step.items:
+                of = item.expression
+                if isinstance(of, Variable) and of.name in named:
+                    on = {**on, item.alias or of.name: named[of.name]}
+            named = on
+            continue
+        items: list[Any] = []
+        if isinstance(step, (SetClause, RemoveClause)):
+            items = step.items
+        elif isinstance(step, MergeClause):
+            items = [*step.on_create, *step.on_match]
+        out |= {named[i.variable] for i in items if not i.labels and i.variable in named}
+    return frozenset(out)
 
 
 def _paths(steps: list[Any]) -> set[str]:
@@ -274,7 +302,8 @@ def split_of(statement: str) -> Split | None:
     ):
         # MERGE p = <pattern>: the path is found again by the elements it matched or made.
         rest = f"MATCH {first.path_variable} = {_path_text(first.pattern)} {rest}"
-    return Split(statement[:rest_at].rstrip(), rest, kind, tuple(scope))
+    later_props = written_later(scope, pipeline[end + 1 :])
+    return Split(statement[:rest_at].rstrip(), rest, kind, tuple(scope), later_props)
 
 
 def _path_text(path: Any) -> str:
@@ -426,6 +455,10 @@ def rest_read(
                 f"A read after a write finds {var} again in every row the write gave: it is "
                 f"null in some and not in others"
             )
+        if kinds == {"m", "r"}:
+            # One type's, some rows' the model's and the others' the session's: a key set in one
+            # row and kept in another (REQ-665, amended 2026-12-29).
+            kinds = {"m"}
         if len(kinds) > 1:
             raise CypherParseError(
                 f"{var} is bound to values of more than one kind before the read"
@@ -435,7 +468,12 @@ def rest_read(
             carried.append(f"{field} AS {name}")
             fields_of[var] = [var]
         elif kind == "m":
-            between = {(b[1][0], b[1][2], b[2]) if b[1] else None for b in held if b is not None}
+            between = {
+                (b[1][0], b[1][2], b[2]) if b[1] else None
+                for b in held
+                if b is not None and b[0] == "m"
+            }
+            own = any(b is not None and b[0] == "r" for b in held)
             if None in between:
                 raise CypherParseError(
                     f"{var} is a model relationship: a read after a write finds a session's "
@@ -448,11 +486,18 @@ def rest_read(
                 )
             [(source, target, rel_type)] = [b for b in between if b is not None]
             start, end = _quoted(f"__s_{var}"), _quoted(f"__e_{var}")
-            matches.append(
-                f"MATCH ({start}:{source})-[{name}:{_quoted(rel_type)}]->({end}:{target}) "
-                f"WHERE {IDENTITY}({start}) = {field} "
+            where = (
+                f"{IDENTITY}({start}) = {field} "
                 f"AND {IDENTITY}({end}) = {ROW}.{_quoted(var + '__t')} "
                 f"AND {name}.{REL_ID} IS NULL"
+            )
+            ends = (f"{start}:{source}", f"{end}:{target}")
+            if own:
+                # The session's may be between other tables than the model's.
+                where = f"(({where}) OR {name}.{REL_ID} = {field})"
+                ends = (start, end)
+            matches.append(
+                f"MATCH ({ends[0]})-[{name}:{_quoted(rel_type)}]->({ends[1]}) WHERE {where}"
             )
             found.append(name)
             fields_of[var] = [var, var + "__t"]
@@ -503,6 +548,7 @@ def rest_read(
                 out[var] = b[1]
             elif b[0] == "r":
                 out[var] = b[1]
+                out.update({n: "" for n in names if n != var})  # no model relationship's end
             elif b[0] == "m":
                 _, out[var], _, out[var + "__t"] = b[1]
             elif len(names) == 1:

@@ -1498,7 +1498,31 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             nxt_nm = self._lm.nodes[rel_mapping.target_label]
             is_last = i == len(path) - 1
             nxt_alias = (tgt_var or nxt_nm.table_name) if is_last else f"_hop{i + 1}"
-            on_cond = _hop_on(rel_mapping, prev_alias, nxt_alias)
+            on_cond = exp.EQ(
+                this=(
+                    exp.Literal.string(str(rel_mapping.source_constant))
+                    if rel_mapping.source_constant is not None
+                    else (
+                        fill_alias(rel_mapping.source_expr, prev_alias)
+                        if rel_mapping.source_expr is not None
+                        else exp.Column(
+                            this=exp.Identifier(this=rel_mapping.source_read, quoted=True),
+                            table=exp.Identifier(this=prev_alias),
+                        )
+                    )
+                ),
+                expression=(
+                    fill_alias(rel_mapping.target_expr, nxt_alias)
+                    if rel_mapping.target_expr is not None
+                    else exp.Column(
+                        this=exp.Identifier(this=rel_mapping.target_read, quoted=True),
+                        table=exp.Identifier(this=nxt_alias),
+                    )
+                ),
+            )
+            composite = composite_key_on(rel_mapping, prev_alias, nxt_alias)
+            if composite is not None:
+                on_cond = composite
             join_table = exp.alias_(
                 exp.Table(
                     this=exp.Identifier(this=nxt_nm.sql_table_name, quoted=True),

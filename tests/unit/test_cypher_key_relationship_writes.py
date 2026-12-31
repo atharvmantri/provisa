@@ -230,6 +230,42 @@ def test_one_with_properties_is_the_sessions_and_reads_nothing_of_the_key(s):
     assert done.said == [("OWNED_BY", kr.HAS_PROPERTIES)]
 
 
+@pytest.mark.parametrize(
+    "write",
+    [
+        "MERGE (a)-[r:OWNED_BY]->(b) ON CREATE SET r.since = 4",
+        "MERGE (a)-[r:OWNED_BY]->(b) SET r.since = 4",
+        "CREATE (a)-[r:OWNED_BY]->(b) SET r.since = 4",
+        "CREATE (a)-[r:OWNED_BY]->(b) SET r += {since: 4}",
+        "CREATE (a)-[r:OWNED_BY]->(b) WITH r AS q SET q.since = 4",
+        "CREATE (a)-[r:OWNED_BY]->(b) WITH * SET r.since = 4 RETURN r.since AS n",
+    ],
+)
+def test_one_given_a_property_after_it_is_made_is_the_sessions_too(s, write):
+    done = Run(s, f"{_ends(2, 2)}{write}")
+    assert s.sent == []
+    assert _owner(s, 2) is None
+    assert done.said == [("OWNED_BY", kr.HAS_PROPERTIES)]
+    assert s.run("MATCH (:Pet {id: 2})-[r:OWNED_BY]->() RETURN r.since AS n") == [{"n": 4}]
+
+
+def test_a_property_of_another_variable_leaves_it_the_models(s):
+    Run(s, f"{_ends(2, 2)}CREATE (a)-[r:OWNED_BY]->(b) SET a.name = 'max'")
+    assert s.duck.execute("SELECT name, owner_id FROM s.pet WHERE id = 2").fetchall() == [
+        ("max", 2)
+    ]
+
+
+@pytest.mark.parametrize("write", ["ON MATCH SET r.since = 4", "SET r.since = 4"])
+def test_a_property_of_one_the_model_has_is_refused_before_a_write(s, write):
+    # Pet 1 is of Person 1; the same statement makes Pet 2's.
+    with pytest.raises(CypherParseError, match="r is a OWNED_BY relationship of the model"):
+        Run(s, f"MATCH (a:Pet), (b:Person {{id: 1}}) MERGE (a)-[r:OWNED_BY]->(b) {write}")
+    assert s.sent == []
+    assert _owner(s, 2) is None
+    assert store.graph(s.session).empty
+
+
 def test_a_key_naming_no_one_row_is_the_sessions(s):
     s.model.nodes["Person"].pk_columns = ["name"]
     done = Run(s, f"{_ends(2, 2)}CREATE (a)-[:OWNED_BY]->(b)")
@@ -296,6 +332,26 @@ def test_a_key_the_role_does_not_read_tells_nothing_of_where_it_points(s, how):
         assert done.counted.relationships_created == 1
     assert s.sent == []
     assert (_owner(s, 1), _owner(s, 2)) == (1, None)
+
+
+@pytest.mark.parametrize("how", ["masked key", "masked referenced"])
+def test_a_merge_tells_no_more_of_where_it_points_than_a_match(s, how):
+    # A role follows a registered relationship whose key it reads masked (REQ-603): a MERGE
+    # matches what that role's MATCH shows, and says nothing else.
+    _facts(s, "Pet", masked=("owner_id",)) if how == "masked key" else _facts(
+        s, "Person", masked=("id",)
+    )
+    for pet, person in ((1, 1), (1, 2), (2, 2)):
+        shown = len(
+            s.run(
+                f"MATCH (:Pet {{id: {pet}}})-[r:OWNED_BY]->(:Person {{id: {person}}}) "
+                "RETURN type(r) AS t"
+            )
+        )
+        done = Run(s, f"{_ends(pet, person)}MERGE (a)-[:OWNED_BY]->(b)")
+        assert done.counted.relationships_created == 1 - shown
+        assert done.said == ([] if shown else [("OWNED_BY", kr.NOT_THE_ROLES)])
+    assert s.sent == []
 
 
 # --- two writers ---------------------------------------------------------------------------------
@@ -378,6 +434,19 @@ def test_it_is_returned_by_its_own_statement(s, verb, pet, person):
         "RETURN a.id AS a, type(r) AS t, b.id AS b",
     )
     assert done.rows == [{"a": pet, "t": "OWNED_BY", "b": person}]
+
+
+@_VERBS
+def test_the_models_and_the_sessions_of_one_statement_are_both_returned(s, verb):
+    # Pet 1 has another owner, Pet 2 none: one is kept in the session, the other is the key.
+    done = Run(
+        s,
+        f"MATCH (a:Pet), (b:Person {{id: 2}}) {verb} (a)-[r:OWNED_BY]->(b) "
+        "RETURN a.id AS a, type(r) AS t, b.id AS b",
+    )
+    assert sorted(tuple(r.values()) for r in done.rows) == [(1, "OWNED_BY", 2), (2, "OWNED_BY", 2)]
+    assert (_owner(s, 1), _owner(s, 2)) == (1, 2)
+    assert done.said == [("OWNED_BY", kr.HELD)]
 
 
 def test_a_models_beside_the_sessions_between_the_same_rows_is_found_once(s):

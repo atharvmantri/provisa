@@ -56,6 +56,7 @@ from provisa.ephemeral.write import (
     Write,
     bound_rel,
     directed,
+    given_properties,
     identified,
     refuse_unwritable,
     settled,
@@ -381,9 +382,11 @@ async def merge_bound(
     read: Read,
     governed_write: Write,
     keep: tuple[str, ...] | None = None,
+    propertied: frozenset[str] = frozenset(),
 ) -> tuple[Created, list[dict[str, Any]]] | None:
     """:func:`merge`, and with ``keep`` (the variables a read after it names) each row's
-    bindings of them (then.Bound): what the pattern matched, or what it made."""
+    bindings of them (then.Bound): what the pattern matched, or what it made. ``propertied``:
+    the variables a later clause writes a property of."""
     from provisa.ephemeral.then import bound_value
     from provisa.ephemeral.write import _identity
 
@@ -448,6 +451,11 @@ async def merge_bound(
         making.append(len(to_make))
         fresh.append(True)
         to_make.append(row)
+    on_match_of = propertied | {item.variable for item in m.on_match_props}
+    _refuse_model_properties(m, rows, making, on_match_of, label_map, graph)
+    given_to = propertied | {item.variable for item in m.on_create_props}
+    if again:  # a row that matches what an earlier one makes writes its ON MATCH SET to it
+        given_to |= on_match_of
     named = {var for var, _ in m.on_create + m.on_match} | set(scope)
     created, ids, rel_ids = await write_rows(
         m.pattern,
@@ -458,6 +466,7 @@ async def merge_bound(
         state,
         governed_write,
         identify=identified(m.pattern, {i: v for v, i in index.items()}, named),
+        propertied=given_properties(m.pattern, given_to),
     )
     on_create = _resolved(m.on_create, label_map)
     on_match = _resolved(m.on_match, label_map)
@@ -499,6 +508,32 @@ async def merge_bound(
                 governed_write,
             )
     return created, [{var: row[var] for var in keep} for row in bound_rows]
+
+
+def _refuse_model_properties(
+    m: MergeOf,
+    rows: list[dict[str, Any]],
+    making: list[int | None],
+    given: Collection[str],
+    label_map: Any,
+    graph: store.Graph,
+) -> None:
+    """Refuse, before anything is written, a property written (to the variables ``given``) of a
+    relationship the pattern matched that a foreign key gives: a key column holds none."""
+    from provisa.ephemeral.then import bound_value
+
+    for rel in m.pattern.rels:
+        if rel.variable not in given:
+            continue
+        for row, made in zip(rows, making, strict=True):
+            if made is not None:
+                continue
+            held = bound_value(row[f"_v_{rel.variable}"], label_map, graph)
+            if held is not None and held[0] == "m":
+                raise CypherParseError(
+                    f"{rel.variable} is a {rel.rel_type} relationship of the model: no property is "
+                    f"set on it"
+                )
 
 
 async def _governed_head(

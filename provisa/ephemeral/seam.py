@@ -116,7 +116,15 @@ async def _write(
         keep = split.scope
         if split.kind == "create":
             return await create_bound(
-                split.head, params, model, session, state, run_read, run_write, keep
+                split.head,
+                params,
+                model,
+                session,
+                state,
+                run_read,
+                run_write,
+                keep,
+                split.propertied,
             )
         if split.kind == "merge":
             # Whether a MERGE is the governed path's is the whole statement's to say (all its
@@ -124,7 +132,15 @@ async def _write(
             if await merge_governed(statement, params, model, store.graph(session), run_read):
                 return None
             return await merge_bound(
-                split.head, params, model, session, state, run_read, run_write, keep
+                split.head,
+                params,
+                model,
+                session,
+                state,
+                run_read,
+                run_write,
+                keep,
+                split.propertied,
             )
         if split.kind == "delete":
             return await delete_bound(

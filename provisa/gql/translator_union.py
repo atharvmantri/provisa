@@ -231,35 +231,6 @@ DOMAIN_UNION = "provisa_domain_union"
 READS_NOTHING = "provisa_reads_nothing"
 
 
-def _union_hop_on(rm: "RelationshipMapping", sa: str, ta: str) -> exp.Expr:
-    """The join condition of an FK/PK relationship read from ``sa`` to ``ta``."""
-    composite = composite_key_on(rm, sa, ta)
-    if composite is not None:
-        return composite
-    return exp.EQ(
-        this=(
-            _const_literal(rm.source_constant)
-            if rm.source_constant is not None
-            else (
-                fill_alias(rm.source_expr, sa, quoted=False)
-                if rm.source_expr is not None
-                else exp.Column(
-                    this=exp.Identifier(this=rm.source_read, quoted=True),
-                    table=exp.Identifier(this=sa),
-                )
-            )
-        ),
-        expression=(
-            fill_alias(rm.target_expr, ta, quoted=False)
-            if rm.target_expr is not None
-            else exp.Column(
-                this=exp.Identifier(this=rm.target_read, quoted=True),
-                table=exp.Identifier(this=ta),
-            )
-        ),
-    )
-
-
 @dataclass(frozen=True, eq=False)
 class CarriedUnion:
     """A node of no one type a WITH carries as its union's columns, where a later stage may read
@@ -887,6 +858,7 @@ class _UnionMixin:  # mixin for _Translator
                 for d in _make_junction_joins(rm, False, tgt_nm, ta, sa, "INNER", via_alias):
                     branch = branch.join(d["table"], on=d["on"], join_type=d["join_type"])
             else:
+                composite = composite_key_on(rm, sa, ta)
                 branch = branch.join(
                     exp.alias_(
                         exp.Table(
@@ -896,7 +868,30 @@ class _UnionMixin:  # mixin for _Translator
                         ),
                         alias=ta,
                     ),
-                    on=_union_hop_on(rm, sa, ta),
+                    on=exp.EQ(
+                        this=(
+                            _const_literal(rm.source_constant)
+                            if rm.source_constant is not None
+                            else (
+                                fill_alias(rm.source_expr, sa, quoted=False)
+                                if rm.source_expr is not None
+                                else exp.Column(
+                                    this=exp.Identifier(this=rm.source_read, quoted=True),
+                                    table=exp.Identifier(this=sa),
+                                )
+                            )
+                        ),
+                        expression=(
+                            fill_alias(rm.target_expr, ta, quoted=False)
+                            if rm.target_expr is not None
+                            else exp.Column(
+                                this=exp.Identifier(this=rm.target_read, quoted=True),
+                                table=exp.Identifier(this=ta),
+                            )
+                        ),
+                    )
+                    if composite is None
+                    else composite,
                     join_type="INNER",
                 )
             own_nm = self._lm.nodes[rm.source_label]

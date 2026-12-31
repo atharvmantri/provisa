@@ -1370,10 +1370,9 @@ def _build_node_mappings(
                 and (alias := ctx_typed.column_aliases.get((table_meta.table_id, c)))
             ),
             published=_published_names(ctx_typed, table_meta.table_id),
-            column_facts=_column_facts(ctx_typed, _table, masked)
-            if _table is not None and _table.get("columns") and masked is not None
-            else None,
         )
+        if masked is not None and _table is not None and _table.get("columns"):
+            nodes[table_meta.type_name].column_facts = _column_facts(ctx_typed, _table, masked)
 
         if domain_label:
             domains.setdefault(domain_label, []).append(table_meta.type_name)

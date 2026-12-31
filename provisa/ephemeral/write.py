@@ -350,10 +350,12 @@ async def create_bound(
     read: Read,
     governed_write: Write,
     keep: tuple[str, ...] | None = None,
+    propertied: frozenset[str] = frozenset(),
 ) -> tuple[Created, list[dict[str, Any]]] | None:
     """:func:`create`, and with ``keep`` (the variables a read after it names) each row's
     bindings of them (then.Bound): a variable of the leading clauses as it was read, a new node
-    by its graph identity, a new relationship by its id."""
+    by its graph identity, a new relationship by its id. ``propertied``: the variables a later
+    clause writes a property of."""
     from provisa.ephemeral.then import bound_value
 
     create = pattern.create_of(statement)
@@ -390,7 +392,16 @@ async def create_bound(
     created_at = {c.index: p.nodes[c.index].variable for c in kind.created}
     identify = identified(p, created_at, keep)
     made, ids, rel_ids = await write_rows(
-        p, kind, answer, label_map, session, state, governed_write, identify, whole
+        p,
+        kind,
+        answer,
+        label_map,
+        session,
+        state,
+        governed_write,
+        identify,
+        whole,
+        given_properties(p, propertied),
     )
     node_at = {n.variable: i for i, n in reversed(list(enumerate(p.nodes))) if n.variable}
     rel_at = {r.variable: j for j, r in enumerate(p.rels) if r.variable}
@@ -432,6 +443,12 @@ def bound_rel(
     return ("m", key_ends(label_map, rel.rel_type, source, target), rel.rel_type)
 
 
+def given_properties(p: CreatePattern, later: Collection[str]) -> frozenset[int]:
+    """The pattern's relationships that are given a property, by their index: in the pattern, or
+    by a later clause that writes one of the variables ``later``."""
+    return frozenset(j for j, r in enumerate(p.rels) if r.properties or r.variable in later)
+
+
 def _ends(rel: pattern.RelSpec) -> tuple[int, int]:
     return rel.source, rel.target
 
@@ -465,6 +482,7 @@ def _keys_of(
     made_props: dict[int, dict[str, Any]],
     created_of: Callable[[int], int | None],
     row: dict[str, Any],
+    propertied: frozenset[int],
 ) -> _Keys:
     """How one row's relationships foreign keys give (``plans``, by index) are made: by the key of
     a row the CREATE makes where that row holds it, or not at all by the model."""
@@ -478,7 +496,7 @@ def _keys_of(
         if plan is None:
             continue
         rel = p.rels[j]
-        if rel.properties:
+        if j in propertied:
             kept[j] = key_relationships.HAS_PROPERTIES
             continue
         if plan.kept is not None:
@@ -567,14 +585,18 @@ async def write_rows(
     governed_write: Write,
     identify: frozenset[int] = frozenset(),
     whole: Mapping[int, tuple[str, dict[str, Any]]] = MappingProxyType({}),
+    propertied: frozenset[int] | None = None,
 ) -> tuple[Created, list[RowIds], list[dict[int, str]]]:
     """Make ``p``'s nodes and relationships once per row (``rows``: what the leading clauses read,
     as _items names it): each governed row and relationship through the governed write, the
     session's parts in the session. ``whole``: the governed relationships, by their index, one
     statement and its values write for every row. Each row's node identities are given back,
     a governed row's only when a relationship ends on it or ``identify`` names it, and
-    each row's session relationships' ids, by their index among the pattern's."""
+    each row's session relationships' ids, by their index among the pattern's. ``propertied``:
+    the relationships given a property (given_properties), the pattern's own where not stated."""
     graph = store.graph(session)
+    if propertied is None:
+        propertied = given_properties(p, ())
     made = {p.nodes[c.index].variable: c.index for c in kind.created}
     created_at = {c.index for c in kind.created}
     # Every refusal is decided before any part is written.
@@ -605,7 +627,9 @@ async def write_rows(
         for row in rows
     ]
     keys_of = [
-        _keys_of(p, {j: plans[of] for j, of in joined.items()}, made_props, created_of, row)
+        _keys_of(
+            p, {j: plans[of] for j, of in joined.items()}, made_props, created_of, row, propertied
+        )
         for row, joined, made_props in zip(rows, joined_of, props_of, strict=True)
     ]
     for text, values in whole.values():
