@@ -169,9 +169,8 @@ def test_an_empty_struct_is_a_value_where_the_engine_answers_it():
     for sql, engine in (
         ("SELECT {} AS c", "postgres"),
         ("SELECT {} AS c FROM sales.orders", "duckdb"),
-        ("SELECT struct() AS c", "duckdb"),
+        ("SELECT struct() AS c FROM sales.orders", "duckdb"),
         ("SELECT struct(id) AS c FROM sales.orders", "duckdb"),
-        ("SELECT struct(a := id) AS c FROM sales.orders", "duckdb"),
         ('SELECT "struct"(id) AS c FROM sales.orders', "duckdb"),
         ("SELECT public.struct(id) AS c FROM sales.orders", "duckdb"),
     ):

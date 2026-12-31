@@ -536,14 +536,14 @@ def _refused_typed(
 
 def _is_struct_literal(call: exp.Expr, dialect: Callable[[], str]) -> bool:
     """Whether ``call`` is a struct written as a value (``{'a': 1}``, ``MAP {'a': 1}``), which
-    sqlglot reads as the node of the call ``struct(...)``: only one written as a call says where
-    its name stands. A literal is sent to a source as no call either, its fields being named:
-    PostgreSQL's grammar takes no ``struct(1 AS a)``. ``{}`` would be sent as ``struct()``, so it
-    is a value only where the engine answers it, in a statement that names no table."""
-    if not isinstance(call, exp.Struct) or "line" in call.meta:
+    sqlglot reads as the node of the call ``struct(...)``. One with its fields named is written on
+    as no call, however it was written: PostgreSQL's grammar takes no ``struct(1 AS a)``. ``{}``
+    would be written as ``struct()``, so it is a value only where the engine answers it, in a
+    statement that names no table."""
+    if not isinstance(call, exp.Struct):
         return False
     if call.expressions:
-        return True
+        return all(isinstance(field, exp.PropertyEQ) for field in call.expressions)
     return dialect() in _WRITES_EMPTY_STRUCTS and not _names_a_table(call)
 
 

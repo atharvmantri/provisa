@@ -281,8 +281,6 @@ def test_it_is_refused_in_a_write(server, counted, write, name):
         "(o.id).hidden_up, 1 AS hidden_up",
         "(1).hidden_up, 1 AS hidden_up",
         "struct(id)",
-        "struct(a := id)",
-        '"struct"(a := id)',
         "(o.id).region",
         "id OPERATOR(public.|+|) 1",
         "id |+| 1",
@@ -290,6 +288,15 @@ def test_it_is_refused_in_a_write(server, counted, write, name):
 )
 def test_no_spelling_of_a_call_passes(server, counted, call):
     _refused(server, counted, "http", "org_admin", f"SELECT {call} FROM sales.orders o")
+
+
+@pytest.mark.parametrize("surface", list(_SURFACES))
+@pytest.mark.parametrize("call", ["struct(a := id)", '"struct"(a := id)', "struct(id AS a)"])
+def test_a_struct_with_its_fields_named_calls_no_function_of_that_name(
+    server, counted, surface, call
+):
+    """It is the value ``{'a': id}`` to the reader, and is written to the source as no call."""
+    _refused(server, counted, surface, "org_admin", f"SELECT {call} FROM sales.orders o")
 
 
 @pytest.mark.parametrize("surface", list(_SURFACES))
