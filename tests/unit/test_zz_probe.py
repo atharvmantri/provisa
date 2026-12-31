@@ -1,56 +1,29 @@
-"""Temporary measurement for main-red-960796-1; removed in the next commit."""
+"""Temporary proof for main-red-960796-1; removed in the next commit: the named test with a full
+collection coming due inside the budget, on the worker's heap as it is and as the fixture has it."""
 
-import cProfile
 import gc
-import io
-import pstats
-import time
 
 import pytest
-import sqlalchemy as sa
 
-from provisa.api import demo_visits
-from provisa.core import schema_admin
+from tests.unit import test_demo_visits
+from tests.unit.test_demo_visits import plane  # noqa: F401
 
 
-@pytest.mark.parametrize("n", range(24))
-async def test_probe(control_plane, monkeypatch, n):
-    out = []
-    monkeypatch.setattr("provisa.api.admin.orgs_router._admin_pool", lambda: control_plane.platform)
-    monkeypatch.setattr(demo_visits, "AT_MOST_S", 60.0)
-    began = {}
+def _collects(monkeypatch, control_plane):
+    def pool():
+        gc.collect()
+        return control_plane.platform
 
-    def seen(phase, info):
-        if phase == "start":
-            began["t"] = time.perf_counter()
-        elif info["generation"] == 2:
-            out.append(f"  gen2 gc {time.perf_counter() - began['t']:.3f}")
+    monkeypatch.setattr("provisa.api.admin.orgs_router._admin_pool", pool)
 
-    with control_plane.engine().begin() as conn:
-        conn.execute(sa.insert(schema_admin.orgs).values(id="sbxprobe", name="s"))
-    gc.callbacks.append(seen)
-    for i in range(3):
-        profile = cProfile.Profile()
-        t, c = time.perf_counter(), time.process_time()
-        if n < 8 and i == 0:
-            profile.enable()
-        await demo_visits.record_open(f"sbx{i}", "sonnets", "hn")
-        profile.disable()
-        out.append(
-            f"PROBE n={n} open {i} wall {time.perf_counter() - t:.3f} cpu {time.process_time() - c:.3f}"
-        )
-        if n < 8 and i == 0:
-            text = io.StringIO()
-            pstats.Stats(profile, stream=text).sort_stats("cumulative").print_stats(28)
-            out.append(text.getvalue())
-    pool = control_plane.platform
-    monkeypatch.setattr("provisa.api.admin.orgs_router._admin_pool", lambda: pool)
-    for i in range(3, 6):
-        t = time.perf_counter()
-        await demo_visits.record_open(f"sbx{i}", "sonnets", "hn")
-        out.append(f"PROBE n={n} kept pool open {i} wall {time.perf_counter() - t:.3f}")
-    t = time.perf_counter()
-    gc.collect()
-    out.append(f"PROBE full collect {time.perf_counter() - t:.3f} of {len(gc.get_objects())}")
-    gc.callbacks.remove(seen)
-    raise AssertionError("\n".join(out))
+
+@pytest.mark.parametrize("n", range(8))
+async def test_heap_as_it_is(control_plane, monkeypatch, n):
+    _collects(monkeypatch, control_plane)
+    await test_demo_visits.test_a_visit_outlives_its_sandbox(control_plane)
+
+
+@pytest.mark.parametrize("n", range(8))
+async def test_heap_frozen(plane, monkeypatch, n):  # noqa: F811
+    _collects(monkeypatch, plane)
+    await test_demo_visits.test_a_visit_outlives_its_sandbox(plane)
