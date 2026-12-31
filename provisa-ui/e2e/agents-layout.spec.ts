@@ -156,8 +156,11 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("agent-answer-shows")).toContainText("Sales by region, May");
     await expect(page.getByRole("img", { name: "amount by region" })).toBeVisible();
     await shot("agent-results");
-    await page.getByTestId("agent-question").fill("Take the returns off");
-    await page.getByTestId("agent-ask").click();
+    // Once there is a conversation its box is the one place to type (REQ-2465).
+    await expect(page.getByTestId("agent-question")).toHaveCount(0);
+    const prompt = page.getByTestId("agent-conversation").getByRole("textbox");
+    await prompt.fill("Take the returns off");
+    await prompt.press("Enter");
     await expect(page.getByTestId("agent-answer-shows")).toContainText("returns taken off");
     await shot("agent-changed");
     await page.getByTestId("agent-view").getByText(/^Chat/).click();
