@@ -27,8 +27,7 @@ the commands."""
 from __future__ import annotations
 
 import functools
-import re
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -43,6 +42,7 @@ from provisa.compiler.sql_validator import (
     not_governed,
     postgres_functions,
 )
+from provisa.compiler.value_fields import Model, fields_read, names_a_field
 from provisa.core.command_bindings import binding_name
 from provisa.security.mutation_authz import MutationKind, classify_kind
 from provisa.transpiler.engine_functions import _NAMED  # pyright: ignore[reportPrivateUsage]
@@ -116,8 +116,6 @@ _OPERATORS = frozenset(
     |&> |/ |>> || ||/ ~ ~* ~<=~ ~<~ ~= ~>=~ ~>~ ~~ ~~*
     """.split()
 )
-#: The fields of an anonymous record, ``(ROW(1, 2)).f1``.
-_RECORD_FIELD = re.compile(r"f[0-9]+")
 #: The implementation kinds a source holds as a function of its own, which an expression calls.
 _IN_ITS_SOURCE = "source_procedure"
 
@@ -359,13 +357,20 @@ def _called_in_its_source(call: Written, command: Mapping) -> bool:
 
 
 def refused_calls(
-    tree: exp.Expr, commands: Commands, dialect: Callable[[], str]
+    tree: exp.Expr,
+    commands: Commands,
+    dialect: Callable[[], str],
+    casts: Collection[exp.Expr] = (),
 ) -> list[ValidationViolation]:
     """V009 for each function the statement ``tree`` calls that its role may not. ``tree`` is the
     statement as its caller wrote it, read as written (``sql_validator.READ``) and never changed;
-    ``dialect`` gives the engine's, asked for a name PostgreSQL does not ship."""
+    ``dialect`` gives the engine's, asked for a name PostgreSQL does not ship. ``casts``: the
+    calls that are casts to a registered table's row type, V006's to refuse."""
+    cast = {id(c.expression if isinstance(c, exp.Dot) else c) for c in casts}
     refused: dict[str, ValidationViolation] = {}
     for call in tree.find_all(exp.Func):
+        if id(call) in cast:
+            continue
         if isinstance(call, exp.Anonymous):
             found = _refused_call(call, written(call), commands, dialect)
         else:
@@ -393,76 +398,12 @@ def refused_operators(tree: exp.Expr) -> list[ValidationViolation]:
     return refused
 
 
-def reads_fields(tree: exp.Expr) -> bool:
-    """Whether ``tree`` reads a field of a value, ``(value).name``."""
-    return next(_fields(tree), None) is not None
-
-
-def _fields(tree: exp.Expr) -> Iterator[exp.Dot]:
-    """Each ``(value).name`` in ``tree``: a name after a path of names alone is a column's."""
-    for dot in tree.find_all(exp.Dot):
-        if not isinstance(dot.expression, exp.Identifier):
-            continue
-        held = dot.this
-        while isinstance(held, exp.Dot):
-            held = held.this
-        if not isinstance(held, (exp.Identifier, exp.Column, exp.Var)):
-            yield dot
-
-
-def refused_fields(tree: exp.Expr, columns: Mapping[str, bool]) -> list[ValidationViolation]:
-    """V009 for each ``(value).name`` in the statement ``tree`` that names no field: PostgreSQL
-    reads it as the call ``name(value)``. ``columns``: the columns the role is served, by name in
-    lower case, and whether one of that name may hold fields of its own, whose names the model does
-    not record."""
-    found = list(_fields(tree))
-    if not found:
-        return []
-    named = _names_given(tree)
-    refused: dict[str, ValidationViolation] = {}
-    for dot in found:
-        name = dot.expression.name
-        low = name.lower()
-        if low in columns or low in named or _RECORD_FIELD.fullmatch(low):
-            continue
-        if any(columns.get(c.name.lower()) for c in dot.this.find_all(exp.Column)):
-            continue
-        refused.setdefault(low, _unknown(name))
-    return list(refused.values())
-
-
-def _names_given(tree: exp.Expr) -> set[str]:
-    """The names, in lower case, the statement itself gives a column or a field, and those of the
-    system catalog's relations and of PostgreSQL's functions, where it reads one."""
-    named = {a.alias.lower() for a in tree.find_all(exp.Alias)}
-    for alias in tree.find_all(exp.TableAlias):
-        named.update(c.name.lower() for c in alias.args.get("columns") or ())
-    for pair in tree.find_all(exp.PropertyEQ):
-        named.add(pair.this.name.lower())
-    for kind in tree.find_all(exp.DataType):
-        named.update(f.name.lower() for f in kind.find_all(exp.ColumnDef))
-    fields = _catalog_fields()
-    for table in tree.find_all(exp.Table):
-        named |= fields.get(table.name.lower(), frozenset())
-    for call in tree.find_all(exp.Func):
-        named |= fields.get(call.name.lower(), frozenset())
-    return named
-
-
-@functools.cache
-def _catalog_fields() -> dict[str, frozenset[str]]:
-    """The columns of each system relation, and the output fields of each function PostgreSQL
-    ships, by its name."""
-    from provisa.pgcatalog_core.pg17 import RELATIONS  # noqa: PLC0415
-    from provisa.pgcatalog_core.pg17_procs import PROCS  # noqa: PLC0415
-
-    fields = {relation: {c[0] for c in columns} for (_, relation), columns in RELATIONS.items()}
-    for proc in PROCS:
-        modes, names = proc[20], proc[21]
-        if modes and names:
-            out = {n for n, m in zip(names, modes, strict=True) if m in "obt"}
-            fields.setdefault(proc[1], set()).update(out)
-    return {name: frozenset(held) for name, held in fields.items()}
+def refused_fields(tree: exp.Expr, model: Callable[[], Model]) -> list[ValidationViolation]:
+    """V009 for each ``(value).name`` in the statement ``tree`` that names no field of its value:
+    PostgreSQL reads it as the call ``name(value)``. ``model`` gives what the model says of the
+    tables it reads."""
+    refused = [dot.expression.name for dot in fields_read(tree) if not names_a_field(dot, model())]
+    return [_unknown(name) for name in dict.fromkeys(refused)]
 
 
 def refused_names(tree: exp.Expr) -> list[ValidationViolation]:

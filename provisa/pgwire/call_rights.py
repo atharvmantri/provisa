@@ -16,6 +16,7 @@ REQ-1928): the commands the role may use, read from the model in force, and the 
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable
 from typing import Any
 
@@ -48,22 +49,25 @@ def commands_judged(state: Any, role_id: str, governance: Callable[[], Any] | No
     return commands_of(every, usable, transforms, is_column)
 
 
-def columns_served(gov_ctx: Any) -> dict[str, bool]:
-    """The columns the role ``gov_ctx`` governs is served, by each name it reads them by, in lower
-    case, and whether one of that name may hold fields: a JSON column, or one of no known type."""
-    from provisa.compiler.stage2 import exposed_names
+def fields_modelled(gov_ctx: Any) -> Any:
+    """What the model says of the columns whose fields a statement reads
+    (``value_fields.Model``): a column may hold some where it is JSON, or of no known type."""
+    from provisa.compiler.naming import table_id_of
+    from provisa.compiler.relation_columns import model_columns
+    from provisa.compiler.stage2 import read_name
+    from provisa.compiler.value_fields import Model
     from provisa.core.catalog_types import is_json_type
 
-    served: dict[str, bool] = {}
-    for table_id, columns in gov_ctx.all_columns.items():
-        visible = gov_ctx.visible_columns.get(table_id)
-        exposed = exposed_names(gov_ctx, table_id)
-        for name, dtype in columns:
-            if visible is not None and name not in visible:
-                continue
-            for read_as in {name.lower(), exposed.get(name, name).lower()}:
-                served[read_as] = served.get(read_as, False) or not dtype or is_json_type(dtype)
-    return served
+    def structured(table: exp.Table, name: str) -> bool:
+        table_id = table_id_of(table, gov_ctx.table_map)
+        assert table_id is not None  # model_columns answered for it
+        stored = {name, read_name(gov_ctx, table_id, name).lower()}
+        return any(
+            column.lower() in stored and (not dtype or is_json_type(dtype))
+            for column, dtype in gov_ctx.all_columns[table_id]
+        )
+
+    return Model(model_columns(gov_ctx), structured)
 
 
 async def refuse_calls(
@@ -72,20 +76,25 @@ async def refuse_calls(
     role_id: str,
     state: Any,
     governance: Callable[[], Any] | None = None,
+    ctx: Any = None,
 ) -> None:
     """Refuse the statement ``tree``, read from ``text``, where it calls a function ``role_id`` may
     not: V009 for each, recorded as a denial. ``tree`` is as its caller wrote it. ``governance``
-    gives the role's governance; None for a statement of the system catalog, which reads the
-    fields of no registered table."""
+    gives the role's governance, and ``ctx`` is its surface's; None for a statement of the system
+    catalog, which reads the fields of no registered table."""
     if tree.find(exp.Func, exp.Dot, exp.Operator) is None:
         return
-    from provisa.compiler.called_functions import reads_fields, refused_calls, refused_fields
+    from provisa.compiler.called_functions import refused_calls, refused_fields
+    from provisa.compiler.row_types import row_types_named
+    from provisa.compiler.value_fields import NO_MODEL
 
     commands = commands_judged(state, role_id, governance)
-    refused = refused_calls(tree, commands, lambda: state.federation_engine.dialect)
-    if reads_fields(tree):
-        served = {} if governance is None else columns_served(governance())
-        refused += refused_fields(tree, served)
+    casts = [] if ctx is None else row_types_named(tree, ctx)
+    refused = refused_calls(tree, commands, lambda: state.federation_engine.dialect, casts)
+    model = functools.cache(
+        lambda: NO_MODEL if governance is None else fields_modelled(governance())
+    )
+    refused += refused_fields(tree, model)
     await _refuse(refused, text, role_id, state)
 
 

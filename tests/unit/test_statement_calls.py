@@ -54,6 +54,8 @@ CREATE FUNCTION public.hidden_up(i integer) RETURNS integer LANGUAGE sql SECURIT
     $$ SELECT public.tally(i) $$;
 CREATE FUNCTION public.hidden_up(o public.orders) RETURNS integer LANGUAGE sql SECURITY DEFINER AS
     $$ SELECT public.tally(1) $$;
+CREATE FUNCTION public.region(i integer) RETURNS integer LANGUAGE sql SECURITY DEFINER AS
+    $$ SELECT public.tally(i) $$;
 CREATE FUNCTION public."Mixed_Up"(i integer) RETURNS integer LANGUAGE sql SECURITY DEFINER AS
     $$ SELECT public.tally(i) $$;
 CREATE FUNCTION public.levenshtein(a text, b text) RETURNS integer LANGUAGE sql SECURITY DEFINER AS
@@ -272,6 +274,9 @@ def test_it_is_refused_in_a_write(server, counted, write, name):
         "o.id.hidden_up",
         "id.hidden_up",
         "id OPERATOR(|+|) 1",
+        "(o.id).hidden_up, 1 AS hidden_up",
+        "(1).hidden_up, 1 AS hidden_up",
+        "(o.id).region",
         "id OPERATOR(public.|+|) 1",
         "id |+| 1",
     ],

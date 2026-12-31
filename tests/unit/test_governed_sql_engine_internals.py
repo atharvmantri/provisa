@@ -30,6 +30,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
+from provisa.federation.connector_base import Capability
 from provisa.federation.replica_address import ReplicaRoutes
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
@@ -67,6 +68,14 @@ _TABLES = [
 ]
 
 
+#: The engine the state is bound to, as governance asks of it: whose functions a statement may call,
+#: and what its connectors push down.
+_ENGINE = SimpleNamespace(
+    dialect="duckdb",
+    connector_pushdown=lambda _source: Capability(predicate_pushdown=True, join_pushdown=True),
+)
+
+
 def _state(domain_access: list[str]) -> SimpleNamespace:
     ctx = CompilationContext()
     # Each state holds its own copy of the registry: a test that adds a column to its state's
@@ -87,7 +96,7 @@ def _state(domain_access: list[str]) -> SimpleNamespace:
         source_catalogs={},
         relationships=[],
         metrics={},
-        federation_engine=None,
+        federation_engine=_ENGINE,
         view_sql_map={},  # as the real state: a model with no view
         security_high=False,
         schema_boot_id="test-boot",
