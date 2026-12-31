@@ -81,46 +81,79 @@ class Defined(NamedTuple):
         return self.sql == other.sql or parsed_view(self.sql) == parsed_view(other.sql)
 
     def given_anew(self, earlier: "Defined", names: Iterable[str]) -> set[str]:
-        """Those of the columns ``names`` this does not surely give as ``earlier`` did: written
-        otherwise, or by the name of one that is, or any of them where what they are read from is
-        not the same. Which rows a WHERE keeps is no part of a column's value."""
+        """Those of the columns ``names`` this does not surely give as ``earlier`` did
+        (:func:`_given_anew`)."""
         from provisa.compiler.view_expand import parsed_view
-        from provisa.mv.item_columns import gives_one_column
-        from provisa.mv.transform_view_rules import _said
 
         if self.same_as(earlier):
             return set()
-        now, was = parsed_view(self.sql), parsed_view(earlier.sql)
-        if self[1:] != earlier[1:] or not (
-            isinstance(now, exp.Select) and isinstance(was, exp.Select)
-        ):
-            return set(names)
-        if not all(gives_one_column(item) for item in now.expressions):
-            return set(names)  # any of its columns may be one of a star's
-        items: list[dict[str, list[exp.Expr]]] = []
-        for select_ in (now, was):
-            said: dict[str, list[exp.Expr]] = {}
-            for item in select_.expressions:
-                said.setdefault(_said(item), []).append(item.copy())
-            items.append(said)
-            select_.set("expressions", [])
-            select_.set("where", None)
-        if now != was:
-            return set(names)
-        given, had = items
-        anew = {n for n in {*given, *had, *names} if len(given.get(n, ())) != 1}
-        anew |= {n for n in given if given[n] != had.get(n)}
-        while True:
-            # An engine may read an unqualified name as another item of the SELECT.
-            named = {n.lower() for n in anew}
-            more = {
-                n
-                for n in given.keys() - anew
-                if any(c.parts[0].name.lower() in named for c in given[n][0].find_all(exp.Column))
-            }
-            if not more:
-                return anew & set(names)
-            anew |= more
+        anew = None
+        if self[1:] == earlier[1:]:
+            now, was = parsed_view(self.sql), parsed_view(earlier.sql)
+            anew = _given_anew(now, was, names)
+        return set(names) if anew is None else anew & set(names)
+
+
+def _given_anew(now: exp.Expr, was: exp.Expr, names: Iterable[str] = ()) -> set[str] | None:
+    """The columns the query ``now`` gives, or is asked for as ``names``, that ``was`` did not
+    surely give so: written otherwise, or read of one that is, in the SELECT itself or in a query
+    it reads from. None where any of them may be: the rest of the two is not the same. Which rows
+    a WHERE keeps is no part of a column's value. Both trees are the caller's to give up."""
+    from provisa.mv.item_columns import gives_one_column
+    from provisa.mv.transform_view_rules import _relations, _said
+
+    if not (isinstance(now, exp.Select) and isinstance(was, exp.Select)):
+        return None
+    if not all(gives_one_column(item) for item in now.expressions):
+        return None  # any of its columns may be one of a star's
+    items: list[dict[str, list[exp.Expr]]] = []
+    for select_ in (now, was):
+        said: dict[str, list[exp.Expr]] = {}
+        for item in select_.expressions:
+            said.setdefault(_said(item), []).append(item.copy())
+        items.append(said)
+        select_.set("expressions", [])
+        select_.set("where", None)
+    given, had = items
+
+    # What the queries read from give anew, by the name each is read as; then the rest alone.
+    inner: set[str] = set()
+    read_as: set[str] = set()
+    within = [[r for r in _relations(q) if isinstance(r, exp.Subquery)] for q in (now, was)]
+    for one, other in zip(*within):
+        if one.this != other.this:
+            changed = _given_anew(one.this, other.this)
+            if changed is None or one.args.get("pivots") or one.alias_column_names:
+                return None
+            if changed:
+                inner |= {n.lower() for n in changed}
+                read_as.add(one.alias_or_name.lower())
+        one.set("this", exp.Null())
+        other.set("this", exp.Null())
+    if now != was:
+        return None
+
+    def reads(node: exp.Expr, changed: set[str]) -> bool:
+        """Whether ``node`` may read a column of ``changed``, by its name or in a whole row."""
+        if read_as and node.find(exp.Star) is not None:
+            return True
+        parts = [[p.name.lower() for p in c.parts] for c in node.find_all(exp.Column)]
+        return any(changed.intersection(p) or (len(p) == 1 and p[0] in read_as) for p in parts)
+
+    if inner and (
+        reads(now, inner)
+        or any(j.args.get("using") or j.args.get("method") for j in now.args.get("joins") or [])
+    ):
+        return None
+    anew = {n for n in {*given, *had, *names} if len(given.get(n, ())) != 1}
+    anew |= {n for n in given if given[n] != had.get(n)}
+    while True:
+        # An engine may read an unqualified name as another item of the SELECT.
+        named = inner | {n.lower() for n in anew}
+        more = {n for n in given.keys() - anew if reads(given[n][0], named)}
+        if not more:
+            return anew
+        anew |= more
 
 
 class Held(NamedTuple):
