@@ -295,6 +295,7 @@ _ROWS: list[tuple[str, list[int]]] = [
         " (SELECT 1 FROM s.trips AS t(i, f) WHERE t.i = v.a AND f > 15))",
         [2],
     ),
+    ("id IN (SELECT v.a FROM (VALUES (1), (2)) AS v(a) WHERE v.a = 1)", [1]),
     # The row's own columns.
     ("EXISTS (SELECT 1 FROM s.trips AS t(fare, id) WHERE fare = trips.id AND id > 5)", [1, 2]),
     ("EXISTS (SELECT 1 FROM s.trips AS t(x, y) WHERE x = id AND y > 5)", [1, 2]),
