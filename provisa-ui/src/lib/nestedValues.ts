@@ -104,6 +104,23 @@ export function listTable(path: string, items: readonly unknown[]): NestedTable 
 export const labelIn = (path: string, column: string): string =>
   column === path ? path.slice(path.lastIndexOf(".") + 1) : column.slice(path.length + 1);
 
+/** What a row sorts and groups by in a column: a list by its number of items. */
+export function orderValue(row: NestedRow, column: string): unknown {
+  const cell = row[column];
+  return Array.isArray(cell) ? cell.length : cell;
+}
+
+const keys = new WeakMap<NestedRow, number>();
+let keyed = 0;
+/** A row's own key, the same wherever it is sorted to: an open row stays open there, and the rows
+ *  of another answer are closed. */
+export function rowKey(row: NestedRow): number {
+  const held = keys.get(row);
+  if (held !== undefined) return held;
+  keys.set(row, ++keyed);
+  return keyed;
+}
+
 /** A cell of a list column as its items: a lone value beside lists is one. */
 const itemsOf = (cell: unknown): unknown[] =>
   Array.isArray(cell) ? cell : cell === null || cell === undefined ? [] : [cell];

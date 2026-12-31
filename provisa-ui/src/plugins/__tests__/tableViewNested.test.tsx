@@ -74,3 +74,26 @@ it("opens a row's list under it, and keeps it with its row when sorted", async (
   await userEvent.click(screen.getByRole("columnheader", { name: "inquiries" }));
   expect(names()).toEqual(["Tom", "Ace", "Rex"]);
 });
+
+it("copies and downloads one CSV row per list item, the parent's values on each", async () => {
+  const user = userEvent.setup();
+  const wrote = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const csv = "name,breed.name,inquiries.id\nRex,Lab,1\nRex,Lab,2\nAce,Pug,3\nTom,,";
+  const made: Blob[] = [];
+  vi.stubGlobal(
+    "URL",
+    Object.assign(URL, {
+      createObjectURL: (b: Blob) => (made.push(b), "blob:x"),
+      revokeObjectURL: () => {},
+    }),
+  );
+  render(<ResponseTableOverlay />);
+  await user.click(await screen.findByRole("button", { name: "Table" }));
+  const buttons = within(document.querySelector<HTMLElement>(".response-view-toggle")!);
+  const [download, copy] = buttons.getAllByRole("button").slice(-2);
+  expect(download).toHaveTextContent("CSV");
+  await user.click(copy);
+  expect(wrote).toHaveBeenCalledWith(csv);
+  await user.click(download);
+  expect(await made[0].text()).toBe(csv);
+});

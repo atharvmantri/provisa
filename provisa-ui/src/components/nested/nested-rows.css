@@ -1,5 +1,5 @@
 /* REQ-2427: a row's lists, opened under it as subtables (NestedRows.tsx). */
-table .nested-toggle {
+table tr > .nested-toggle {
   width: 24px;
   padding-inline: 4px;
   text-align: center;
@@ -34,6 +34,8 @@ table .nested-under > td {
 /* The table it stands in pins its own header; a subtable's scrolls with its rows. */
 table .nested-table thead th {
   position: static;
+  height: auto;
+  box-shadow: none;
   padding: 4px 10px;
   text-align: start;
   font-weight: 600;
@@ -41,13 +43,17 @@ table .nested-table thead th {
   background: var(--bg);
   cursor: default;
 }
+table .nested-table th,
+table .nested-table td {
+  font-size: inherit;
+}
 table .nested-table td {
   padding: 4px 10px;
   border-top: 1px solid var(--border);
 }
 /* The outer row's hover is not its subtable's: only the row under the pointer lights up. */
-table .nested-under:hover > td,
-table .nested-under:hover .nested-table tr:not(:hover) > td {
+table tbody tr.nested-under:hover > td,
+table tbody tr.nested-under:hover .nested-table tr:not(:hover) > td {
   background: var(--bg);
 }
 table .nested-table thead th:hover {

@@ -30,7 +30,15 @@ import { CopySymbolButton } from "../components/CopyButton";
 import { HOVER_BAR_HOST, HoverBar } from "../components/HoverBar";
 import { Tip } from "../components/Tip";
 import { NestedHead, NestedRowOf } from "../components/nested/NestedRows";
-import { flatRowCount, flatRows, nestedTable, type NestedTable } from "../lib/nestedValues";
+import {
+  flatRowCount,
+  flatRows,
+  nestedTable,
+  orderValue,
+  rowKey,
+  type NestedTable,
+} from "../lib/nestedValues";
+import { csvText } from "../pages/sql/csvText";
 
 type ViewMode = "json" | "table" | "stats";
 
@@ -114,8 +122,6 @@ export function ResponseTableOverlay() {
   const [responseText, setResponseText] = useState("");
   const [copiedJson, setCopiedJson] = useState(false);
   const [copiedCsv, setCopiedCsv] = useState(false);
-  // Counts the responses shown: another one opens with every row closed.
-  const [responses, setResponses] = useState(0);
   const [expandedStatRows, setExpandedStatRows] = useState<Set<number>>(new Set());
   const [timing, setTiming] = useState<QueryTiming | null>(null);
   const strippingRef = useRef(false);
@@ -219,7 +225,6 @@ export function ResponseTableOverlay() {
     /* eslint-disable react-hooks/set-state-in-effect -- reset user interaction state (sort/tab/expansion/page) when underlying response data changes */
     setSortCol(null);
     setActiveTab(0);
-    setResponses((n) => n + 1);
     setPage(0);
     setPagedResponseText(null);
     /* eslint-enable react-hooks/set-state-in-effect */
@@ -231,18 +236,11 @@ export function ResponseTableOverlay() {
   const columns = currentTable?.columns ?? [];
   const rows = useMemo(() => currentTable?.rows ?? [], [currentTable]);
 
-  // Each row with its place in the response, by which an open row stays itself when sorted.
   const sortedRows = useMemo(() => {
-    const placed = rows.map((row, place) => ({ row, place }));
-    if (!sortCol) return placed;
-    // A list sorts by its number of items.
-    const valueOf = (row: Record<string, unknown>) => {
-      const v = row[sortCol];
-      return Array.isArray(v) ? v.length : v;
-    };
-    return placed.sort((a, b) => {
-      const av = valueOf(a.row);
-      const bv = valueOf(b.row);
+    if (!sortCol) return rows;
+    return [...rows].sort((a, b) => {
+      const av = orderValue(a, sortCol);
+      const bv = orderValue(b, sortCol);
       if (av == null && bv == null) return 0;
       if (av == null) return 1;
       if (bv == null) return -1;
@@ -290,39 +288,36 @@ export function ResponseTableOverlay() {
     });
   }, [responseText]);
 
-  const fetchServerCsv = useCallback(async (): Promise<string> => {
-    const query = editorContext.queryEditor?.getValue() ?? "";
-    const varsRaw = editorContext.variableEditor?.getValue() ?? "";
-    const variables = varsRaw.trim() ? JSON.parse(varsRaw) : null;
-    const res = await fetch("/data/graphql", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "text/csv",
-        "X-Provisa-Role": roleHeader ?? "",
-      },
-      body: JSON.stringify({ query, variables }),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.text();
-  }, [editorContext.queryEditor, editorContext.variableEditor, roleHeader]);
+  /** The table shown, whole, as CSV: one row per item of its lists (REQ-2427). Null when the reader
+   *  turns down a long one. */
+  const csvOf = useCallback((): string | null => {
+    const table = parseResponse(responseText)[activeTab];
+    const count = flatRowCount(table);
+    if (
+      table.lists.size > 0 &&
+      count > 10_000 &&
+      !window.confirm(`A row per list item makes ${count.toLocaleString()} rows. Continue?`)
+    )
+      return null;
+    const { columns: named, rows: written } = flatRows(table);
+    return csvText(named, written);
+  }, [responseText, activeTab]);
 
   const handleCopyCSV = useCallback(() => {
-    void fetchServerCsv().then((csv) => {
-      void navigator.clipboard.writeText(csv).then(() => {
-        setCopiedCsv(true);
-        setTimeout(() => setCopiedCsv(false), 2000);
-      });
+    const csv = csvOf();
+    if (csv === null) return;
+    void navigator.clipboard.writeText(csv).then(() => {
+      setCopiedCsv(true);
+      setTimeout(() => setCopiedCsv(false), 2000);
     });
-  }, [fetchServerCsv]);
+  }, [csvOf]);
 
   const handleDownloadCSV = useCallback(() => {
-    void fetchServerCsv().then((csv) => {
-      const filename =
-        tables.length > 1 ? `${currentTable?.key ?? "response"}.csv` : "response.csv";
-      downloadFile(csv, filename, "text/csv");
-    });
-  }, [fetchServerCsv, tables, currentTable, downloadFile]);
+    const csv = csvOf();
+    if (csv === null) return;
+    const filename = tables.length > 1 ? `${currentTable?.key ?? "response"}.csv` : "response.csv";
+    downloadFile(csv, filename, "text/csv");
+  }, [csvOf, tables, currentTable, downloadFile]);
 
   const fetchPage = useCallback(
     async (p: number) => {
@@ -362,31 +357,6 @@ export function ResponseTableOverlay() {
     setPage(prev);
     void fetchPage(prev);
   }, [page, fetchPage]);
-
-  const handleDownloadNormalizedCSV = useCallback(() => {
-    if (!currentTable || currentTable.columns.length === 0) return;
-    if (currentTable.lists.size === 0) return;
-    const count = flatRowCount(currentTable);
-    if (count > 10_000) {
-      const ok = window.confirm(
-        `Normalized export will produce ~${count.toLocaleString()} rows. Continue?`,
-      );
-      if (!ok) return;
-    }
-    const escape = (v: unknown) => {
-      const s = v != null ? String(v) : "";
-      return s.includes(",") || s.includes('"') || s.includes("\n")
-        ? `"${s.replace(/"/g, '""')}"`
-        : s;
-    };
-    const { columns: normColumns, rows: normRows } = flatRows(currentTable);
-    const header = normColumns.map(escape).join(",");
-    const body = normRows
-      .map((row) => normColumns.map((col) => escape(row[col])).join(","))
-      .join("\n");
-    const basename = tables.length > 1 ? currentTable.key : "response";
-    downloadFile(`${header}\n${body}`, `${basename}.normalized.csv`, "text/csv");
-  }, [currentTable, tables, downloadFile]);
 
   const portalRef = useRef<HTMLElement | null>(null);
   const [portalReady, setPortalReady] = useState(false);
@@ -496,18 +466,6 @@ export function ResponseTableOverlay() {
               <path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708l3 3z" />
             </svg>
             {" CSV"}
-          </button>
-        </Tip>
-        <Tip text="Normalized CSV — arrays expanded into rows (cross-join if multiple arrays)">
-          <button
-            onClick={handleDownloadNormalizedCSV}
-            disabled={!hasData || !currentTable?.lists.size}
-          >
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
-              <path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z" />
-              <path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708l3 3z" />
-            </svg>
-            {" CSV±"}
           </button>
         </Tip>
         <Tip text="Copy CSV to clipboard">
@@ -655,11 +613,11 @@ export function ResponseTableOverlay() {
                   ))}
                 </tr>
               </thead>
-              <tbody key={`${responses}:${page}:${activeTab}`}>
+              <tbody>
                 {currentTable &&
-                  sortedRows.map(({ row, place }) => (
+                  sortedRows.map((row) => (
                     <NestedRowOf
-                      key={place}
+                      key={rowKey(row)}
                       row={row}
                       columns={columns}
                       lists={currentTable.lists}

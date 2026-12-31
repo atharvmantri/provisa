@@ -15,7 +15,13 @@ import { useMemo, useState, type ReactNode } from "react";
 import { ActionIcon } from "@mantine/core";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { labelIn, listTable, type NestedRow, type NestedTable } from "../../lib/nestedValues";
+import {
+  labelIn,
+  listTable,
+  rowKey,
+  type NestedRow,
+  type NestedTable,
+} from "../../lib/nestedValues";
 import { ListPager } from "../list/ListTable";
 import { useListPage } from "../list/useListSortGroup";
 import "./nested-rows.css";
@@ -27,8 +33,8 @@ export function NestedHead({ lists }: Pick<NestedTable, "lists">) {
   return lists.size > 0 ? <th className="nested-toggle" aria-hidden /> : null;
 }
 
-/** A row and, once opened, its lists. Key it by the row itself, not its place: it holds whether it
- *  is open. */
+/** A row and, once opened, its lists. Key it by `rowKey`, not its place: it holds whether it is
+ *  open. */
 export function NestedRowOf({
   row,
   columns,
@@ -116,14 +122,8 @@ function Subtable({
           </tr>
         </thead>
         <tbody>
-          {page.rows.map((row, i) => (
-            <NestedRowOf
-              key={page.first + i}
-              row={row}
-              columns={columns}
-              lists={lists}
-              draw={draw}
-            />
+          {page.rows.map((row) => (
+            <NestedRowOf key={rowKey(row)} row={row} columns={columns} lists={lists} draw={draw} />
           ))}
         </tbody>
       </table>
