@@ -52,8 +52,10 @@ from provisa.compiler.value_fields import Model, fields_not_had
 from provisa.core.command_bindings import binding_name
 from provisa.security.mutation_authz import MutationKind, classify_kind
 from provisa.transpiler.engine_functions import _NAMED  # pyright: ignore[reportPrivateUsage]
+from provisa.transpiler.pg_syntax import OVERLAPS
 from provisa.transpiler.server_functions import (
     ACTS_WHERE_SENT,
+    ACTS_WHERE_THE_TABLE_IS,
     ENGINES_OWN,
     WRITTEN_BEFORE_GOVERNANCE,
     refused_in_a_governed_statement,
@@ -75,9 +77,10 @@ _GRAMMAR = frozenset(
 #: What Provisa defines: a similarity search (REQ-423), an embedding, a metric's value (REQ-1318),
 #: what a Cypher read is lowered to, which every engine has a form of (engine_functions), what the
 #: product writes into a statement ahead of its governance, the functions of the subtypes it
-#: declares (REQ-2171), and a column form another rule refuses by its own words (column_forms).
+#: declares (REQ-2171), a column form another rule refuses by its own words (column_forms), and the
+#: name the reader gives every call of PostgreSQL's overlaps, which is never sent on as itself.
 _PROVISAS = (
-    frozenset({"cosine_similarity", "embed", "metric", "columns"})
+    frozenset({"cosine_similarity", "embed", "metric", "columns", OVERLAPS})
     | _NAMED
     | WRITTEN_BEFORE_GOVERNANCE
     | shipped.GEOMETRY
@@ -244,6 +247,16 @@ def _typed_names(call: exp.Expr) -> tuple[str, ...]:
     return own
 
 
+def names_called(tree: exp.Expr) -> frozenset[str]:
+    """The names, in lower case, of the functions ``tree`` calls by name."""
+    names: set[str] = set()
+    for call in tree.find_all(exp.Func):
+        names.update(
+            (call.name.lower(),) if isinstance(call, exp.Anonymous) else _typed_names(call)
+        )
+    return frozenset(names)
+
+
 @dataclass(frozen=True)
 class Commands:
     """The registered commands a statement's calls are judged against. ``every``: all of them;
@@ -388,22 +401,27 @@ def refused_calls(
     casts: Collection[exp.Expr] = (),
     *,
     of_the_catalog: bool = False,
+    names_written: Collection[str] = (),
 ) -> list[ValidationViolation]:
     """V009 for each function the statement ``tree`` calls that its role may not. ``tree`` is the
     statement as its caller wrote it, read as written (``sql_validator.READ``) and never changed;
     ``dialect`` gives the engine's, asked for a name PostgreSQL does not ship. ``casts``: the
     calls that are casts to a registered table's row type, V006's to refuse. ``of_the_catalog``: a
     statement of the system catalog, which Provisa answers with its own form of what PostgreSQL
-    ships and never sends on as written."""
+    ships and never sends on as written. ``names_written``: the functions a step of Provisa's wrote
+    calls of into the statement and its caller called none of (``ClientStatement.names_written``),
+    so that every call of one here is Provisa's."""
     cast = {id(c.expression if isinstance(c, exp.Dot) else c) for c in casts}
     refused: dict[str, ValidationViolation] = {}
     for call in tree.find_all(exp.Func):
         if id(call) in cast:
             continue
         if isinstance(call, exp.Anonymous):
-            found = _refused_call(call, written(call), commands, dialect, of_the_catalog)
+            found = _refused_call(
+                call, written(call), commands, dialect, of_the_catalog, names_written
+            )
         else:
-            found = _refused_typed(call, commands, dialect)
+            found = _refused_typed(call, commands, dialect, names_written)
         if found is not None:
             refused.setdefault(found.message, found)
     return [*refused.values(), *refused_operators(tree)]
@@ -432,7 +450,7 @@ def _reads_the_server(
         return False
     if name == _SETTING:
         return not tells_a_session_setting(_literal(call.expressions))
-    return name in ACTS_WHERE_SENT
+    return name in ACTS_WHERE_SENT or (name in ACTS_WHERE_THE_TABLE_IS and _names_a_table(call))
 
 
 def _names_a_table(call: exp.Expr) -> bool:
@@ -493,6 +511,7 @@ def _refused_call(
     commands: Commands,
     dialect: Callable[[], str],
     of_the_catalog: bool,
+    names_written: Collection[str],
 ) -> ValidationViolation | None:
     named = commands.named(name)
     if named:
@@ -520,13 +539,16 @@ def _refused_call(
         and not (dialect() == "duckdb" and commands.is_column(name.schema.name.lower()))
     ):
         return _unknown(f"{name.schema.name}.{name.name}")
-    if _served_everywhere(low) or is_shipped(low, dialect()):
+    if low in names_written or _served_everywhere(low) or is_shipped(low, dialect()):
         return None
     return _unknown(name.name)
 
 
 def _refused_typed(
-    call: exp.Expr, commands: Commands, dialect: Callable[[], str]
+    call: exp.Expr,
+    commands: Commands,
+    dialect: Callable[[], str],
+    names_written: Collection[str],
 ) -> ValidationViolation | None:
     """As :func:`_refused_call`, for a function sqlglot reads as a node of its own."""
     names = _typed_names(call)
@@ -539,7 +561,7 @@ def _refused_typed(
         named = commands.named(as_written)
         if named:
             return _of_command(call, as_written, named, commands)
-    if any(_served_everywhere(n) or is_shipped(n, dialect()) for n in names):
+    if any(n in names_written or _served_everywhere(n) or is_shipped(n, dialect()) for n in names):
         return None
     return _unknown(names[0])
 

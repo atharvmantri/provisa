@@ -22,8 +22,8 @@ Three readers:
 * the validator (``compiler.sql_validator``) refuses :func:`refused_in_a_governed_statement` in
   a governed statement, on every surface, before it is routed;
 * the judge of what a caller's statement calls (``compiler.called_functions``) refuses, in it alone,
-  :data:`ACTS_WHERE_SENT`, a setting not a session's, and what its engine ships of the kind
-  (:data:`ENGINES_OWN`).
+  :data:`ACTS_WHERE_SENT`, :data:`ACTS_WHERE_THE_TABLE_IS`, a setting not a session's, and what its
+  engine ships of the kind (:data:`ENGINES_OWN`).
 
 This module imports nothing of the product, so both may read it.
 """
@@ -254,18 +254,22 @@ RUNS_SQL_AS_TEXT = frozenset(
 )
 
 #: PostgreSQL's functions that act on whatever server a statement is sent to, a table named or not:
-#: a wait, a transaction id used up, and the seed of every later random() on a connection the next
-#: caller is given. A statement pgwire answers itself (pgwire.catalog) calls its own form of each.
+#: a wait and a transaction id used up. A statement pgwire answers itself (pgwire.catalog) calls its
+#: own form of each.
 ACTS_WHERE_SENT = frozenset(
     {
         "pg_current_xact_id",
         "pg_sleep",
         "pg_sleep_for",
         "pg_sleep_until",
-        "setseed",
         "txid_current",
     }
 )
+
+#: Those that act on the server a statement's tables are on, refused in a statement that names one:
+#: the seed of every later random() on a source's connection, which the next caller is given. With
+#: no table the statement is the engine's, which answers it.
+ACTS_WHERE_THE_TABLE_IS = frozenset({"setseed"})
 
 #: What DuckDB ships that reads or acts on the engine: its settings (``getvariable`` one a
 #: connection keeps, ``json_serialize_plan`` any its SQL text names), its storage, its log, a wait,

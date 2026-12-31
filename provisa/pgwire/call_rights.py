@@ -17,7 +17,7 @@ REQ-1928): the commands the role may use, read from the model in force, and the 
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
 
 import sqlglot.expressions as exp
@@ -120,11 +120,13 @@ async def refuse_calls(
     state: Any,
     governance: Callable[[], Any] | None = None,
     ctx: Any = None,
+    names_written: Collection[str] = (),
 ) -> None:
     """Refuse the statement ``tree``, read from ``text``, where it calls a function ``role_id`` may
     not: V009 or V007 for each, recorded as a denial. ``tree`` is as its caller wrote it.
-    ``governance`` gives the role's governance, and ``ctx`` is its surface's; None for a statement of the system
-    catalog, which reads the fields of no registered table."""
+    ``governance`` gives the role's governance, and ``ctx`` is its surface's; None for a statement of
+    the system catalog, which reads the fields of no registered table. ``names_written``: the
+    functions Provisa wrote calls of into it (``ClientStatement.names_written``)."""
     if tree.find(exp.Func, exp.Dot, exp.Operator, exp.Column) is None:
         return
     from provisa.compiler.called_functions import refused_calls, refused_fields
@@ -139,6 +141,7 @@ async def refuse_calls(
         lambda: state.federation_engine.dialect,
         casts,
         of_the_catalog=ctx is None,
+        names_written=names_written,
     )
     model = functools.cache(
         lambda: NO_MODEL if governance is None else fields_modelled(governance(), state, commands)
