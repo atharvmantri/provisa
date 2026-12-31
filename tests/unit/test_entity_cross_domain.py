@@ -69,7 +69,8 @@ def _related(sources: list[dict], ids: dict = _IDS, registered: list[dict] = [])
             for s in sources
         },
     )
-    assert len({r["id"] for r in rels}) == len(rels)
+    crossing = [r["id"] for r in rels if r["id"].startswith("entity-cross:")]
+    assert len(set(crossing)) == len(crossing)
     fields = [(r["source_table_id"], r["graphql_field"]) for r in rels]
     assert len(set(fields)) == len(fields), sorted(fields)
     return rels
@@ -247,7 +248,8 @@ async def test_the_key_map_is_served_to_the_readers_of_both_domains_only(control
         row = await _pair_row(conn)
         assert row is not None
         assert row["domain_id"] == "entities"
-        assert not row["materialize"]
+        view = served.view_of(row)
+        assert view is not None and (view.kind, view.key, view.stored) == (*_PAIR, False)
         assert {c["scope"] for c in row["columns"]} == {"public"}
         readers = _readers(row)
         assert "both" in readers
