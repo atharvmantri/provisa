@@ -130,6 +130,7 @@ nav:
       - API Reference: api-reference.md
       - SQL: sql.md
       - Cypher: cypher.md
+      - Export Cypher with Arrow Flight: cypher-over-flight.md
       - Subscriptions: subscriptions.md
       - Integrations (JDBC, BI, Flight): integrations.md
       - pgwire: pgwire.md
