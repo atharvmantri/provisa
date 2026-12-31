@@ -223,6 +223,14 @@ def given(record: Mapping[str, Any] | None) -> list[Copied]:
     ]
 
 
+def still_held(record: Mapping[str, Any] | None, held: Iterable[tuple[str, str]]) -> list[Copied]:
+    """The tags the columns of a table were given of source columns that they still have, by its
+    ``copied_tags`` and the (column, base tag) pairs it holds: what is told beside its columns. One
+    declined or taken off is recorded too, and one of its entity's own has no source to tell."""
+    has = set(held)
+    return [c for c in given(record) if c.sources and (c.column, base_tag_id(c.tag_id)) in has]
+
+
 def removed(
     record: Mapping[str, Any] | None, held: Iterable[tuple[str, str]]
 ) -> dict[str, list[str]]:

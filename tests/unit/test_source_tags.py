@@ -242,6 +242,27 @@ async def test_a_tag_taken_off_stays_off(tagged):
     assert await _tags(tagged, "mail") == {}
 
 
+async def _told(conn, table: str) -> list[tuple[str, str]]:
+    """The copied tags the page tells beside the columns of ``table``."""
+    from provisa.api.admin.schema_helpers import table_listing
+    from provisa.mv.source_tags import still_held
+
+    found = await conn.execute_core(select(registered_tables).where(_named(table)))
+    row = dict(found.one()._mapping)
+    listing = await table_listing(conn, [row])
+    told = still_held(row["copied_tags"], listing.tagged.get(row["id"], ()))
+    return [(c.column, c.tag_id) for c in told]
+
+
+async def test_only_a_copied_tag_its_column_still_has_is_told_beside_it(tagged):
+    """One declined or taken off since is recorded as given, and is not said to be there."""
+    sql = "SELECT email AS contact, email AS again, email AS third FROM sales.customers"
+    await _save_view(tagged, sql, "contact", "again", "third", declined={"again": [PII]})
+    assert sorted(await _told(tagged, "mail")) == [("contact", PII), ("third", PII)]
+    await _untag(tagged, "mail", "third", PII)
+    assert await _told(tagged, "mail") == [("contact", PII)]
+
+
 async def test_a_stored_tag_cannot_be_declined(tagged):
     """Taking a sensitive tag off a column that has it asks sensitive_data; a save does not."""
     from provisa.mv.source_tags import TagNotCopied

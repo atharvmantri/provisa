@@ -47,7 +47,7 @@ from provisa.api_source.openapi_endpoint import normalize_op_id
 from provisa.core.ir_types import measured_type
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.mv.source_rules import copied_from
-from provisa.mv.source_tags import given
+from provisa.mv.source_tags import still_held
 from provisa.api.admin._table_reads import TableReads
 from provisa.api.admin.types import (
     ComputedColumnType,
@@ -311,6 +311,8 @@ class TableListing:
     # table id -> its columns tagged pii (REQ-1494), each with the term it carries pii through,
     # None when the column is tagged itself (REQ-2145)
     pii: dict[int, dict[str, str | None]]
+    # table id -> each of its columns' own tags, as (column, base tag id) (REQ-1375)
+    tagged: dict[int, set[tuple[str, str]]]
     sources: dict[str, tuple[str, str | None]]  # source id -> (type, path)
     grants: dict[int, list[dict]]  # table id -> its write grants (REQ-2074)
     products: dict[int, list[str]]  # table id -> the products it is a member of (REQ-1634)
@@ -375,7 +377,10 @@ async def table_listing(conn, rows: list[dict]) -> TableListing:
     from provisa.core.term_tags import effective_column_tags
 
     pii: dict[int, dict[str, str | None]] = {}
+    tagged: dict[int, set[tuple[str, str]]] = {}
     for (table_id, column), tags in (await effective_column_tags(conn, set(ids))).items():
+        own = {(column, t["base_tag_id"]) for t in tags if t["via"] == "column"}
+        tagged.setdefault(table_id, set()).update(own)
         through = [t for t in tags if t["base_tag_id"] == "pii"]
         if through:
             pii.setdefault(table_id, {})[column] = next(
@@ -413,6 +418,7 @@ async def table_listing(conn, rows: list[dict]) -> TableListing:
     return TableListing(
         columns=columns,
         pii=pii,
+        tagged=tagged,
         sources=known,
         grants=await write_grant_repo.for_tables(conn, ids),
         products=await data_product_repo.table_memberships(conn),
@@ -598,8 +604,7 @@ async def _fetch_table_with_columns(
                 sources=[".".join(address) for address in tag.sources],
                 hidden=0,
             )
-            for tag in given(row["copied_tags"])
-            if tag.sources
+            for tag in still_held(row["copied_tags"], listing.tagged.get(row["id"], ()))
         ],
         api_endpoint=api_endpoint,
         api_endpoint_error=listing.endpoint_errors.get(row["source_id"]),
