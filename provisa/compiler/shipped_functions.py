@@ -19,6 +19,9 @@ functions are in none of them; those of the subtypes Provisa declares are a list
 
 from __future__ import annotations
 
+#: What DuckDB's parser and binder answer as a call and ``duckdb_functions()`` does not list.
+DUCKDB_BOUND = frozenset({"grouping_id", "ifnull", "try", "unlist", "unpack"})
+
 #: DuckDB's functions of a value, aggregates and macros.
 DUCKDB = frozenset(
     """

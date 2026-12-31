@@ -38,6 +38,19 @@ def test_duckdbs_list_is_what_duckdb_ships():
     assert shipped.DUCKDB == ships - postgres_functions()
 
 
+@pytest.mark.parametrize("name", sorted(shipped.DUCKDB_BOUND))
+def test_duckdb_answers_the_names_it_does_not_list(name):
+    con = duckdb.connect()
+    said = ""
+    try:
+        con.execute(f"SELECT {name}(a, a) FROM (SELECT 1 AS a) GROUP BY a")
+    except duckdb.Error as refusal:
+        said = str(refusal)
+    assert "does not exist" not in said, said
+    listed = "SELECT count(*) FROM duckdb_functions() WHERE lower(function_name) = ?"
+    assert con.execute(listed, [name]).fetchone() == (0,)
+
+
 def _chdb(query: str) -> set[str]:
     import chdb
 

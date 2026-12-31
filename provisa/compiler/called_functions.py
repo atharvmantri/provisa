@@ -42,7 +42,7 @@ from provisa.compiler.sql_validator import (
     not_governed,
     postgres_functions,
 )
-from provisa.compiler.value_fields import Model, fields_read, names_a_field
+from provisa.compiler.value_fields import Model, fields_not_had
 from provisa.core.command_bindings import binding_name
 from provisa.security.mutation_authz import MutationKind, classify_kind
 from provisa.transpiler.engine_functions import _NAMED  # pyright: ignore[reportPrivateUsage]
@@ -75,6 +75,8 @@ _PROVISAS = (
 )
 #: The schemas PostgreSQL's own functions are called by.
 _OWN_SCHEMAS = frozenset({"pg_catalog", "information_schema"})
+#: The schema DuckDB holds its functions in, ``main.lower(x)``.
+_DUCKDBS_SCHEMA = "main"
 #: The nodes sqlglot's PostgreSQL writer has a form of that calls a function PostgreSQL does not
 #: ship, and the name it calls: judged by it, as a node with no form is by its own.
 _SENT_AS: dict[type[exp.Expr], str] = {
@@ -172,7 +174,7 @@ def _engine_ships(dialect: str) -> frozenset[str]:
     if dialect == "postgres":
         return frozenset()
     if dialect == "duckdb":
-        return shipped.DUCKDB
+        return shipped.DUCKDB | shipped.DUCKDB_BOUND
     if dialect == "clickhouse":
         return shipped.CLICKHOUSE | shipped.CLICKHOUSE_AGGREGATES
     if dialect in ("trino", "athena", "presto"):
@@ -402,8 +404,7 @@ def refused_fields(tree: exp.Expr, model: Callable[[], Model]) -> list[Validatio
     """V009 for each ``(value).name`` in the statement ``tree`` that names no field of its value:
     PostgreSQL reads it as the call ``name(value)``. ``model`` gives what the model says of the
     tables it reads."""
-    refused = [dot.expression.name for dot in fields_read(tree) if not names_a_field(dot, model())]
-    return [_unknown(name) for name in dict.fromkeys(refused)]
+    return [_unknown(name) for name in dict.fromkeys(fields_not_had(tree, model))]
 
 
 def refused_names(tree: exp.Expr) -> list[ValidationViolation]:
@@ -437,6 +438,7 @@ def _refused_call(
     if (
         name.schema is not None
         and name.schema.name.lower() not in _OWN_SCHEMAS
+        and not (dialect() == "duckdb" and name.schema.name.lower() == _DUCKDBS_SCHEMA)
         # DuckDB reads column.upper() as upper(column); whether it is served is V003's to judge.
         and not (dialect() == "duckdb" and commands.is_column(name.schema.name.lower()))
     ):

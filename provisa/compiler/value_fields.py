@@ -32,11 +32,9 @@ from provisa.compiler import temp_tables
 from provisa.compiler.cte_utils import (
     cte_in_scope,
     folded_identifier,
-    relation_name,
-    relation_named,
-    relations_around,
     relations_starred,
 )
+from provisa.compiler.name_binding import rows_shown
 from provisa.compiler.relation_columns import RegisteredColumns, columns_given
 from provisa.transpiler.node_names import pg_call_name
 
@@ -58,6 +56,20 @@ class Model:
 NO_MODEL = Model(lambda table: None, lambda table, name: False)
 
 
+def fields_not_had(tree: exp.Expr, model: Callable[[], Model]) -> list[str]:
+    """The name of each ``(value).name`` in the statement ``tree`` that is no field of its value.
+    ``model`` is asked for only where the statement reads a field."""
+    read = list(fields_read(tree))
+    if not read:
+        return []
+    values = _Values(model(), rows_shown(tree))
+    return [
+        dot.expression.name
+        for dot in read
+        if values.field(values.kind(dot.this, frozenset()), dot.expression.name.lower()) is None
+    ]
+
+
 def fields_read(tree: exp.Expr) -> Iterator[exp.Dot]:
     """Each ``(value).name`` in ``tree``: a name after a path of names alone is a column's."""
     for dot in tree.find_all(exp.Dot):
@@ -68,12 +80,6 @@ def fields_read(tree: exp.Expr) -> Iterator[exp.Dot]:
             held = held.this
         if not isinstance(held, (exp.Identifier, exp.Column, exp.Var)):
             yield dot
-
-
-def names_a_field(dot: exp.Dot, model: Model) -> bool:
-    """Whether ``dot``, a ``(value).name``, names a field its value has."""
-    values = _Values(model)
-    return values.field(values.kind(dot.this, frozenset()), dot.expression.name.lower()) is not None
 
 
 @functools.cache
@@ -120,11 +126,18 @@ _Of = _Row | _Record | _Kind
 
 @dataclass(frozen=True)
 class _Values:
-    """The values of one statement. ``seen``, in each method: the CTEs being read, so that a
+    """The values of one statement. ``shown``: the relations each of its columns may read
+    (``name_binding.rows_shown``). ``seen``, in each method: the CTEs being read, so that a
     recursive one is read once. A column of a relation is told by its name, or by its place where
     an alias's column list names it."""
 
     model: Model
+    shown: Mapping[int, list[tuple[str, exp.Expr]]]
+
+    def _named(self, column: exp.Column, said: exp.Expr) -> exp.Expr | None:
+        """The nearest relation ``column`` is shown by the name ``said``."""
+        name = folded_identifier(said)
+        return next((node for by, node in self.shown[id(column)] if by == name), None)
 
     def field(self, of: _Of, name: str) -> _Of | None:
         """The field ``name``, in lower case, of a value; None where it has none."""
@@ -194,7 +207,7 @@ class _Values:
         """What ``column`` reads: a column, or the row of a relation it names."""
         name = column.name.lower()
         if column.args.get("table") is not None:
-            relation = relation_named(column)
+            relation = self._named(column, column.args["table"])
             if relation is not None:
                 return self._column(relation, name, seen)
             # (addr.geo).lat: a field of the column addr
@@ -208,11 +221,10 @@ class _Values:
         """What the name ``said`` alone reads where ``column`` stands: a column of the nearest
         relation that has one, else a relation's row."""
         name = said.name.lower()
-        around = list(relations_around(column))
-        for relation in around:
+        for _, relation in self.shown[id(column)]:
             if self._has_column(relation, name):
                 return self._column(relation, name, seen)
-        row = next((r for r in around if relation_name(r) == folded_identifier(said)), None)
+        row = self._named(column, said)
         return None if row is None else _Row(row, seen)
 
     def _has_column(self, relation: exp.Expr, name: str) -> bool:
@@ -278,7 +290,7 @@ class _Values:
             if isinstance(item, exp.Star):
                 starred = relations_starred(query)
             elif isinstance(item, exp.Column) and item.is_star:
-                one = relation_named(item)
+                one = self._named(item, item.args["table"])
                 starred = [] if one is None else [one]
             elif column == at or item.alias_or_name.lower() == column:
                 return self.kind(item, seen)
