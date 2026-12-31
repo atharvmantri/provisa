@@ -829,10 +829,13 @@ class ProvisaFlightServer(
         Mirrors pgwire's fail-closed reading of the same state: a live auth middleware with no
         resolved ``auth_config`` is a misconfiguration, and a secured server must never degrade
         to trust mode because its config went missing."""
+        from provisa.auth.access_watch import Unconfirmed
         from provisa.auth.bearer import auth_active
 
         try:
             return auth_active(self._state, "flight")
+        except Unconfirmed as exc:
+            raise flight.FlightUnavailableError(str(exc)) from exc  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         except RuntimeError as exc:
             raise _flight_error(str(exc)) from exc
 
