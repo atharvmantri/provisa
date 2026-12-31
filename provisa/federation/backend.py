@@ -964,6 +964,14 @@ class EngineBackend:
         store. Generic across every engine: it always resolves through ``_materialize_store_ref``."""
         return self._materialize_store_ref(state)
 
+    def names_its_store(self, state: Any, catalog: str) -> bool:
+        """Whether ``catalog``, which no registered source is read through, is the one this engine
+        names its own store by, where an API source's kept copy is read. False on an engine whose
+        store has a fixed name the pipeline knows (``mat_store``, ``provisa_admin``) or is a
+        source's catalog too (a warehouse's one database)."""
+        del state, catalog
+        return False
+
     def materialize_store_target(self, state: Any, org_id: str) -> tuple[str, str]:
         """The (catalog, schema) an MV materializes into for THIS engine.
 
@@ -1769,6 +1777,11 @@ class TrinoBackend(EngineBackend):
         if isinstance(exc, SourceNotAttached):
             return "connection"
         return trino_lifecycle.classify_error(exc)
+
+    def refusal_of(self, exc: Exception) -> ReadRefused | None:
+        from provisa.federation import trino_lifecycle
+
+        return trino_lifecycle.refusal_of(exc)
 
     def write_config(self, state: Any, config_path: str) -> None:
         from provisa.federation import trino_lifecycle

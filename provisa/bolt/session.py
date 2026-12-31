@@ -27,6 +27,7 @@ from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable, Owner
 from provisa.auth.held_assignments import NoRoleHeld, may_act_cross_org
 from provisa.auth.standing import ReachInForce
 from provisa.auth.throttle import LockedOut
+from provisa.bolt import answer
 from provisa.bolt.packstream import pack_message, pack_records
 from provisa.bolt.websocket import BoltWriter
 from provisa.compiler.directives import (
@@ -158,7 +159,7 @@ class _OpenResult:
     were pulled: its client pulls the rest by its qid (Bolt 4+)."""
 
     columns: list[str]
-    rows: list[list[Any]]
+    rows: list[list[Any]] | answer.Records
     redirect: dict | None
     offset: int
     deadline: request_deadline.Deadline | None
@@ -204,9 +205,10 @@ class _SignIn:
     role_id: str | None = None
     # db selected by the most recent BEGIN (explicit-tx path).
     tx_db: str | None = None
-    # Buffered result from last RUN: list of column-ordered value lists
+    # Buffered result from last RUN: list of column-ordered value lists, or its records as they
+    # are sent (REQ-2404)
     columns: list[str] = field(default_factory=list)
-    rows: list[list[Any]] = field(default_factory=list)
+    rows: list[list[Any]] | answer.Records = field(default_factory=list)
     # REQ-1194/REQ-1195: a materialize handle when the last RUN redirected to a sink instead of
     # buffering rows. Surfaced in the trailing PULL SUCCESS metadata — Bolt's side-channel.
     redirect: dict | None = None
@@ -371,12 +373,17 @@ class BoltSession:
     def send_ignored(self) -> None:
         self._send(pack_message(msg.IGNORED))
 
-    def send_records(self, rows: list[list[Any]], start: int, count: int) -> tuple[int, int]:
+    def send_records(
+        self, rows: list[list[Any]] | answer.Records, start: int, count: int
+    ) -> tuple[int, int]:
         """Write at most ``count`` of ``rows`` from the one at ``start``, each a RECORD in the form
         of the connection's Bolt version. Returns how many, and their bytes on the wire, which the
         caller reports to the egress meter. A row that cannot be written ends them before it, and
         raises when it is the first."""
-        data, sent = pack_records(rows, start, count, self.bolt_version)
+        if isinstance(rows, answer.Records):
+            data, sent = rows.packed(start, count)
+        else:
+            data, sent = pack_records(rows, start, count, self.bolt_version)
         if log.isEnabledFor(logging.DEBUG):
             log.debug("[BOLT] send records=%d len=%d", sent, len(data))
         self.writer.write(data)
@@ -436,6 +443,11 @@ class BoltSession:
         # An import failure is a server fault, not an auth failure — propagate it.
         from provisa.api.app import state as app_state
 
+        if app_state.auth_config is None:
+            from provisa.auth import sign_in_turned_on
+
+            # REQ-120: another worker's setup may have turned it on.
+            sign_in_turned_on.confirm_off(app_state)
         if app_state.auth_config is None:
             if getattr(app_state, "auth_middleware_active", False):
                 # A real provider is active but its config is absent — misconfiguration.
@@ -1422,6 +1434,7 @@ class BoltSession:
                                 roles=self._sign_in.roles,
                                 orgs=member_orgs,
                                 deliver=delivery,
+                                packed_for=self.bolt_version,
                             )
                     # The result is ready only now: not handed over once the deadline has passed.
                     deadline.check()
@@ -2192,8 +2205,17 @@ async def _execute_cypher(
     deliver: Any = None,
     orgs: list[str] | None = None,
     internal: bool = False,
-) -> tuple[list[str], list[list[Any]], dict | None]:
+    packed_for: tuple[int, int] | None = None,
+    columnar: Any = None,
+) -> tuple[list[str], Any, dict | None]:
     """Run Cypher through the Provisa pipeline; return (columns, rows-of-values, redirect-handle).
+
+    ``packed_for``: the Bolt version of the client whose RUN this is. The rows of a governed read
+    may then be its records (``answer.Records``), packed from the engine's batches (REQ-2404); of
+    anything else, and with none given, they are values.
+
+    ``columnar`` (a ``graph_analytics.columnar.Reading`` or None): the rows of a governed read that
+    returns no node or relationship itself are then its columns (``columnar.Columns``, REQ-2448).
 
     ``internal``: a read the graph session's own write makes (REQ-2176), whose nodes and
     relationships keep their graph identities, as a read of a session holding ephemeral objects
@@ -2463,10 +2485,21 @@ async def _execute_cypher(
         serve_cached=True,
         sdl_joins=False,
     )
-    result = await _execute_plan(plan)
+    if columnar is not None and not graph_vars:
+        from provisa.graph_analytics.columnar import answered
+
+        found = await answered(plan, app_state, translation, columnar)
+        return found.names, found, None
+    if packed_for is None or internal or involved:
+        result = await _execute_plan(plan)
+    else:
+        result = await answer.read(plan, app_state, translation, packed_for)
+        if isinstance(result, tuple):
+            return (*result, None)
     if result.redirect is not None:
         # Materialized to a sink — no records stream; the handle rides the trailing SUCCESS metadata.
         return [], [], result.redirect
+    # What the encoder left to Python, or a caller that reads the values themselves.
     raw_rows = take_overrun(await money_digit_rows(result, plan.result_shape))
     assembled = assemble_rows(raw_rows, graph_vars)
     serializable = [to_serializable(r, keep_values=True) for r in assembled]  # REQ-2173

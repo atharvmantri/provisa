@@ -507,6 +507,7 @@ async def land(
             if apply:  # a sequence moves whether or not its transaction is taken back
                 await _resync_sequences(conn, ordered, schema)
             async with conn.in_schema(schema):
+                await _leave_classes(conn)
                 # REQ-2219: a removed agent leaves the lists that name it. A load that writes the
                 # roles writes their own lists as the tree states them; one that leaves the
                 # environment's roles as they are (REQ-1539) takes the agent out of theirs.
@@ -538,6 +539,20 @@ async def land(
     return DeployReport(
         env or "prod", ref, seed, delta, base_sha, conflicts, regenerated, kept_generated
     )
+
+
+async def _leave_classes(conn: "Connection") -> None:
+    """REQ-2281 (amended 2026-12-29): a removed adopted view leaves its entity's Class, as deleting
+    it does (:func:`provisa.core.repositories.table.delete`). The load wrote the Class and the refs
+    of the views it retired as their files held them; a view that left before is as it was."""
+    from provisa.core.repositories import glossary as glossary_repo
+
+    t = org.registered_tables
+    removed = await conn.execute_core(
+        select(t.c.id).where(t.c.golden_record.is_not(None), t.c.retired.is_(True)).order_by(t.c.id)
+    )
+    for (table_id,) in removed.fetchall():
+        await glossary_repo.resync_table_refs(conn, table_id)
 
 
 async def _remove_parts_of_agents(

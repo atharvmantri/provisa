@@ -13,7 +13,8 @@ use pyo3::types::{
     PyString, PyTime, PyTimeAccess, PyTuple, PyType, PyTzInfoAccess,
 };
 
-use encoder_cells::pyval::{clock_us, days, Reader, DAY_US, P};
+use encoder_cells::pyval::{clock_us, days, Dt, Reader, Tz, DAY_US, P};
+use encoder_cells::rows::Kind;
 use encoder_cells::shapes::{Held, Holds, Unwritten};
 use encoder_cells::source::Source;
 
@@ -351,9 +352,10 @@ fn records<'py>(rows: &Bound<'py, PyList>, start: usize, count: usize, version: 
 
 type Kinds<'py> = Bound<'py, PyDict>;
 
-/// `Read(batches, columns, list_limit=None)`: a read's batches as an engine gave them (its Arrow
+/// `Read(batches, columns, list_limit=None, offsets=False)`: a read's batches as an engine gave them (its Arrow
 /// batches, or a PgBatches, a MyBatches or a RowBatches), `columns` each one's name and what it holds
-/// (`Holds::named`), `list_limit` the entries at which a list may have been cut.
+/// (`Holds::named`), `list_limit` the entries at which a list may have been cut, `offsets` whether an
+/// instant in a named zone is told by its offset there, as the PostgreSQL engine's rows hold one.
 ///
 /// What only Python writes is None from either method: the answer is then Python's, whole.
 #[pyclass(frozen, module = "provisa._encoders.packstream")]
@@ -388,6 +390,50 @@ impl Cells for Given {
     }
 }
 
+impl Given {
+    /// The cells read of a result that is not Arrow.
+    fn cells(&mut self) -> Option<&mut Vec<Vec<P<'static>>>> {
+        match self {
+            Given::Arrow(_) => None,
+            Given::Cells(cells, _) => Some(cells),
+        }
+    }
+}
+
+/// `change` made of the value of a cell, or of each in a list.
+fn each(cell: &mut P<'static>, change: &mut impl FnMut(&mut P<'static>)) {
+    match cell {
+        P::List(items) => items.iter_mut().for_each(|item| each(item, change)),
+        value => change(value),
+    }
+}
+
+fn at_offset(p: &mut P<'static>) {
+    if let P::Dt(Dt { offset: Some(offset), tz, .. }) = p {
+        *tz = Tz::Py(*offset);
+    }
+}
+
+/// PostgreSQL's types inet and cidr, by oid.
+const ADDRESS: i64 = 869;
+const NETWORK: i64 = 650;
+
+/// An address or a network as the text of the `ipaddress` value a row holds: PostgreSQL's, but for
+/// an IPv4 address at the end of an IPv6 one that is not mapped to it (`::ffff:`), which is two more
+/// groups, and for a network inside an array, whose length the cell leaves off when it is whole.
+fn address(p: &mut P<'static>, network: bool) {
+    let P::Str(text) = p else { return };
+    let text = std::str::from_utf8(text).expect("PostgreSQL's text of an address is ASCII");
+    let (at, length) = text.split_once('/').map_or((text, None), |(at, length)| (at, Some(length)));
+    let sixth = at.contains(':');
+    let mut said = if sixth && at.contains('.') { at.parse::<std::net::Ipv6Addr>().expect("an IPv6 address").to_string() } else { at.to_string() };
+    if let Some(length) = length.or(network.then_some(if sixth { "128" } else { "32" })) {
+        said.push('/');
+        said.push_str(length);
+    }
+    *p = P::owned_str(said);
+}
+
 fn given(source: Source) -> Result<Vec<Given>, encoder_cells::pyval::Error> {
     Ok(match source {
         Source::Arrow(batches) => {
@@ -399,7 +445,19 @@ fn given(source: Source) -> Result<Vec<Given>, encoder_cells::pyval::Error> {
             batches.into_iter().map(read).collect::<Result<_, _>>()?
         }
         Source::Rows(batches) => batches.into_iter().map(|cells| Given::Cells(cells, Vec::new())).collect(),
-        Source::Pg(read) => read.columns()?.into_iter().map(|(cells, arena)| Given::Cells(cells, arena.into_vec())).collect(),
+        Source::Pg(read) => {
+            let batch = |(mut cells, arena): (Vec<Vec<P<'static>>>, encoder_cells::pgraw::Arena)| {
+                for (column, kind) in cells.iter_mut().zip(read.kinds()) {
+                    if let Kind::Type(kind) = kind {
+                        if let ADDRESS | NETWORK = kind.abs() {
+                            column.iter_mut().for_each(|cell| each(cell, &mut |p| address(p, kind.abs() == NETWORK)));
+                        }
+                    }
+                }
+                Given::Cells(cells, arena.into_vec())
+            };
+            read.columns()?.into_iter().map(batch).collect()
+        }
         Source::My(read) => read.columns()?.into_iter().map(|cells| Given::Cells(cells, Vec::new())).collect(),
     })
 }
@@ -414,16 +472,23 @@ fn width(batch: &Given) -> usize {
 #[pymethods]
 impl Read {
     #[new]
-    #[pyo3(signature = (batches, columns, list_limit=None))]
-    fn new(batches: &Bound<'_, PyAny>, columns: Vec<(String, String)>, list_limit: Option<usize>) -> PyResult<Self> {
+    #[pyo3(signature = (batches, columns, list_limit=None, offsets=false))]
+    fn new(batches: &Bound<'_, PyAny>, columns: Vec<(String, String)>, list_limit: Option<usize>, offsets: bool) -> PyResult<Self> {
         let holds = |(name, holds): (String, String)| match Holds::named(&holds) {
             Some(holds) => Ok((name, holds)),
             None => Err(PyValueError::new_err(format!("no column holds {holds:?}"))),
         };
         let records = Records::of(columns.into_iter().map(holds).collect::<PyResult<Vec<_>>>()?, list_limit);
-        let (source, exact) = Source::read(batches)?;
+        let (source, exact) = Source::read(batches, true)?;
         let told = exact && !matches!(&source, Source::Pg(read) if !records.reads(read.kinds()));
-        let read = batches.py().allow_threads(|| given(source)).map_err(encoder_cells::python::py_err)?;
+        let read = || {
+            let mut read = given(source)?;
+            if offsets {
+                read.iter_mut().filter_map(Given::cells).flatten().flatten().for_each(|cell| each(cell, &mut at_offset));
+            }
+            Ok(read)
+        };
+        let read = batches.py().allow_threads(read).map_err(encoder_cells::python::py_err)?;
         if let Some(other) = read.iter().map(width).find(|width| *width != records.columns()) {
             return Err(PyValueError::new_err(format!("the rows have {other} columns, not {}", records.columns())));
         }

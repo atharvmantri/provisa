@@ -1154,7 +1154,6 @@ async def _save_tag(
         reason_policy=input.reason_policy,
         expires_policy=input.expires_policy,
         param_policy=input.param_policy,
-        sensitive=input.sensitive,
         requires_citation=input.requires_citation,  # REQ-2208
         required=input.required,  # REQ-2208 (THE TAGS REPORT)
     )
@@ -1185,7 +1184,8 @@ async def _save_tag(
                 params={"tag": input.id},
             )
         was_sensitive = bool(existing is not None and existing["sensitive"])
-        if input.sensitive != was_sensitive:
+        model.sensitive = was_sensitive if input.sensitive is None else input.sensitive
+        if model.sensitive != was_sensitive:
             # REQ-1943: setting or clearing the Sensitive data option reveals or hides every
             # column carrying the tag -- in every domain, so the right must reach them all
             # (REQ-1944).
@@ -3530,8 +3530,8 @@ async def _set_table_withdrawn(
 def _reached(input: Any, password_ref: str) -> Any:  # a codesource.builtin.Reached, or None
     """REQ-2486, REQ-2487: where a source being saved is reached, of a type whose built-in code
     is written from it (Trino, Elasticsearch; REQ-2491: Pinot, its broker named in its
-    federation hints, gRPC, its namespace, TLS and import paths in them, and Qdrant, checked at
-    its save); None for another."""
+    federation hints, gRPC, its namespace, TLS and import paths in them, and Qdrant, Neo4j
+    and SPARQL, checked at their save); None for another."""
     from provisa.codesource.builtin import reached_of
 
     row = {
@@ -4168,7 +4168,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             # Exceptions: a fixed-catalog warehouse engine (BigQuery/Fabric/Synapse) pins every source
             # to the one warehouse catalog instead; an adapter-fetched source under Trino resolves
             # through Trino's own materialize-store catalog (REQ-1730) — see catalog_name_for_source.
-            state.source_catalogs[input.id] = catalog_name_for_source(state, input.type, input.id)
+            state.source_catalogs[input.id] = catalog_name_for_source(
+                state, input.type, input.id, model.federation_hints
+            )
 
             # Provision on the bound engine (the engine makes a catalog; native engines no-op / attach lazily).
             # REQ-1695: under the org's vault -- the password it registers is now a reference into it.
@@ -4651,7 +4653,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             # Source id only — see the same derivation in create_source above for why `input.database`
             # (the remote database/tenant) is not a catalog name, the fixed-catalog exception, and the
             # adapter-fetched-under-Trino exception (REQ-1730).
-            state.source_catalogs[input.id] = catalog_name_for_source(state, input.type, input.id)
+            state.source_catalogs[input.id] = catalog_name_for_source(
+                state, input.type, input.id, model.federation_hints
+            )
 
             # REQ-1730: the source is provisioned again on the engine bound now -- the one it was saved
             # under, or another one swapped to since -- with the settings just saved.
@@ -6280,6 +6284,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
                         # REQ-2170: the keys its source declares are recorded with the input's; REQ-1375
                         # (amended 2026-12-09): a code table's tags with the code it was checked against.
+                        from provisa.mv import source_rules
+
+                        _rules_before = await source_rules.stored_rules(_conn)
                         table_id = await table_repo.upsert(
                             _conn,
                             model,
@@ -6287,6 +6294,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             manifest=await registration_manifest(_conn, model),
                             confirmed=input.confirmed,  # REQ-1969
                         )
+                        # REQ-1922: a column added to a materialized view, and each of one made so,
+                        # starts with its sources' masks and hidden columns.
+                        if table_id is not None:
+                            await source_rules.copy_source_rules(
+                                _conn, _rules_before, only=table_id
+                            )
                         if _moved_from is not None and table_id is not None:
                             from provisa.api.admin.domain_guard import (
                                 review_moved_relationships,
