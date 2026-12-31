@@ -17,7 +17,7 @@ persisted spec regenerates when a referenced metric changes — the stored view 
 never drift from the governed metric definition.
 """
 
-# Requirements: REQ-1318
+# Requirements: REQ-1318, REQ-2516
 
 from __future__ import annotations
 
@@ -78,13 +78,17 @@ async def compile_view_metrics_sql(conn: "Connection", spec: ViewMetricsSpec) ->
     return generate_view_metrics_sql(spec, metrics, tables, relationships)
 
 
-async def regenerate_metric_views(conn: "Connection", metric_name: str) -> list[str]:
+async def regenerate_metric_views(
+    conn: "Connection", metric_name: str, *, identity: Any
+) -> list[str]:
     """Regenerate the stored view_sql of every registered view whose spec references the metric.
 
     Called after a successful metric upsert: each dependent ``view_metrics`` spec recompiles
     against the UPDATED metric set and the fresh SQL is persisted. Returns the regenerated
     table names. Free-hand ``view_sql`` born from inline ``metric()`` calls carries no stored
     provenance, so it is not regenerated here (config-path views regenerate on config reload).
+    ``identity``: who changes the metric. Another query for a materialized view is the right to
+    materialize it (REQ-2516), so without it nothing is rewritten and the change is refused.
     """
     result = await conn.execute_core(
         select(
@@ -107,12 +111,17 @@ async def regenerate_metric_views(conn: "Connection", metric_name: str) -> list[
     from provisa.compiler.metric_expand import generate_view_metrics_sql
 
     metrics, tables, relationships = await _load_registries(conn)
-    regenerated: list[str] = []
-    for row, spec in dependents:
-        new_sql = generate_view_metrics_sql(spec, metrics, tables, relationships)
-        await table_repo.update_values(conn, row["id"], {"view_sql": new_sql})
-        regenerated.append(row["table_name"])
-    return regenerated
+    rewritten = {
+        row["id"]: generate_view_metrics_sql(spec, metrics, tables, relationships)
+        for row, spec in dependents
+    }
+    from provisa.api.admin.materialize_right import refuse_rewrites
+    from provisa.api.app import state
+
+    await refuse_rewrites(conn, identity, state, rewritten)
+    for table_id, new_sql in rewritten.items():
+        await table_repo.update_values(conn, table_id, {"view_sql": new_sql})
+    return [row["table_name"] for row, _spec in dependents]
 
 
 async def dataset_metrics(conn: "Connection", table_id: int) -> list[dict[str, Any]]:  # REQ-2243

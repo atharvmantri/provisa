@@ -1901,8 +1901,14 @@ async def _load_and_build(
 
     await _load_org_settings(state._default_runtime())
 
+    # REQ-120: which announcement that sign-in was turned on the file read below is as new as.
+    from provisa.auth import sign_in_turned_on
+
+    turned_on = sign_in_turned_on.about_to_read_config(state.admin_db)
+
     path = Path(config_path)
     if not path.exists():
+        sign_in_turned_on.config_read(state.admin_db, turned_on)
         return
 
     # read_config_with_includes (not a bare yaml.safe_load) — config_path may be a wrapper file
@@ -1965,6 +1971,7 @@ async def _load_and_build(
     from provisa.auth.wiring import bind_auth_config
 
     bind_auth_config(state, raw_config.get("auth"))
+    sign_in_turned_on.config_read(state.admin_db, turned_on)
 
     # Load config into PG (and create the engine catalogs)
     from provisa.core.demo_secrets import launched_directory, resolving
@@ -4136,7 +4143,7 @@ async def _rebuild_schemas_impl(
                 state.source_types[_sid] = _src_dict["type"]
             if _sid not in state.source_catalogs and _src_dict.get("type"):
                 state.source_catalogs[_sid] = catalog_name_for_source(
-                    state, _src_dict["type"], _sid
+                    state, _src_dict["type"], _sid, _src_dict["federation_hints"]
                 )
         # REQ-1921: withdrawn -- serves no role and is named by no context; kept only for its
         # steward's preview (admin/table_read.py).
@@ -5968,8 +5975,9 @@ def create_app() -> FastAPI:
         # region that cannot be reached or whose replica there is not built (REQ-1922), a
         # replica the read needs that could not be built (REQ-1661). 503: the statement is good
         # and the answer exists but cannot be given now; the body names the table and the reason.
+        # 400 where the refusal says the statement is what has to change.
         return _JSONResponse(
-            status_code=503,
+            status_code=exc.status,
             content={"detail": str(exc), "code": exc.code, "params": exc.params},
         )
 

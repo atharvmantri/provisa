@@ -40,7 +40,7 @@ Some things differ from Neo4j. A label the model doesn't have is refused, so a t
 
 ## Connect
 
-Cypher reaches your data two ways, both under the same governance.
+Cypher reaches your data three ways, all under the same governance.
 
 **HTTP.** Send `POST /data/cypher` with a JSON body: `{"query": "...", "params": {...}}`. A read returns typed rows, and a write returns `affected_rows` with counts of what it created, set and deleted. Nodes, relationships and paths in a `RETURN` come back as JSON:
 
@@ -48,13 +48,17 @@ Cypher reaches your data two ways, both under the same governance.
 |---|---|
 | Node | `id`, `label`, `tableLabel`, `properties` |
 | Relationship | `identity`, `start`, `end`, `type`, `properties`, `startNode`, `endNode` |
-| Path | `nodes`, `edges`, `length`, `hops` |
+| Path | `nodes`, `edges` |
 
 **Bolt.** Neo4j Browser, Bloom and the Bolt drivers connect to Provisa as they would to a Neo4j server. Set `PROVISA_BOLT_PORT` to a non-zero value to start it; it is off by default. For TLS, set `PROVISA_BOLT_CERT` and `PROVISA_BOLT_KEY`.
 
+Connect with `bolt://` or `neo4j://`, or with `bolt+s://` or `neo4j+s://` over TLS. A `neo4j://` driver asks which servers to use, and Provisa answers with the address the driver connected to, so a proxy or a mapped container port works. A client that sends no address is given `PROVISA_HOSTNAME` (`server.hostname`) and the Bolt port. If that isn't set, the request fails and names the setting.
+
 You sign in to Bolt as your Provisa user, and the database you pick is your role. `SHOW DATABASES` lists `provisa_<role>`, which holds your business domains, and `provisa_ops_<role>`, which adds the system domains. Switch with `:use`.
 
-Either way, a registered command is a procedure: `CALL command(args) YIELD col1, col2`. Positional arguments fill the command's declared arguments in order. See [Commands](commands.md).
+**Arrow Flight.** Flight sends the result as Arrow record batches. Use it to move a large result into a data frame or a file. See [Export large Cypher results with Arrow Flight](cypher-over-flight.md).
+
+Over HTTP and Bolt, a registered command is a procedure: `CALL command(args) YIELD col1, col2`. Positional arguments fill the command's declared arguments in order. See [Commands](commands.md).
 
 ---
 

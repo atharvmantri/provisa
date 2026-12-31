@@ -42,6 +42,7 @@ from provisa.api.admin._platform_guard import (
     is_anonymous,
     platform_rights,
     refuse_token_for_another_env,
+    request_identity,
 )
 from provisa.api.admin.capabilities import has_capability_request
 from provisa.api.admin.roles_router import require_roles_definable
@@ -175,7 +176,9 @@ def _require_rights_of(request: Request, declared: dict[str, tuple[str, ...]]) -
     """Refuse the caller who lacks a right of ``declared``, section -> the rights it asks."""
     if any(PLATFORM_RIGHTS.intersection(rights) for rights in declared.values()):
         refuse_token_for_another_env(request)  # REQ-1503: as require_deployment_settings does
-    held_platform = platform_rights(request.state.identity) if not is_anonymous(request) else set()
+    held_platform = (
+        platform_rights(request_identity(request)) if not is_anonymous(request) else set()
+    )
     missing = sorted(
         {
             r
@@ -642,7 +645,23 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
         if changes:
             raise ApiError(403, "import.sensitive_data_required", refusal(changes))
 
+    from provisa.api.admin.materialize_right import config_refusal
+
     async with state.model_db.acquire() as conn:
+        try:
+            unheld = await config_refusal(
+                conn, getattr(request.state, "identity", None), state, config
+            )
+        except ValueError as exc:  # its metrics do not compile, so applying it is refused too
+            raise ApiError(400, "import.invalid_config", f"config is not valid: {exc}") from exc
+        if unheld is not None:
+            raise ApiError(  # REQ-2516
+                403,
+                "import.materialize_view_required",
+                unheld.message,
+                views=unheld.views,
+                domains=unheld.domains,
+            )
         # REQ-1327/REQ-1337: an imported role passes what the role forms ask, and carries only
         # rights its importer holds.
         await require_roles_definable(conn, request, config)

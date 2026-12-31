@@ -80,6 +80,8 @@ from provisa.gql.path_expr import PathExprMixin
 from provisa.gql.terms import TermsMixin
 from provisa.gql.path_functions import PathFunctionsMixin
 from provisa.gql.path_walk import SessionWalkMixin
+from provisa.gql.shortest_by_length import reads_itself
+from provisa.gql.shortest_per_pair import free_names
 from provisa.gql.select_builder import ELEMENTS_BUILT, SelectBuilderMixin
 from provisa.gql.correlated_call import CorrelatedCallMixin, union_imports
 from provisa.gql.group_by import GroupByMixin, _has_aggregate
@@ -116,6 +118,7 @@ from provisa.core.builtin_commands import json_outputs, path_outputs
 from provisa.gql.given_lists import inline_given_lists
 from provisa.gql.left_out import leave_out
 from provisa.gql.mistakes import refuse_unserved_ends, unknown_label
+from provisa.gql.parameter_conditions import with_parameters
 from provisa.gql.translator_types import (
     AS_NODE,
     AS_NODE_ITEMS,
@@ -820,37 +823,13 @@ def _reads_before_with(with_clause: WithClause) -> set[str]:  # REQ-347
     """The variables the WITH's WHERE reads that the WITH does not carry: openCypher's WHERE of a
     WITH sees the scope before the WITH as well as the names it gives (WithWhere7). A name a
     comprehension, quantifier, reduce or pattern comprehension binds is its own, not read."""
-    from provisa.gql.expr_ast import (
-        ListComprehension,
-        MapProjection,
-        PatternComprehension,
-        Quantifier,
-        Reduce,
-    )
-
     if with_clause.where is None:
         return set()
-    read: set[str] = set()
-    bound: set[str] = set()
-    for node in walk(with_clause.where.expression):
-        if isinstance(node, Variable):
-            read.add(node.name)
-        elif isinstance(node, MapProjection):
-            read.add(node.var)
-        elif isinstance(node, (ListComprehension, Quantifier)):
-            bound.add(node.var)
-        elif isinstance(node, Reduce):
-            bound.update((node.var, node.accumulator))
-        elif isinstance(node, PatternComprehension):
-            pattern = node.pattern
-            bound.update(p.variable for p in [*pattern.nodes, *pattern.rels] if p.variable)
-            if node.path_var:
-                bound.add(node.path_var)
     carried = {
         i.alias or (i.expression.name if isinstance(i.expression, Variable) else i.name)
         for i in with_clause.items
     }
-    return read - bound - carried
+    return free_names(with_clause.where.expression) - carried
 
 
 def _properties_read(node: Any, var: str) -> bool:
@@ -1337,9 +1316,6 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._stage_where: WhereClause | None = None
         # WITH RECURSIVE CTEs for self-referential variable-length paths
         self._recursive_ctes: list[tuple[str, exp.Expression]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        # Set by PathFunctionsMixin when a recursive shortestPath is emitted
-        self._shortestpath_hops_col: exp.Expression | None = None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        self._shortestpath_is_all: bool = False
         # REQ-2135: the variables a triple binds → the column holding each one's RDF term
         self._term_vars: dict[str, exp.Expression] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         # The columns the statement answers, where its readings carry ORDER BY keys beside them
@@ -1427,6 +1403,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # REQ-751: a session walk's path or relationship variable -> the walk's trail, its nodes'
         # and its relationships' lists (path_walk)
         self._walk_trails: dict[str, tuple[exp.Expression, exp.Expression]] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        # REQ-348: a model walk's path variable -> the walk's own count of its hops
+        # (path_functions, shortest_by_length)
+        self._walk_hops: dict[str, exp.Expression] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         # REQ-348: the node unions that name each node's graph identity (translator_union)
         self._graph_id_unions: set[str] = set()
         # path_var → (step_nodes, step_edges) for flat-JOIN paths
@@ -2150,13 +2129,6 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         order_exprs: list["exp.Expression"],  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     ) -> "exp.Select | exp.Union":
         """Apply ORDER BY / LIMIT / OFFSET, wrapping in outer SELECT if needed."""
-        if self._shortestpath_hops_col is not None:
-            order_exprs = [
-                exp.Ordered(this=self._shortestpath_hops_col, nulls_first=False),
-                *order_exprs,
-            ]
-            if not self._shortestpath_is_all and self._ast.limit is None:
-                self._ast.limit = 1
         has_ordering = order_exprs or self._ast.limit is not None or self._ast.skip is not None
         of_whole_union = bool(self._ast.union_parts) and self._ast.modifiers_of_whole
         needs_outer = of_whole_union or bool(self._choice_sizes)
@@ -2322,14 +2294,14 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         defined = 0
         for (cte_name, cte_query), made in zip(stages, walks_by_stage, strict=True):
             for walk_name, walk_expr in self._recursive_ctes[defined:made]:
-                result = result.with_(walk_name, as_=walk_expr, recursive=True)
+                result = result.with_(walk_name, as_=walk_expr, copy=False)
             defined = made
             result = result.with_(cte_name, as_=cte_query)
             for typed_name, typed_query in typed.get(cte_name, []):
                 result = result.with_(typed_name, as_=typed_query)
         for cte_name, cte_expr in self._recursive_ctes[defined:]:
-            result = result.with_(cte_name, as_=cte_expr, recursive=True)
-        if self._recursive_ctes:
+            result = result.with_(cte_name, as_=cte_expr, copy=False)
+        if any(reads_itself(walk) for _name, walk in self._recursive_ctes):
             # The statement's WITH is recursive, whichever of its CTEs came first.
             result.args["with_"].set("recursive", True)
         return result, order_exprs
@@ -3141,7 +3113,19 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         return self._lower_where(where)
 
     def _lower_where(self, where: WhereClause) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        return self._lower_expr(where.expression).transform(_timestamp_literal)
+        condition = with_parameters(where.expression, self.shared_parameter)
+        return self._lower_expr(condition).transform(_timestamp_literal)
+
+    def shared_parameter(self, var: str, name: str) -> Any:  # REQ-2518
+        """The parameter (``ParameterFact``) ``var.name`` names beside a result column; None where
+        it names no such one. A condition gives it a value where this statement reads the node's
+        table: rows a WITH carries, and an outer statement's, were read already."""
+        alias_nm = self._var_table.get(var)
+        nm = None if alias_nm is None else alias_nm[1]
+        if nm is None or var in self._cte_sources or var in self._lateral_bound:
+            return None
+        shared = nm.shared_parameter(name)
+        return None if shared is None else shared[1]
 
     def _row_count(self, value: int | CypherExpr, clause: str) -> int | exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """SKIP's or LIMIT's count as SQL: a whole number written, or an expression that reads no
