@@ -215,6 +215,12 @@ class TestLiveSQLAlchemyDialect:
         rows = result.fetchall()
         assert isinstance(rows, list)
 
+    def test_a_deployment_with_no_sign_in_is_asked_for_the_username_as_the_role(self, connection):
+        """REQ-486: this server authenticates nobody and says so, which is no refused sign-in."""
+        raw = connection.connection.dbapi_connection
+        assert raw._token is None
+        assert raw._role == "org_admin"
+
     def test_a_value_is_bound_and_cannot_change_the_statement(self, connection):
         """REQ-1937: the values are sent beside the statement, so a quote in one ends nothing."""
         from sqlalchemy import text

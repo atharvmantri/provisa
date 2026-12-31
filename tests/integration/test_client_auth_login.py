@@ -135,14 +135,3 @@ def test_a_bad_password_raises_with_the_servers_reason(login_server, client):
     login = {"dbapi": dbapi._auth_login, "adbc": adbc._auth_login}[client]
     with pytest.raises(dbapi.OperationalError, match="HTTP 401.*Invalid"):
         login(login_server, _USERNAME, "wrong-password")
-
-
-@pytest.mark.parametrize("client", ["dbapi", "adbc"])
-def test_a_deployment_with_no_sign_in_is_told_from_a_refusal(login_server, monkeypatch, client):
-    """REQ-486: it authenticates nobody, so the client goes on, naming the role it asks for."""
-    from provisa.api.app import state
-    from provisa_client import adbc, dbapi
-
-    monkeypatch.setattr(state, "auth_config", None)
-    login = {"dbapi": dbapi._auth_login, "adbc": adbc._auth_login}[client]
-    assert login(login_server, _USERNAME, _PASSWORD) == (None, None)
