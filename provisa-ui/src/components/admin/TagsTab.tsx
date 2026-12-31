@@ -532,7 +532,11 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
         />
       </FormField>
       <FormChecks>
-        <FormField help={t("tagsTab.sensitiveDesc")} size="medium">
+        <FormField
+          docs="test-data/#sensitive-columns"
+          help={t("tagsTab.sensitiveDesc")}
+          size="medium"
+        >
           <Switch
             label={t("tagsTab.sensitiveLabel")}
             checked={formSensitive}
