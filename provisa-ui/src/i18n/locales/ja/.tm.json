@@ -3037,6 +3037,7 @@
   "ja/entitiesPage.json::entitiesPage.aliasReview.declined": "Aliases declined: {{count}}.",
   "ja/entitiesPage.json::entitiesPage.aliasReview.empty": "No alias suggestions.",
   "ja/entitiesPage.json::entitiesPage.aliasReview.help": "Names that may be other names of an entity's records: near matches from its sources, names found in text close to a record's name, and aliases its columns map to two names. Nothing is applied until you decide. Accepting makes the name an alias of the canonical name shown. Declining makes it a name that never matches the entity anywhere, and it is not suggested again.",
+  "ja/entitiesPage.json::entitiesPage.aliasReview.hidden": "Hidden from your role: {{count}}",
   "ja/entitiesPage.json::entitiesPage.aliasReview.reasonLabel": "Reason for declining",
   "ja/entitiesPage.json::entitiesPage.aliasReview.seen.column": "{{column}} (alias of two names)",
   "ja/entitiesPage.json::entitiesPage.aliasReview.seen.fuzzy": "{{column}} (near match)",
