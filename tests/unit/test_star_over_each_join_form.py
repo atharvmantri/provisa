@@ -550,7 +550,10 @@ async def test_a_star_ordered_by_all_past_the_join(model, clickhouse):
     """DuckDB reads the ``"ALL"`` it is sent as a column, with or without a join."""
     source = "(SELECT id, kind FROM s.zones) z RIGHT SEMI JOIN s.ev e ON z.id = e.id"
     model(f"SELECT * FROM {source} ORDER BY ALL")
-    assert (await _answers(clickhouse))["clickhouse"] == _written(_EV_ROWS[_SEMI])
+    duck, click = await _texts()
+    for database in _HIDDEN:
+        assert _on_duckdb(_over_http(duck), database) == _EV_ROWS[_SEMI]
+        assert clickhouse(click, database) == _written(_EV_ROWS[_SEMI])
 
 
 @pytest.mark.asyncio
