@@ -222,7 +222,7 @@ GraphQL 回應把資料放在一個根欄位名稱下；`query_df()` 會將其�
 df = client.flight_df("SELECT * FROM events")
 ```
 
-Arrow 會保留欄類型。整數仍是整數，時間戳記仍是時間戳記，而 JSON 做不到這一點。在意結構描述時，單憑這一點就該優先選擇 Flight。
+對於 SQL 或 GraphQL 查詢，Arrow 會保留欄類型。整數仍是整數，時間戳記仍是時間戳記，而 JSON 做不到這一點。在意結構描述時，單憑這一點就該優先選擇 Flight。Cypher 結果有自己的欄類型：參見[透過 Arrow Flight 匯出大型 Cypher 結果](cypher-over-flight.md#what-each-value-looks-like-in-arrow)。
 
 Flight 預設連線 8815 連接埠。如果伺服器使用其他連接埠，請向 `ProvisaClient` 建構函式傳入 `flight_port=`。
 

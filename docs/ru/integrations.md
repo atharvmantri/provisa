@@ -128,7 +128,7 @@ pip install provisa-client
 ```python
 from provisa_client import ProvisaClient
 
-client = ProvisaClient("http://localhost:8001", username="alice", password="secret")
+client = ProvisaClient("http://localhost:8001", token="provisa_pat_...", role="analyst")
 
 # Arrow Flight → pyarrow Table (high-throughput, streaming)
 table = client.flight("SELECT id, amount FROM sales.orders")
@@ -141,6 +141,10 @@ df = client.query_df("{ orders { id amount } }")
 ```
 
 Полное описание, включая DB-API 2.0, диалект SQLAlchemy и ADBC, см. в [docs/python-client.md](python-client.md).
+
+### Cypher
+
+Те же вызовы принимают Cypher. [Экспорт больших результатов Cypher через Arrow Flight](cypher-over-flight.md) описывает магическую команду блокнота, необработанный тикет, который нужен запросу с параметрами, чтение пакет за пакетом и то, как узел или путь выглядит в Arrow.
 
 ### Python (чистый PyArrow) {: #python-raw-pyarrow }
 
@@ -297,8 +301,6 @@ subgraphs:
       subgraph_url: http://provisa:8001/data/graphql
 ```
 
-Запустите `rover supergraph compose --config supergraph.yaml`, чтобы сгенерировать схему supergraph.
-
 Запросы роутера к Provisa несут учётные данные объявленной роли. При отключённой аутентификации её выбирает заголовок `X-Provisa-Role`; в `router.yaml` роутера:
 
 ```yaml
@@ -310,6 +312,8 @@ headers:
             name: x-provisa-role
             value: partner
 ```
+
+Выполните `rover supergraph compose --config supergraph.yaml`, чтобы создать схему supergraph.
 
 ### Сущности {: #entities }
 

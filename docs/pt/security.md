@@ -42,6 +42,7 @@ Uma função detém a união das suas próprias capacidades, restrições de col
 
 Conceder a uma função um domínio pai estende seu alcance a todo domínio abaixo dele, em qualquer profundidade, inclusive os domínios acrescentados depois. O alcance flui para baixo e nunca para cima. O filtro de linhas de um domínio pai é combinado com AND nas tabelas de cada domínio filho. As colunas `own-domain` são uma exceção: só as funções que receberam diretamente o domínio filho são servidas por elas, mesmo quando a restrição de coluna nomeia uma função que alcança esse domínio por meio de um pai. Veja [Hierarquia de domínios](access-model.md#domain-hierarchy).
 
+
 ## Modelo em camadas {: #layered-model }
 
 ### Camada 0 — Filtragem de introspecção {: #layer-0-introspection-filtering }
@@ -153,6 +154,7 @@ A cada 15 minutos, a varredura de cada organização exclui as atribuições exp
 Uma concessão de função pode nomear uma pessoa pelo endereço de e-mail em vez de pelo id de usuário. Cada login registra se o provedor de identidade verificou o endereço de e-mail da pessoa. Uma concessão por e-mail só se vincula a uma conta cujo endereço foi verificado pelo provedor de identidade no login. Um endereço digitado pelo titular de uma conta local, ou um que o provedor nunca verificou, não corresponde a ninguém. A concessão aguarda como concessão pendente até que uma pessoa entre com esse endereço verificado, e então se vincula.
 
 A concessão vai para a pessoa que o provedor de identidade avaliza. Quem controla um nome de usuário não controla automaticamente as concessões endereçadas ao e-mail desse nome.
+
 
 ### Funções derivadas {: #derived-roles }
 
@@ -436,7 +438,7 @@ A herança de papéis resolve a cadeia para as três. Se uma resposta retornar u
 
 ## Amostragem {: #sampling }
 
-Todo papel recebe uma amostra dos resultados, 100 linhas por padrão, a menos que tenha a capacidade `full_results`. Defina o tamanho com a variável de ambiente `PROVISA_SAMPLE_SIZE`.
+Todo papel recebe uma amostra dos resultados, 100 linhas por padrão, a menos que tenha a capacidade `full_results`. Defina o tamanho com `server.limits.default_row_limit` ou a variável de ambiente `PROVISA_DEFAULT_ROW_LIMIT`.
 
 ## Registro de auditoria {: #audit-logging }
 

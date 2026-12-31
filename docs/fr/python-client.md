@@ -222,7 +222,7 @@ Les réponses GraphQL portent les données sous un nom de champ racine ; `query_
 df = client.flight_df("SELECT * FROM events")
 ```
 
-Arrow préserve les types de colonnes. Les entiers restent des entiers et les horodatages restent des horodatages, ce que JSON ne peut pas promettre. Quand le schéma compte, cela suffit à préférer Flight.
+Pour une requête SQL ou GraphQL, Arrow préserve les types de colonnes. Les entiers restent des entiers et les horodatages restent des horodatages, ce que JSON ne peut pas promettre. Quand le schéma compte, cela suffit à préférer Flight. Un résultat Cypher a ses propres types de colonnes : voir [Exporter de grands résultats Cypher avec Arrow Flight](cypher-over-flight.md#what-each-value-looks-like-in-arrow).
 
 Flight se connecte par défaut au port 8815. Passez `flight_port=` au constructeur de `ProvisaClient` si votre serveur utilise un autre port.
 

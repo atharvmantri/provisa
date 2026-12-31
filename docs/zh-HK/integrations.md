@@ -124,7 +124,7 @@ pip install provisa-client
 ```python
 from provisa_client import ProvisaClient
 
-client = ProvisaClient("http://localhost:8001", username="alice", password="secret")
+client = ProvisaClient("http://localhost:8001", token="provisa_pat_...", role="analyst")
 
 # Arrow Flight → pyarrow Table (high-throughput, streaming)
 table = client.flight("SELECT id, amount FROM sales.orders")
@@ -137,6 +137,10 @@ df = client.query_df("{ orders { id amount } }")
 ```
 
 完整參考資料（包括 DB-API 2.0、SQLAlchemy 方言及 ADBC）請見 [docs/python-client.md](python-client.md)。
+
+### Cypher
+
+同樣的呼叫也接受 Cypher。[透過 Arrow Flight 匯出大型 Cypher 結果](cypher-over-flight.md)介紹筆記本魔法命令、帶參數的查詢所需的原始 ticket、逐批讀取，以及節點或路徑在 Arrow 中的樣子。
 
 ### Python（原始 PyArrow） {: #python-raw-pyarrow }
 

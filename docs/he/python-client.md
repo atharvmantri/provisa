@@ -222,7 +222,7 @@ df = client.query_df("MATCH (o:Order) RETURN o.id, o.amount, o.region")
 df = client.flight_df("SELECT * FROM events")
 ```
 
-Arrow שומר על סוגי העמודות. מספרים שלמים נשארים שלמים וחותמות זמן נשארות חותמות זמן, דבר ש-JSON לא יכול להבטיח. כשהסכמה חשובה, זו סיבה מספקת להעדיף את Flight.
+בשאילתת SQL או GraphQL, Arrow שומר על סוגי העמודות. מספרים שלמים נשארים שלמים וחותמות זמן נשארות חותמות זמן, דבר ש-JSON לא יכול להבטיח. כשהסכמה חשובה, זו סיבה מספקת להעדיף את Flight. לתוצאת Cypher יש סוגי עמודות משלה: ראו [ייצוא תוצאות Cypher גדולות עם Arrow Flight](cypher-over-flight.md#what-each-value-looks-like-in-arrow).
 
 Flight מתחבר כברירת מחדל לפורט 8815. העבירו `flight_port=` לבנאי של `ProvisaClient` אם השרת שלכם משתמש בפורט אחר.
 

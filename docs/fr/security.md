@@ -42,6 +42,7 @@ Un rôle détient l'union de ses propres capacités, restrictions de colonne, re
 
 Accorder à un rôle un domaine parent étend sa portée à chaque domaine situé dessous, à toute profondeur, y compris les domaines ajoutés plus tard. La portée descend et ne remonte jamais. Le filtre de lignes d'un domaine parent est combiné par AND dans les tables de chaque domaine enfant. Les colonnes `own-domain` font exception : seuls les rôles auxquels le domaine enfant est directement accordé les reçoivent, même quand la restriction de colonne nomme un rôle qui atteint ce domaine par un parent. Voir [Hiérarchie des domaines](access-model.md#domain-hierarchy).
 
+
 ## Modèle en couches {: #layered-model }
 
 ### Couche 0 : Filtrage de l'introspection {: #layer-0-introspection-filtering }
@@ -153,6 +154,7 @@ Toutes les 15 minutes, le balayage de chaque organisation supprime les attributi
 Une attribution de rôle peut nommer une personne par son adresse e-mail plutôt que par son identifiant d'utilisateur. Chaque connexion enregistre si le fournisseur d'identité a vérifié l'adresse e-mail de la personne. Une attribution par e-mail ne se rattache qu'à un compte dont l'adresse a été vérifiée par le fournisseur d'identité lors de la connexion. Une adresse saisie par le titulaire d'un compte local, ou une adresse que le fournisseur n'a jamais vérifiée, ne correspond à personne. L'attribution attend alors comme attribution en attente jusqu'à ce qu'une personne se connecte avec cette adresse vérifiée, et elle se rattache à ce moment-là.
 
 L'attribution va à la personne dont le fournisseur d'identité se porte garant. Une personne qui contrôle un nom d'utilisateur ne contrôle pas automatiquement les attributions adressées à l'e-mail de ce nom.
+
 
 ### Rôles dérivés {: #derived-roles }
 
@@ -436,7 +438,7 @@ L'héritage des rôles résout la chaîne pour les trois. Si une réponse renvoi
 
 ## Échantillonnage {: #sampling }
 
-Chaque rôle reçoit un échantillon des résultats, 100 lignes par défaut, sauf s'il détient la capacité `full_results`. La taille se règle avec la variable d'environnement `PROVISA_SAMPLE_SIZE`.
+Chaque rôle reçoit un échantillon des résultats, 100 lignes par défaut, sauf s'il détient la capacité `full_results`. La taille se règle avec `server.limits.default_row_limit` ou la variable d'environnement `PROVISA_DEFAULT_ROW_LIMIT`.
 
 ## Journalisation d'audit {: #audit-logging }
 

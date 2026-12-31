@@ -222,7 +222,7 @@ GraphQL 响应把数据放在一个根字段名下；`query_df()` 会将其提�
 df = client.flight_df("SELECT * FROM events")
 ```
 
-Arrow 会保留列类型。整数仍是整数，时间戳仍是时间戳，而 JSON 做不到这一点。在意模式时，单凭这一点就该优先选择 Flight。
+对于 SQL 或 GraphQL 查询，Arrow 会保留列类型。整数仍是整数，时间戳仍是时间戳，而 JSON 做不到这一点。在意模式时，单凭这一点就该优先选择 Flight。Cypher 结果有自己的列类型：参见[通过 Arrow Flight 导出大型 Cypher 结果](cypher-over-flight.md#what-each-value-looks-like-in-arrow)。
 
 Flight 默认连接 8815 端口。如果服务器使用其他端口，请向 `ProvisaClient` 构造函数传入 `flight_port=`。
 

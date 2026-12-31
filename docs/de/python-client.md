@@ -222,7 +222,7 @@ GraphQL-Antworten tragen die Daten unter einem Root-Feldnamen; `query_df()` extr
 df = client.flight_df("SELECT * FROM events")
 ```
 
-Arrow bewahrt Spaltentypen. Ganzzahlen bleiben Ganzzahlen und Zeitstempel bleiben Zeitstempel, was JSON nicht zusichern kann. Wenn das Schema zählt, ist das allein Grund genug, Flight vorzuziehen.
+Bei einer SQL- oder GraphQL-Abfrage bewahrt Arrow die Spaltentypen. Ganzzahlen bleiben Ganzzahlen und Zeitstempel bleiben Zeitstempel, was JSON nicht zusichern kann. Wenn das Schema zählt, ist das allein Grund genug, Flight vorzuziehen. Ein Cypher-Ergebnis hat eigene Spaltentypen: siehe [Große Cypher-Ergebnisse mit Arrow Flight exportieren](cypher-over-flight.md#what-each-value-looks-like-in-arrow).
 
 Flight verbindet standardmäßig auf Port 8815. Übergeben Sie `flight_port=` an den Konstruktor von `ProvisaClient`, wenn Ihr Server einen anderen Port verwendet.
 
