@@ -349,15 +349,17 @@ async def copy_source_rules(
                     await table_repo.update_column_values(conn, table_id, name, changed)
     if not due:
         return
-    if declared is not None:
+    own_rules = {t for t in now.ruled_alone if t in due or now.judged_alone(t)}
+    copier = await _Copier.of(conn, due, own_rules)
+    if declared is not None and copier.may_read_an_entity():
         # REQ-2281: a file declares its entities with the views over them, and their hub and
         # values tables hold what such a view reads. They are registered here as the build that
-        # follows the load registers them, so the rules are traced through them.
+        # follows the load registers them, so the rules are traced through them. A file with no
+        # view over them leaves that to the build: a load adds nothing its file does not state.
         from provisa.entities.views import sync as sync_entity_views
 
         await sync_entity_views(conn)
-    own_rules = {t for t in now.ruled_alone if t in due or now.judged_alone(t)}
-    copier = await _Copier.of(conn, due, own_rules)
+        copier = await _Copier.of(conn, due, own_rules)
     with one_reading(conn):  # every column of an entity's asks what feeds it
         for table_id in due:
             await copier.settle(table_id)
@@ -560,6 +562,23 @@ class _Copier:
     def chain_of(self, role_id: str) -> list[str]:
         """A role with its ancestors; a list may name a role since deleted, which has none."""
         return self.chains.get(role_id, [role_id])
+
+    def may_read_an_entity(self) -> bool:
+        """Whether a view due adopts an entity's golden records, or reads an entity view or what is
+        not registered, as an entity view the build has yet to register is not (REQ-2281)."""
+        from provisa.entities.served import is_entity_view
+        from provisa.mv.transform_view_rules import COMPUTED, UNPLACED, UNREGISTERED
+
+        for table_id in self.due:
+            if self.rows[table_id]["golden_record"] is not None:
+                return True
+            lineage, _given = self._lineage(table_id, defined_sql(self.rows[table_id]))
+            read = frozenset().union(*lineage.values())
+            if UNREGISTERED in read:
+                return True
+            if any(is_entity_view(self.rows[t]) for t, _ in read - {COMPUTED, UNPLACED}):
+                return True
+        return False
 
     async def settle(self, table_id: int) -> None:
         """Store what the columns due of view ``table_id`` start with, or are given of the sources
