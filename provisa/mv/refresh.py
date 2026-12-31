@@ -532,32 +532,54 @@ async def apply_bitemporal_append(
     return target
 
 
+@dataclass(frozen=True)
+class _Rows:
+    """What a build the engine writes itself takes its rows from: the statement that reads them, and
+    the columns the view's own SELECT lands as where they were read to stage it."""
+
+    select: exp.Expr
+    columns: list[tuple[str, str]] | None = None
+
+
 @asynccontextmanager
 async def _rows_read(
     engine, mv: MVDefinition, select: exp.Expr, reason: str
-) -> AsyncIterator[exp.Expr]:
+) -> AsyncIterator[_Rows]:
     """What a build the engine writes itself takes its rows from: ``select``, or, for one that reads
     a source's files, the rows it read, staged beside the view's table for the block. Files are
     asked of again once they are read (REQ-788, ``file_reads.KeptRead``), and a statement that
     reads and writes at once has published its rows by then: a history would hold them for good.
 
+    The staged table is made as the view's own is, so a row is stored as it would be with no stage:
+    with the columns ``select`` lands as (REQ-970), or, for a history, as the engine creates it.
+    An engine whose store is another database may create a type there as another: DuckDB makes a
+    ``HUGEINT``, a ``SUM`` of integers, a double on PostgreSQL.
+
     The staged table is this build's alone: the event loop's append holds no claim on the view, so
     another build of it can run beside this one. One a stopped process left is swept as an orphan
     (:func:`detect_orphans`)."""
     if not engine.reads_files(select, system_auth(reason, "")):
-        yield select
+        yield _Rows(select)
         return
     from provisa.mv.models import stored_table  # noqa: PLC0415
 
+    name = f"stage_{uuid.uuid4().hex}"
     staged = stored_table(
         mv.target_catalog,
         mv.target_schema,
-        f"stage_{uuid.uuid4().hex}",
+        name,
         catalog_qualified=mv.target_catalog_qualified,
     )
+    columns = None
+    if mv.bitemporal is None and hasattr(engine, "reconcile_mv_table"):
+        columns = await output_columns(engine, select, reason=reason)
     try:
-        await run_as_system(engine, create_as(staged, select), reason)
-        yield select_all(staged)
+        if columns:
+            await engine.reconcile_mv_table(schema=mv.target_schema, table=name, columns=columns)
+            await run_as_system(engine, insert_select(staged, select), reason)
+        else:
+            await run_as_system(engine, create_as(staged, select), reason)
+        yield _Rows(select_all(staged), columns)
     finally:
         await run_as_system(engine, drop_table(staged, if_exists=True), reason)
 
@@ -590,7 +612,7 @@ async def _append(
             engine,
             mv,
             target,
-            rows,
+            rows.select,
             existing is not None,
             existing if existing is not None else [],
             system_ts=system_ts,
@@ -941,11 +963,11 @@ async def _sealed_stamp(mv: MVDefinition, day: date, store) -> datetime:  # REQ-
     return sealed.end
 
 
-async def _create_keyed(engine, mv: MVDefinition, select: exp.Expr, reason: str) -> bool:
+async def _create_keyed(engine, mv: MVDefinition, rows: _Rows, reason: str) -> bool:
     """Create the view's store table through the engine's reconcile, keyed by ``view_key``, as
     the event loop's reconcile keeps it (REQ-970). False when the engine gives no column types to
     create it from -- the reconcile then skips the view too, so neither keys its table."""
-    columns = await output_columns(engine, select, reason=reason)
+    columns = rows.columns or await output_columns(engine, rows.select, reason=reason)
     if not columns:
         return False
     await engine.reconcile_mv_table(
@@ -1436,7 +1458,7 @@ async def _refresh_mv(
                         engine,
                         mv,
                         target,
-                        rows,
+                        rows.select,
                         table_exists,
                         existing_cols,
                         system_ts=system_ts,
@@ -1451,7 +1473,7 @@ async def _refresh_mv(
                         new_cols = (
                             await run_as_system(
                                 engine,
-                                shape_probe(rows),
+                                shape_probe(rows.select),
                                 reason,
                             )
                         ).column_names
@@ -1484,13 +1506,13 @@ async def _refresh_mv(
                         )
                         await run_as_system(
                             engine,
-                            insert_select(mv.stored_table(), rows),
+                            insert_select(mv.stored_table(), rows.select),
                             reason,
                         )
                     else:
                         await run_as_system(
                             engine,
-                            create_as(mv.stored_table(), rows),
+                            create_as(mv.stored_table(), rows.select),
                             reason,
                         )
             if mv.bitemporal is None:
