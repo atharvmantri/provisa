@@ -16,6 +16,7 @@ REQ-1928): the commands the role may use, read from the model in force, and the 
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import sqlglot.expressions as exp
@@ -28,25 +29,56 @@ def commands_judged(state: Any, role_id: str) -> Any:
     from provisa.compiler.called_functions import commands_of
     from provisa.security.mutation_authz import command_reachable
 
-    every = [*state.tracked_functions.values(), *state.tracked_webhooks.values()]
+    registries = ("tracked_functions", "tracked_webhooks", "column_transforms")
+    # A registry not loaded holds no command, and a name of none is refused.
+    functions, webhooks, transforms = (getattr(state, r, None) or {} for r in registries)
+    every = [*functions.values(), *webhooks.values()]
+    if not every:
+        return commands_of((), (), transforms)
     role = state.roles[role_id]
     usable = [c for c in every if command_reachable(c, role) and not withheld(state, role_id, c)]
-    return commands_of(every, usable)
+    return commands_of(every, usable, transforms)
 
 
-async def refuse_calls(tree: exp.Expr, text: str, role_id: str, state: Any) -> None:
+def columns_served(gov_ctx: Any) -> dict[str, bool]:
+    """The columns the role ``gov_ctx`` governs is served, by each name it reads them by, in lower
+    case, and whether one of that name may hold fields: a JSON column, or one of no known type."""
+    from provisa.compiler.stage2 import exposed_names
+    from provisa.core.catalog_types import is_json_type
+
+    served: dict[str, bool] = {}
+    for table_id, columns in gov_ctx.all_columns.items():
+        visible = gov_ctx.visible_columns.get(table_id)
+        exposed = exposed_names(gov_ctx, table_id)
+        for name, dtype in columns:
+            if visible is not None and name not in visible:
+                continue
+            for read_as in {name.lower(), exposed.get(name, name).lower()}:
+                served[read_as] = served.get(read_as, False) or not dtype or is_json_type(dtype)
+    return served
+
+
+async def refuse_calls(
+    tree: exp.Expr,
+    text: str,
+    role_id: str,
+    state: Any,
+    governance: Callable[[], Any] | None = None,
+) -> None:
     """Refuse the statement ``tree``, read from ``text``, where it calls a function ``role_id`` may
-    not: V009 for each, recorded as a denial. ``tree`` is as its caller wrote it."""
-    if tree.find(exp.Func) is None:
+    not: V009 for each, recorded as a denial. ``tree`` is as its caller wrote it. ``governance``
+    gives the role's governance; None for a statement of the system catalog, which reads the
+    fields of no registered table."""
+    if tree.find(exp.Func, exp.Dot, exp.Operator) is None:
         return
-    from provisa.compiler.called_functions import refused_calls
+    from provisa.compiler.called_functions import reads_fields, refused_calls, refused_fields
 
-    await _refuse(
-        refused_calls(tree, commands_judged(state, role_id), state.federation_engine.dialect),
-        text,
-        role_id,
-        state,
-    )
+    commands = commands_judged(state, role_id)
+    refused = refused_calls(tree, commands, state.federation_engine.dialect)
+    if reads_fields(tree):
+        served = {} if governance is None else columns_served(governance())
+        refused += refused_fields(tree, served)
+    await _refuse(refused, text, role_id, state)
 
 
 async def refuse_named_calls(tree: exp.Expr, text: str, role_id: str, state: Any) -> None:

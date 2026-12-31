@@ -27,7 +27,8 @@ the commands."""
 from __future__ import annotations
 
 import functools
-from collections.abc import Iterable, Mapping
+import re
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -106,6 +107,17 @@ _SENT_AS: dict[type[exp.Expr], str] = {
     exp.VectorSearch: "vector_search",
     exp.WeightString: "weight_string",
 }
+#: PostgreSQL's own operators, by name: one of any other name, or of another schema, calls a
+#: function of its source.
+_OPERATORS = frozenset(
+    """
+    !! !~ !~* !~~ !~~* # ## #- #> #>> % & && &< &<| &> * *< *<= *<> *= *> *>= + - -> ->> -|- / <
+    <-> << <<= <<| <= <> != <@ <^ = > >= >> >>= >^ ? ?# ?& ?- ?-| ?| ?|| @ @-@ @> @? @@ @@@ ^ ^@ |
+    |&> |/ |>> || ||/ ~ ~* ~<=~ ~<~ ~= ~>=~ ~>~ ~~ ~~*
+    """.split()
+)
+#: The fields of an anonymous record, ``(ROW(1, 2)).f1``.
+_RECORD_FIELD = re.compile(r"f[0-9]+")
 #: The implementation kinds a source holds as a function of its own, which an expression calls.
 _IN_ITS_SOURCE = "source_procedure"
 
@@ -214,10 +226,13 @@ def _typed_names(call: exp.Expr) -> tuple[str, ...]:
 @dataclass(frozen=True)
 class Commands:
     """The registered commands a statement's calls are judged against. ``every``: all of them;
-    ``usable``: those the role may use, an agent not offered to the person asking left out."""
+    ``usable``: those the role may use, an agent not offered to the person asking left out.
+    ``transforms``: the names, in lower case, of the column transforms, which the pipeline applies
+    where the role may use them and refuses elsewhere (REQ-2131)."""
 
     every: tuple[dict, ...]
     usable: tuple[dict, ...]
+    transforms: frozenset[str] = frozenset()
 
     def named(self, call: Written) -> list[dict]:
         """The commands ``call`` names: by SQL binding, or by the function its source holds. One
@@ -348,7 +363,97 @@ def refused_calls(tree: exp.Expr, commands: Commands, dialect: str) -> list[Vali
             found = _refused_typed(call, commands, dialect)
         if found is not None:
             refused.setdefault(found.message, found)
+    return [*refused.values(), *refused_operators(tree)]
+
+
+def refused_operators(tree: exp.Expr) -> list[ValidationViolation]:
+    """V009 for each operator the statement ``tree`` writes as ``OPERATOR(schema.name)`` that is
+    not PostgreSQL's: it calls a function of its source, which it does not name."""
+    refused = []
+    for node in tree.find_all(exp.Operator):
+        written_as = str(node.args["operator"])
+        schema, _, name = written_as.rpartition(".")
+        if schema.strip().strip('"').lower() in ("", "pg_catalog") and name.strip() in _OPERATORS:
+            continue
+        refused.append(
+            ValidationViolation(
+                "V009",
+                f"Operator {written_as!r} is not served: it is no operator of PostgreSQL",
+            )
+        )
+    return refused
+
+
+def reads_fields(tree: exp.Expr) -> bool:
+    """Whether ``tree`` reads a field of a value, ``(value).name``."""
+    return next(_fields(tree), None) is not None
+
+
+def _fields(tree: exp.Expr) -> Iterator[exp.Dot]:
+    """Each ``(value).name`` in ``tree``: a name after a path of names alone is a column's."""
+    for dot in tree.find_all(exp.Dot):
+        if not isinstance(dot.expression, exp.Identifier):
+            continue
+        held = dot.this
+        while isinstance(held, exp.Dot):
+            held = held.this
+        if not isinstance(held, (exp.Identifier, exp.Column, exp.Var)):
+            yield dot
+
+
+def refused_fields(tree: exp.Expr, columns: Mapping[str, bool]) -> list[ValidationViolation]:
+    """V009 for each ``(value).name`` in the statement ``tree`` that names no field: PostgreSQL
+    reads it as the call ``name(value)``. ``columns``: the columns the role is served, by name in
+    lower case, and whether one of that name may hold fields of its own, whose names the model does
+    not record."""
+    found = list(_fields(tree))
+    if not found:
+        return []
+    named = _names_given(tree)
+    refused: dict[str, ValidationViolation] = {}
+    for dot in found:
+        name = dot.expression.name
+        low = name.lower()
+        if low in columns or low in named or _RECORD_FIELD.fullmatch(low):
+            continue
+        if any(columns.get(c.name.lower()) for c in dot.this.find_all(exp.Column)):
+            continue
+        refused.setdefault(low, _unknown(name))
     return list(refused.values())
+
+
+def _names_given(tree: exp.Expr) -> set[str]:
+    """The names, in lower case, the statement itself gives a column or a field, and those of the
+    system catalog's relations and of PostgreSQL's functions, where it reads one."""
+    named = {a.alias.lower() for a in tree.find_all(exp.Alias)}
+    for alias in tree.find_all(exp.TableAlias):
+        named.update(c.name.lower() for c in alias.args.get("columns") or ())
+    for pair in tree.find_all(exp.PropertyEQ):
+        named.add(pair.this.name.lower())
+    for kind in tree.find_all(exp.DataType):
+        named.update(f.name.lower() for f in kind.find_all(exp.ColumnDef))
+    fields = _catalog_fields()
+    for table in tree.find_all(exp.Table):
+        named |= fields.get(table.name.lower(), frozenset())
+    for call in tree.find_all(exp.Func):
+        named |= fields.get(call.name.lower(), frozenset())
+    return named
+
+
+@functools.cache
+def _catalog_fields() -> dict[str, frozenset[str]]:
+    """The columns of each system relation, and the output fields of each function PostgreSQL
+    ships, by its name."""
+    from provisa.pgcatalog_core.pg17 import RELATIONS  # noqa: PLC0415
+    from provisa.pgcatalog_core.pg17_procs import PROCS  # noqa: PLC0415
+
+    fields = {relation: {c[0] for c in columns} for (_, relation), columns in RELATIONS.items()}
+    for proc in PROCS:
+        modes, names = proc[20], proc[21]
+        if modes and names:
+            out = {n for n, m in zip(names, modes, strict=True) if m in "obt"}
+            fields.setdefault(proc[1], set()).update(out)
+    return {name: frozenset(held) for name, held in fields.items()}
 
 
 def refused_names(tree: exp.Expr) -> list[ValidationViolation]:
@@ -367,6 +472,8 @@ def _refused_call(
     if named:
         return _of_command(call, name, named, commands)
     low = name.name.lower()
+    if low in commands.transforms and name.schema is None and not name.quoted:
+        return None
     if _read_as_relation(call):
         # V006 compares a command's name in any case: one quoted as another name is no command.
         close = commands.named(Written(name.name, False, name.schema))
@@ -395,9 +502,11 @@ def _refused_typed(call: exp.Expr, commands: Commands, dialect: str) -> Validati
     return None if any(is_shipped(n, dialect) for n in names) else _unknown(names[0])
 
 
-def commands_of(every: Iterable[dict], usable: Iterable[dict]) -> Commands:
+def commands_of(
+    every: Iterable[dict], usable: Iterable[dict], transforms: Iterable[str] = ()
+) -> Commands:
     """:class:`Commands`, each command once: a registry holds one under several names."""
-    return Commands(_once(every), _once(usable))
+    return Commands(_once(every), _once(usable), frozenset(n.lower() for n in transforms))
 
 
 def _once(commands: Iterable[dict]) -> tuple[dict, ...]:

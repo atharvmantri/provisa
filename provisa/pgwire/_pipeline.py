@@ -3644,7 +3644,7 @@ async def _govern_anew(
     )
 
     async def _judge_calls(tree: Any) -> None:
-        await refuse_calls(tree, sql, role_id, state)
+        await refuse_calls(tree, sql, role_id, state, _governance)
 
     try:
         _front = front or await prepare_front_end(

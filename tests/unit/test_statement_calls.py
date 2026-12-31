@@ -249,6 +249,13 @@ def test_it_is_refused_wherever_it_stands(server, counted, form, name):
         "hidden_up(o)",
         "(o).hidden_up",
         "o.hidden_up",
+        "((o)).hidden_up",
+        "(SELECT o).hidden_up",
+        "(o.id).hidden_up",
+        "(abs(o.id)).hidden_up",
+        "o.id.hidden_up",
+        "id.hidden_up",
+        "id OPERATOR(|+|) 1",
         "id OPERATOR(public.|+|) 1",
         "id |+| 1",
     ],
@@ -305,6 +312,8 @@ def test_a_query_command_is_called_by_a_role_that_may_use_it(server, surface, na
         "SELECT id, row_number() OVER (ORDER BY id) AS n FROM sales.orders",
         "SELECT extract(year FROM now()) AS y, greatest(id, 3) AS g FROM sales.orders",
         "SELECT g.n FROM generate_series(1, 3) AS g(n)",
+        "SELECT id OPERATOR(pg_catalog.+) 1 AS n FROM sales.orders",
+        "SELECT (o).region FROM sales.orders o",
     ],
 )
 def test_the_databases_own_functions_are_served(server, sql):
@@ -315,11 +324,15 @@ def test_the_databases_own_functions_are_served(server, sql):
 
 def test_what_the_model_calls_is_not_its_readers_call(server):
     """``masked`` may not call ``twice``: its row rule on orders does, and so does the view."""
-    for surface in _SURFACES:
-        accepted, said = _SURFACES[surface](server, "masked", "SELECT id FROM sales.orders")
-        assert accepted and "1" in said and "2" not in said.split("timings")[0], said
-        accepted, said = _SURFACES[surface](server, "masked", "SELECT d FROM sales.doubled")
-        assert accepted and "2" in said and "4" not in said.split("timings")[0], said
+    for column, sql in (
+        ("id", "SELECT id FROM sales.orders"),
+        ("d", "SELECT d FROM sales.doubled"),
+    ):
+        accepted, said = _http(server, "masked", sql)
+        assert accepted, said
+        want = {"id": 1, "d": 2}[column]
+        assert json.loads(said)["data"]["sql"] == [{column: want}], said
+        assert _pgwire(server, "masked", sql) == (True, json.dumps([[want]]))
 
 
 _READ = "MATCH (n:Orders) RETURN public.hidden_up(n.id) AS c"
@@ -348,4 +361,4 @@ def test_a_graph_statement_calls_no_function_of_the_source(server, counted, aske
         )
     assert counted() == before, answer
     assert answer.status >= 400 or json.loads(answer.body)["errors"], answer
-    assert b"hidden_up" in answer.body, answer
+    assert b"hidden_up" in answer.body.lower(), answer

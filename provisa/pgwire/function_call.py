@@ -133,12 +133,34 @@ def standalone_call(statement: ClientStatement, state, role_id: str) -> tuple[st
     scalar_call = scalar is node
     if not (len(exprs) == 1 and isinstance(exprs[0], exp.Star)) and not scalar_call:
         return None
+    if not scalar_call and not _is_what_it_reads(node, tree):
+        return None  # part of a value the statement makes: a VALUES row, an expression
     # REQ-2168: written as its SQL command binding; answered as the command it names.
     called = called_name(node, callables)
     assert called is not None  # selected above
     if not scalar_call and _shaped_by_its_statement(tree, node, called, callables[called], state):
         return None
     return callables[called]["name"], list(node.expressions)
+
+
+def _is_what_it_reads(node, tree) -> bool:
+    """Whether the call ``node`` is all that the ``SELECT *`` ``tree`` reads: a relation in FROM, or
+    the one item of the SELECT read there, in parentheses or not."""
+    import sqlglot.expressions as exp
+
+    held = node
+    while held is not tree:
+        parent = held.parent
+        if isinstance(parent, exp.Select):
+            if held.arg_key == "expressions" and len(parent.expressions) != 1:
+                return False
+        elif isinstance(parent, exp.Dot):
+            if held.arg_key != "expression":
+                return False
+        elif not isinstance(parent, (exp.Alias, exp.Table, exp.From, exp.Subquery)):
+            return False
+        held = parent
+    return True
 
 
 def _shaped_by_its_statement(tree, node, called: str, command: dict, state) -> bool:
