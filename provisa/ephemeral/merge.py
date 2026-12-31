@@ -58,6 +58,7 @@ from provisa.ephemeral.write import (
     directed,
     given_properties,
     identified,
+    links,
     refuse_unwritable,
     settled,
     write_rows,
@@ -387,7 +388,7 @@ async def merge_bound(
     """:func:`merge`, and with ``keep`` (the variables a read after it names) each row's
     bindings of them (then.Bound): what the pattern matched, or what it made. ``propertied``:
     the variables a later clause writes a property of."""
-    from provisa.ephemeral.then import bound_value
+    from provisa.ephemeral.then import LINK, bound_value
     from provisa.ephemeral.write import _identity
 
     graph = store.graph(session)
@@ -488,6 +489,15 @@ async def merge_bound(
             else:
                 node_id, labels = ids[at][index[var]]
                 out[var] = ("n", node_id, labels)
+        if scope:
+            ends = ids[at] if at is not None else _ends_matched(m, row, label_map, graph)
+            made_ids = {
+                j: rel_ids[at].get(j)
+                if at is not None
+                else _session_id(row[f"_v_{r.variable}"], label_map, graph)
+                for j, r in enumerate(m.pattern.rels)
+            }
+            out |= links(m.pattern, made_ids, ends, label_map)
         bound_rows.append(out)
     for items, when, made_them in (
         (m.on_create_props, "CREATE", True),
@@ -507,7 +517,29 @@ async def merge_bound(
                 read,
                 governed_write,
             )
-    return created, [{var: row[var] for var in keep} for row in bound_rows]
+    return created, [
+        {var: value for var, value in row.items() if var in keep or var.startswith(LINK)}
+        for row in bound_rows
+    ]
+
+
+def _session_id(value: Any, label_map: Any, graph: store.Graph) -> str | None:
+    """The id of a relationship a row matched where it is the session's, None for the model's."""
+    from provisa.ephemeral.then import bound_value
+
+    held = bound_value(value, label_map, graph)
+    assert held is not None, "a matched row binds its relationship"
+    return held[1] if held[0] == "r" else None
+
+
+def _ends_matched(m: MergeOf, row: dict[str, Any], label_map: Any, graph: store.Graph) -> RowIds:
+    """Each node of the pattern a row matched, by its index (write.RowIds)."""
+    from provisa.ephemeral.write import _identity
+
+    return {
+        i: _identity(row[f"_v_{n.variable}"], label_map, graph)
+        for i, n in enumerate(m.pattern.nodes)
+    }
 
 
 def _refuse_model_properties(

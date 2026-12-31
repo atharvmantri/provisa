@@ -179,6 +179,15 @@ def server() -> Iterator[Any]:
                     "filter": "name <> 'hidden'",
                 }
                 for kind in _NAMES
+            ]
+            + [
+                {
+                    "description": "Test rule.",
+                    "table_id": _NAMES[kind][0],
+                    "role_id": _BLIND,
+                    "filter": "name <> 'secret'",
+                }
+                for kind in _NAMES
             ],
         }
         boot.create_database()
@@ -283,7 +292,9 @@ class Source:
             raise AssertionError(json.dumps(answer))
         said = json.loads(headers["x-provisa-warnings"]) if "x-provisa-warnings" in headers else []
         counted = answer.get("counters", {})
-        return answer["rows"], counted, [w["message"] for w in said if "kept" in w["code"]]
+        # A governed write with no RETURN answers its counters alone.
+        rows = answer["rows"] if "rows" in answer else []
+        return rows, counted, [w["message"] for w in said if "kept" in w["code"]]
 
     def _bolt(self, statement: str, role: str) -> tuple[list[dict], dict, list[str]]:
         from neo4j import GraphDatabase
@@ -480,6 +491,30 @@ def test_a_merge_tells_that_role_no_more_than_its_match_does(source, role):
         assert _created(counted) == 1 - len(shown)
         assert said == ([] if shown else _said(_NOT_THE_ROLES))
     assert (source.owner(1), source.owner(2)) == (1, None)
+
+
+def test_a_role_the_key_is_hidden_from_reads_the_same_once_it_keeps_one(source):
+    # Pet 4's owner is one this role's rule hides from it.
+    _at(
+        source.boot,
+        source.kind,
+        f"INSERT INTO {source.owners} VALUES (3, 'secret')",
+        f"INSERT INTO {source.pets} VALUES (4, 'may', 3), (5, 'ivy', 1)",
+    )
+    before = source.read(4, _BLIND), source.read(5, _BLIND)
+    source.run(f"{_ends(2, 2)}CREATE (p)-[:OWNED_BY]->(o)", _BLIND)
+    assert before == ([], ["ann"]) == (source.read(4, _BLIND), source.read(5, _BLIND))
+    assert source.read(2, _BLIND) == ["bo"]
+    rows, _, _ = source.run("MATCH (p:Pet) RETURN p.id AS i ORDER BY i", _BLIND)
+    assert [r["i"] for r in rows] == [1, 2, 3, 4, 5]
+
+
+def test_both_ends_are_returned_where_it_has_no_name(source):
+    for owner, name in ((1, "ann"), (2, "bo")):  # the model's, then the session's
+        rows, _, _ = source.run(
+            f"{_ends(1, owner)}CREATE (p)-[:OWNED_BY]->(o) RETURN p.name AS p, o.name AS o"
+        )
+        assert rows == [{"p": "rex", "o": name}]
 
 
 def test_a_wrong_write_is_still_an_error(source):

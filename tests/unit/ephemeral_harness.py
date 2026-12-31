@@ -170,6 +170,9 @@ class Session:
         self.model = CypherLabelMap(
             nodes=nodes, relationships=rels, aliases=aliases, nodes_by_table={k: [k] for k in nodes}
         )
+        #: Whether each read is judged by the relationship guard (REQ-603), as a role that does
+        #: not ignore relationships is held to it.
+        self.guarded = False
         self.session = TempSession()
         #: Each SQL statement the governed write path sent, in order.
         self.sent: list[str] = []
@@ -248,6 +251,47 @@ class Session:
         )
         return lowered_to_catalog_physical(compared_directly(ast), ctx)
 
+    def _judge(self, ast: Any) -> None:
+        """Refuse ``ast`` where it reads two model tables together along no relationship the model
+        registers, as the pipeline does (sql_validator, V002)."""
+        from provisa.compiler.join_guard import unrelated_tables
+        from provisa.compiler.sql_validator import RegisteredJoins
+        from provisa.compiler.sql_types import key_list
+        from provisa.cypher.key_relationships import by_key
+
+        at = {nm.table_name: nm for nm in self.model.nodes.values()}
+        of = {nm.table_id: nm for nm in self.model.nodes.values()}
+
+        def table_of(table: Any) -> int | None:
+            return at[table.name].table_id if table.db == "s" else None
+
+        keys = set()
+        for r in self.model.relationships.values():
+            if by_key(r):
+                a = self.model.nodes[r.source_label].table_id
+                b = self.model.nodes[r.target_label].table_id
+                ac, bc = tuple(key_list(r.source_read)), tuple(key_list(r.target_read))
+                keys |= {(a, b, ac, bc), (b, a, bc, ac)}
+        joins = RegisteredJoins.of(keys)
+        found = unrelated_tables(
+            ast,
+            resolve_table_id=table_of,
+            columns_of=lambda i: {
+                *of[i].physical_properties.values(),
+                *of[i].properties.values(),
+                *(c for a, _, held, _ in keys if a == i for c in held),
+            },
+            registered=joins.pairs,
+            exempt_table=lambda i: False,
+            same_remote_source=lambda a, b: False,
+            primary_keys={i: frozenset(nm.pk_columns) for i, nm in of.items()},
+            composite=joins.composite,
+        )
+        if found:
+            pair = found[0]
+            names = f"{of[pair.left_table].table_name} and {of[pair.right_table].table_name}"
+            raise PermissionError(f"Invalid JOIN: {names} ({pair.reason}): {ast.sql('postgres')}")
+
     def sql(self, query: str, params: dict[str, Any] | None = None) -> str:
         params = params or {}
         lm = seam.label_map(self.model, self.session)
@@ -260,6 +304,8 @@ class Session:
         ast, ordered, graph_vars = cypher_to_sql(parse_cypher(query, lm), lm, params)
         ast = apply_graph_rewrites(ast, graph_vars, lm)
         ast = seam.expand(ast, lm, self.model, self.session)
+        if self.guarded:
+            self._judge(ast)
         result = self.duck.execute(
             transpile_to_duckdb(self._lowered(ast).sql(dialect="postgres"), generated=True),
             [bindable(params[n]) for n in ordered],

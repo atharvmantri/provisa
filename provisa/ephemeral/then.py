@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable, Collection
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from typing import Any
 
 from provisa.cypher.parser import CypherParseError
@@ -47,12 +47,30 @@ from provisa.gql.label_map import SESSION_REL_ID
 from provisa.gql.translator_types import NODE_IDENTITY as IDENTITY, NODE_KEY
 
 #: A variable's binding after a write: ("n", graph identity, labels) for a node, ("r", rel id,
-#: type) for a session relationship, ("m", ends, type) for a model relationship -- found again by
+#: type, ends) for a session relationship, ("m", ends, type) for a model relationship -- found again by
 #: its two ends (key_ends) where a foreign key gives it, else not at all, ends None --, ("v",
 #: value) for any other value; None for null.
 Bound = tuple | None
-#: The variables the rest names, each row's bindings of them.
-BoundRows = list[dict[str, Bound]]
+#: The variables the rest names, each row's bindings of them; and each relationship a foreign key
+#: gives that the write made or matched, by :data:`LINK` and its index in the pattern (a Link).
+BoundRows = list[dict[str, Any]]
+LINK = "__link"
+
+
+@dataclass(frozen=True)
+class Link:
+    """A relationship between two rows whose tables a foreign key relates, named or not: both ends
+    are found again along it, since two tables are read together only along a relationship the
+    model registers (REQ-603)."""
+
+    start: str | None
+    rel: str | None
+    end: str | None
+    rel_type: str
+    #: Its two rows (key_ends), and its id where it is the session's.
+    ends: tuple[str, str, str, str]
+    rel_id: str | None
+
 
 #: The parameter the rest's rows are given in, and the variable each is unwound to.
 PARAM = "__bound"
@@ -368,14 +386,15 @@ def bound_value(value: Any, label_map: Any, graph: store.Graph) -> Bound:
         return ("n", node_id, keys)
     else:
         return ("v", value)
-    if rel_id in graph.rel_ends:
-        return ("r", rel_id, rel_type)
     if isinstance(value, Edge):
         start, end = value.start_node, value.end_node
     else:
         start, end = value["startNode"], value["endNode"]
     ends = (_identity(start, label_map, graph), _identity(end, label_map, graph))
-    return ("m", key_ends(label_map, rel_type, *ends), rel_type)
+    between = key_ends(label_map, rel_type, *ends)
+    if rel_id in graph.rel_ends:
+        return ("r", rel_id, rel_type, between)
+    return ("m", between, rel_type)
 
 
 def key_ends(
@@ -404,6 +423,81 @@ def _quoted(name: str) -> str:
         if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)
         else ("`" + name.replace("`", "``") + "`")
     )
+
+
+def _links_of(rows: BoundRows, used: list[str]) -> dict[str, list[Link]]:
+    """Each relationship of ``rows`` a foreign key relates the two tables of, one a row, by a name
+    of its own: those the write made or matched (LINK), and any other the variables ``used`` name."""
+    if not rows:
+        return {}
+    out = {n: [row[n] for row in rows if n in row] for n in rows[0] if n.startswith(LINK)}
+    named = {held[0].rel for held in out.values()}
+    for i, var in enumerate(used):
+        bound = [row.get(var) for row in rows]
+        if var in named or any(b is None or b[0] not in ("m", "r") for b in bound):
+            continue
+        held = []
+        for b in bound:
+            assert b is not None
+            ends, rel_id = (b[1], None) if b[0] == "m" else (b[3], b[1])
+            if ends is not None:
+                held.append(Link(None, var, None, b[2], ends, rel_id))
+
+        def end(at: int) -> str | None:
+            """The node the rest names that is this end of it in every row."""
+            for v in used:
+                nodes = [row.get(v) for row in rows]
+                if len(held) == len(rows) and all(
+                    n is not None and n[:2] == ("n", k.ends[at])
+                    for n, k in zip(nodes, held, strict=True)
+                ):
+                    return v
+            return None
+
+        out[f"{LINK}_{i}"] = [replace(k, start=end(1), end=end(3)) for k in held]
+    return {
+        name: held
+        for name, held in out.items()
+        if len(held) == len(rows) and len({(k.rel_type, k.ends[0], k.ends[2]) for k in held}) == 1
+    }
+
+
+def _links_read(links: dict[str, list[Link]], used: list[str]) -> tuple[dict[str, str], set[str]]:
+    """The MATCH of each of ``links`` the rest finds its variables ``used`` again along, by the
+    link's name, and the variables those find: one the rest names, or one whose two ends it
+    names."""
+    matches: dict[str, str] = {}
+    linked: set[str] = set()
+    for name, held in links.items():
+        link = held[0]
+        ends = [v for v in dict.fromkeys((link.start, link.end)) if v in used]
+        if link.rel not in used and (len(ends) < 2 or linked.issuperset(ends)):
+            continue
+        source, _, target, _ = link.ends
+
+        def node(var: str | None, label: str, other: str) -> str:
+            if var in linked:
+                return _quoted(var)
+            return f"{_quoted(var if var in used else f'__{other}_{name}')}:{label}"
+
+        start = node(link.start, source, "s")
+        end = _quoted(link.end) if link.end and link.end == link.start else None
+        end = end or node(link.end, target, "e")
+        rel = _quoted(link.rel if link.rel in used else f"__r_{name}")
+        where = f"{rel}.{REL_ID} = {ROW}.{name}r"
+        kinds = {k.rel_id is None for k in held}
+        if True in kinds:
+            # The model's has no id: by its two rows, each condition of one end's columns.
+            own = f"{rel}.{REL_ID} IS NULL"
+            if len(kinds) > 1:
+                own = f"coalesce({rel}.{REL_ID}, '') = {ROW}.{name}r"
+            where = (
+                f"{IDENTITY}({start.split(':')[0]}) = {ROW}.{name}s "
+                f"AND {IDENTITY}({end.split(':')[0]}) = {ROW}.{name}e AND {own}"
+            )
+        matches[name] = f"MATCH ({start})-[{rel}:{_quoted(link.rel_type)}]->({end}) WHERE {where}"
+        linked |= {v for v in (link.start, link.rel, link.end) if v in used}
+    return matches, linked
 
 
 def rest_read(
@@ -441,7 +535,13 @@ def rest_read(
     carried: list[str] = []  # WITH items
     found: list[str] = []  # the variables a MATCH finds again
     fields_of: dict[str, list[str]] = {}
+    links = _links_of(rows, used)
+    along, linked = _links_read(links, used)
+    matches += along.values()
+    found += [_quoted(v) for v in used if v in linked]
     for var in used:
+        if var in linked:
+            continue
         held = [row.get(var) for row in rows]
         kinds = {b[0] for b in held if b is not None}
         name = _quoted(var)
@@ -537,8 +637,12 @@ def rest_read(
                 fields_of[var] = [var, var + "__e"]
             found.append(name)
     params: list[dict[str, Any]] = []
-    for row in rows:
+    for i, row in enumerate(rows):
         out: dict[str, Any] = {"__live": True}
+        for name in along:
+            link = links[name][i]
+            _, out[f"{name}s"], _, out[f"{name}e"] = link.ends
+            out[f"{name}r"] = "" if link.rel_id is None else link.rel_id
         for var, names in fields_of.items():
             if not names:
                 continue  # null in every row: carried as null, never found again

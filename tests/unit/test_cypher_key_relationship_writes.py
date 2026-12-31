@@ -16,6 +16,7 @@ update the model does, otherwise it goes into the session, and the answer says w
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import replace
 from typing import Any
 
@@ -85,6 +86,7 @@ def s(monkeypatch) -> Session:
             _key("AT", "Visit", "Site", "region,code", "region,code"),
         ],
     )
+    s.guarded = True
     site = s.model.nodes["Site"]
     site.pk_columns, site.id_column = ["region", "code"], "region"
     site.column_facts = ColumnFacts(frozenset({"region", "code"}), frozenset())
@@ -334,13 +336,36 @@ def test_a_key_the_role_does_not_read_tells_nothing_of_where_it_points(s, how):
     assert (_owner(s, 1), _owner(s, 2)) == (1, None)
 
 
-@pytest.mark.parametrize("how", ["masked key", "masked referenced"])
+def _shown(s: Session, pet: int) -> list[str]:
+    read = f"MATCH (:Pet {{id: {pet}}})-[:OWNED_BY]->(b:Person) RETURN b.name AS n"
+    return sorted(r["n"] for r in s.run(read))
+
+
+def test_a_role_the_key_is_hidden_from_reads_the_same_relationships_once_it_keeps_one(s):
+    _hide_owner(s)
+    before = _shown(s, 1)
+    Run(s, f"{_ends(2, 2)}CREATE (a)-[:OWNED_BY]->(b)")
+    assert (before, _shown(s, 1), _shown(s, 2)) == (["ann"], ["ann"], ["bo"])
+    # Its rows are each read once, with an owner or none, and none gives the key.
+    pets = s.run("MATCH (a:Pet) RETURN a ORDER BY a.id")
+    assert [p["a"]["properties"]["id"] for p in pets] == [1, 2]
+    assert all("owner_id" not in p["a"]["properties"] for p in pets)
+    # The key itself is read in the one condition that joins its registered relationship.
+    sql = s.sql("MATCH (a:Pet)-[:OWNED_BY]->(b:Person) RETURN b.name AS n")
+    assert len(re.findall(r'"_m"\."owner_id"', sql)) == 1, sql
+    assert 'ON "_m"."owner_id" = "_k"."id"' in sql
+
+
+@pytest.mark.parametrize("how", ["hidden", "masked key", "masked referenced"])
 def test_a_merge_tells_no_more_of_where_it_points_than_a_match(s, how):
     # A role follows a registered relationship whose key it reads masked (REQ-603): a MERGE
     # matches what that role's MATCH shows, and says nothing else.
-    _facts(s, "Pet", masked=("owner_id",)) if how == "masked key" else _facts(
-        s, "Person", masked=("id",)
-    )
+    if how == "hidden":
+        _hide_owner(s)
+    elif how == "masked key":
+        _facts(s, "Pet", masked=("owner_id",))
+    else:
+        _facts(s, "Person", masked=("id",))
     for pet, person in ((1, 1), (1, 2), (2, 2)):
         shown = len(
             s.run(
@@ -434,6 +459,42 @@ def test_it_is_returned_by_its_own_statement(s, verb, pet, person):
         "RETURN a.id AS a, type(r) AS t, b.id AS b",
     )
     assert done.rows == [{"a": pet, "t": "OWNED_BY", "b": person}]
+
+
+@_VERBS
+@pytest.mark.parametrize("person", [1, 2])
+@pytest.mark.parametrize("rest", ["RETURN a.name AS a, b.name AS b", "WITH b, a RETURN a, b"])
+def test_both_ends_are_returned_where_it_has_no_name(s, verb, person, rest):
+    done = Run(s, f"{_ends(1, person)}{verb} (a)-[:OWNED_BY]->(b) {rest}")
+    names = [
+        [v if isinstance(v, str) else v["properties"]["name"] for v in r.values()]
+        for r in done.rows
+    ]
+    assert names == [["rex", ["ann", "bo"][person - 1]]]
+
+
+def test_two_tables_no_foreign_key_relates_are_still_not_read_together(s):
+    # REQ-603: whatever the type, matching both is a join nothing registered approves.
+    for rel_type in ("LIKES", "AT"):
+        with pytest.raises(PermissionError, match="Invalid JOIN: pet and site"):
+            Run(s, f"MATCH (a:Pet {{id: 1}}), (t:Site) CREATE (a)-[:{rel_type}]->(t)")
+    # Nor is a third table read beside the two a key relates.
+    with pytest.raises(PermissionError, match="Invalid JOIN"):
+        Run(s, f"{_ends(2, 2)}MATCH (t:Site) CREATE (a)-[:OWNED_BY]->(b)")
+    assert s.sent == []
+    assert store.graph(s.session).empty
+
+
+def test_a_where_and_a_value_of_either_end_are_read_with_that_end(s):
+    done = Run(
+        s,
+        "MATCH (a:Pet), (b:Person) WHERE a.name = $pet AND b.name = 'bo' "
+        "CREATE (a)-[r:OWNED_BY {of: a.name, to: b.name, n: $n}]->(b) "
+        "RETURN r.of AS o, r.to AS t, r.n AS n",
+        pet="tom",
+        n=4,
+    )
+    assert done.rows == [{"o": "tom", "t": "bo", "n": 4}]
 
 
 @_VERBS

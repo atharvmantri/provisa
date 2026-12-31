@@ -26,6 +26,7 @@ does not, it is the session's, and the answer says why (:mod:`provisa.cypher.key
 
 from __future__ import annotations
 
+import itertools
 import re
 from dataclasses import dataclass, replace
 from types import MappingProxyType
@@ -37,7 +38,7 @@ from provisa.cypher import counters, key_relationships
 from provisa.cypher.key_relationships import KeyPlan
 from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral import pattern, store
-from provisa.ephemeral.classify import CreateKind, classify_create, model_pairs
+from provisa.ephemeral.classify import CreateKind, classify_create, matched_end, model_pairs
 from provisa.ephemeral.pattern import CreatePattern
 from provisa.ephemeral.store import NewNode, NewRel, Writes
 
@@ -164,6 +165,94 @@ def _governed_row(node: pattern.NodeSpec, labels: tuple[str, ...]) -> str:
     return f"CREATE (n:{':'.join(labels)}{' {' + values + '}' if values else ''})"
 
 
+def _joined_by_key(p: CreatePattern, label_map: Any, graph: store.Graph, bound: Any) -> list:
+    """The two variables ``bound`` matches that each relationship of the pattern is between,
+    where a foreign key gives that relationship between their two tables."""
+    out = []
+    for rel in p.rels:
+        ends = p.nodes[rel.source].variable, p.nodes[rel.target].variable
+        if any(var not in bound for var in ends):
+            continue
+        tables = tuple(matched_end(bound[var], label_map, graph).label for var in ends)
+        if any(
+            key_relationships.by_key(r)
+            and (r.rel_type, r.source_label, r.target_label) == (rel.rel_type, *tables)
+            for r in label_map.relationships.values()
+        ):
+            out.append(ends)
+    return out
+
+
+def _apart(
+    prefix: str, items: list[str], p: CreatePattern, label_map: Any, graph: store.Graph
+) -> list[str] | None:
+    """The reads whose rows, every combination of them, are what ``prefix`` RETURN ``items``
+    answers: one per set of related patterns of its MATCHes, as the governed path reads a
+    relationship's ends (write_translator._reads_apart). None where it is one read: only patterns
+    the foreign keys of ``p`` relate are read apart. Two tables nothing registered relates are
+    combined by one read, which REQ-603 judges."""
+    from provisa.cypher.parser import parse_cypher_statement
+    from provisa.cypher.write_translator import CypherWriteParseError, _reads_apart
+    from provisa.ephemeral.then import names_in
+    from provisa.gql.ir import MatchStep
+
+    if not prefix or not any(key_relationships.of_key_type(label_map, r.rel_type) for r in p.rels):
+        return None
+    steps = parse_cypher_statement(f"{prefix} RETURN 1 AS _one").pipeline
+    if not all(isinstance(s, MatchStep) and not any(m.optional for m in s.matches) for s in steps):
+        return None
+    related = _joined_by_key(p, label_map, graph, pattern.bound_by(steps))
+    if not related:
+        return None
+    try:
+        groups = _reads_apart(steps, prefix)
+    except CypherWriteParseError:
+        # A pattern with no read of its own (a path variable): read as written, which the
+        # relationship guard judges (REQ-603).
+        return None
+    if len(groups) == 1:
+        return None
+    at = {var: i for i, (_, variables) in enumerate(groups) for var in variables}
+    piece = list(range(len(groups)))
+    for a, b in related:
+        joined, into = piece[at[a]], piece[at[b]]
+        piece = [into if i == joined else i for i in piece]
+    if len(set(piece)) > 1:
+        return None
+    of: list[list[str]] = [[] for _ in groups]
+    for item in items:
+        value = item[: item.rindex(" AS ")]
+        reads = {at[name] for name in names_in(value) if name in at}
+        if len(reads) > 1 or (not reads and "(" in value):
+            return None  # made of both ends' values, or of a call each row makes anew
+        of[min(reads, default=0)].append(item)
+    return [
+        f"{text} RETURN {', '.join(held or [f'1 AS _one{i}'])}"
+        for i, ((text, _), held) in enumerate(zip(groups, of, strict=True))
+    ]
+
+
+async def read_rows(
+    read: Read,
+    prefix: str,
+    items: list[str],
+    params: dict[str, Any],
+    p: CreatePattern,
+    label_map: Any,
+    graph: store.Graph,
+) -> list[dict[str, Any]]:
+    """The rows of ``prefix`` RETURN ``items``, the clauses leading the pattern ``p``: the ends of
+    a relationship a foreign key gives each read on its own (:func:`_apart`)."""
+    apart = _apart(prefix, items, p, label_map, graph)
+    if apart is None:
+        return await read(f"{prefix} RETURN {', '.join(items)}".strip(), params)
+    answers = [await read(text, params) for text in apart]
+    return [
+        {name: value for row in rows for name, value in row.items()}
+        for rows in itertools.product(*answers)
+    ]
+
+
 async def settled(
     p: CreatePattern,
     kind: CreateKind,
@@ -188,7 +277,8 @@ async def settled(
         }
         - {p.nodes[c.index].variable for c in kind.created}
     )
-    rows = await read(f"{prefix} RETURN {', '.join(f'{v} AS _v_{v}' for v in ends)}", params)
+    items = [f"{v} AS _v_{v}" for v in ends]
+    rows = await read_rows(read, prefix, items, params, p, label_map, graph)
     if not all(map(all, rows_governed(p, kind, rows, label_map, graph))):
         return kind
     rels = tuple(True if g is None else g for g in kind.rels_governed)
@@ -375,7 +465,7 @@ async def create_bound(
     items = _items(p, kind, bound)
     reached = {n.variable for n in p.nodes if n.variable in bound}
     items += [f"{v} AS _v_{v}" for v in keep if v in bound and v not in reached]
-    answer = await read(f"{prefix} RETURN {', '.join(items)}".strip(), params)
+    answer = await read_rows(read, prefix, items, params, p, label_map, graph)
     whole = {
         j: (
             f"{prefix} CREATE ({p.nodes[rel.source].variable})-[:{rel.rel_type}]->"
@@ -417,6 +507,8 @@ async def create_bound(
             elif var in rel_at:
                 j = rel_at[var]
                 out[var] = bound_rel(p.rels[j], row_rels.get(j), row_ids, label_map)
+        if keep:
+            out |= links(p, {j: row_rels.get(j) for j in range(len(p.rels))}, row_ids, label_map)
         rows.append(out)
     return made, rows
 
@@ -430,17 +522,36 @@ def identified(
     return frozenset(i for i, var in created_at.items() if var in names or var in ends or i in ends)
 
 
-def bound_rel(
-    rel: pattern.RelSpec, rel_id: str | None, ids: RowIds, label_map: Any
-) -> tuple[str, Any, str]:
+def bound_rel(rel: pattern.RelSpec, rel_id: str | None, ids: RowIds, label_map: Any) -> tuple:
     """What a relationship a row made is bound to (then.Bound): the session's by its id
     ``rel_id``, a model one by its two ends (``ids``)."""
     from provisa.ephemeral.then import key_ends
 
+    ends = key_ends(label_map, rel.rel_type, ids[rel.source], ids[rel.target])
     if rel_id is not None:
-        return ("r", rel_id, rel.rel_type)
-    source, target = ids[rel.source], ids[rel.target]
-    return ("m", key_ends(label_map, rel.rel_type, source, target), rel.rel_type)
+        return ("r", rel_id, rel.rel_type, ends)
+    return ("m", ends, rel.rel_type)
+
+
+def links(
+    p: CreatePattern, rel_ids: Mapping[int, str | None], ids: RowIds, label_map: Any
+) -> dict[str, Any]:
+    """Each relationship of the pattern a foreign key gives between its two rows' tables, by a name
+    of its own (then.Link): what a read after the write finds both ends again by. ``rel_ids``: the
+    session's id of each, None for one of the model's; ``ids``: the rows each ends on."""
+    from provisa.ephemeral.then import LINK, Link, key_ends
+
+    out: dict[str, Any] = {}
+    for j, rel_id in rel_ids.items():
+        rel = p.rels[j]
+        if rel.undirected or rel.source not in ids or rel.target not in ids:
+            continue
+        (source, from_labels), (target, to_labels) = ids[rel.source], ids[rel.target]
+        ends = key_ends(label_map, rel.rel_type, (source, from_labels), (target, to_labels))
+        if ends is not None:
+            names = p.nodes[rel.source].variable, rel.variable, p.nodes[rel.target].variable
+            out[f"{LINK}{j}"] = Link(*names, rel.rel_type, ends, rel_id)
+    return out
 
 
 def given_properties(p: CreatePattern, later: Collection[str]) -> frozenset[int]:
