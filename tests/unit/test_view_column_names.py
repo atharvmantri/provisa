@@ -276,3 +276,14 @@ async def test_a_class_reads_a_table_by_its_registered_names(engine, monkeypatch
     monkeypatch.setattr(app_mod, "state", model.state(rules={PARTY: "name <> 'Bo'"}))
     _names, alone = await _answer(engine, "SELECT name FROM ontology.party")
     assert {row[0] for row in alone} == {"Ada", "Cy", "Di", "Ed", "Fay"}
+
+
+@pytest.mark.asyncio
+async def test_a_registered_column_its_sql_does_not_give_fails_only_a_read_of_it(engine, serve):
+    serve(above="SELECT id AS number FROM sales.legacy")
+    assert await _answer(engine, "SELECT number FROM sales.above") == (
+        ["number"],
+        [(1,), (2,), (3,)],
+    )
+    with pytest.raises(duckdb.BinderException, match="called"):
+        await _answer(engine, "SELECT called FROM sales.above")

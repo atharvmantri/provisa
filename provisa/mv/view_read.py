@@ -206,9 +206,32 @@ def _with_own_rules(view: str, body: str, gov: "GovernanceContext") -> "str | ex
             column.this.set("this", registered_name(gov, table_id, column.name))
             column.this.set("quoted", True)
             column.meta[RULE_NAME_AS_JUDGED] = True
+    lacking = _not_given(body, table_id, gov)
+    if lacking:
+        read.set("expressions", [e for e in read.expressions if e.alias_or_name not in lacking])
     if relation.catalog:
         return expand_view_tree(read, {view: body}, unqualified=True, view_catalog=relation.catalog)
     return expand_view_tree(read, {view: body}, unqualified=True)
+
+
+def _not_given(body: str, table_id: int, gov: "GovernanceContext") -> set[str]:
+    """The names of the columns registered for the view of ``body``, table ``table_id``, that
+    ``body`` surely does not give: a definition is registered with the columns its author lists,
+    and one it lacks fails the statement that reads it, not every statement that reads the view.
+    None are left out where ``body`` gives none of them."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    from provisa.compiler.relation_columns import columns_given, model_columns  # noqa: PLC0415
+    from provisa.compiler.stage2 import exposed_names  # noqa: PLC0415
+    from provisa.compiler.view_expand import parsed_view, readable_view  # noqa: PLC0415
+
+    held = exp.Subquery(this=parsed_view(readable_view(body)))
+    given = columns_given(held, model_columns(gov))
+    exposed = exposed_names(gov, table_id)
+    lacking = {
+        name for stored, name in exposed.items() if given.has_name(stored, any_case=True) is False
+    }
+    return lacking if len(lacking) < len(exposed) else set()
 
 
 def _as_registered(view: str, body: str, gov: "GovernanceContext") -> "str | exp.Expr":

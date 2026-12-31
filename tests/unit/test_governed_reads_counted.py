@@ -255,10 +255,6 @@ _STRUCTS = ("meta", "sec", "e", "z")
 _FIELDS_OF = {"meta": 70, "sec": 1110, "e": 80, "z": 90}
 
 
-#: Views that give an ``id`` alone; every other gives a ``kind`` too.
-_OF_AN_ID = ("SELECT sec.id FROM s.ev e JOIN s.zones sec USING (id)", "SELECT e.id FROM s.ev e")
-
-
 def _named_alike(served: set[str], view: str | None, rule: str | None):
     state = _served(rule)
     state.tables[0] = _table(
@@ -270,8 +266,7 @@ def _named_alike(served: set[str], view: str | None, rule: str | None):
             *(_col(c, "json", "analyst" if c in served else "owner") for c in _STRUCTS),
         ],
     )
-    given = [_col("id")] if view in _OF_AN_ID else [_col("id"), _col("kind", "varchar")]
-    state.tables[2] = _table(_SAID, "said", given)
+    state.tables[2] = _table(_SAID, "said", [_col("id"), _col("kind", "varchar")])
     state.view_sql_map = {} if view is None else {"s.said": view}
     return state
 
