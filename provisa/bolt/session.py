@@ -1364,9 +1364,13 @@ class BoltSession:
         one it did not answer."""
         signed_in = self._sign_in
         adapter = kept.adapter()
-        if adapter is None or signed_in.grants is None:
+        if adapter is None:
+            return False, None
+        if signed_in.grants is None:
+            log.debug("[BOLT] RUN is Python's: its sign-in's databases are to be resolved")
             return False, None
         if signed_in.granted_under != model_epochs.current():
+            log.debug("[BOLT] RUN is Python's: the model moved since its databases were resolved")
             signed_in.grants = None
             return False, None
         # REQ-2219: what it was granted goes with a list or an attribute that moved.
