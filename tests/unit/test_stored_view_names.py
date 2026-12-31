@@ -110,6 +110,7 @@ class _View:
         inner=None,
         computed=None,
         inner_body=None,
+        inner_columns=("id", "p", "q"),
     ):
         self.columns, aliases = _MODELS[model]
         self.definition, self.outputs, self.history = definition, outputs, history
@@ -118,6 +119,7 @@ class _View:
         self.computed = computed  # a column of ``s.dept`` computed from its others
         self.inner = inner  # the aliases the columns of the plain view ``s.plain`` have
         self.inner_body = inner_body  # its definition, where not the columns of ``s.dept``
+        self.inner_columns = inner_columns
 
     def state(self, hidden=(), masked=(), rule=None, inner_hidden=(), inner_masked=()):
         tables = [
@@ -136,7 +138,7 @@ class _View:
                 }
             ]
         if self.inner is not None:
-            tables.append(_table(_INNER, "plain", ("id", "p", "q"), inner_hidden, self.inner))
+            tables.append(_table(_INNER, "plain", self.inner_columns, inner_hidden, self.inner))
         st = _state(["*"])
         st.tables = tables
         st.roles[_READER]["capabilities"] = ["full_results", "ignore_relationships"]
@@ -445,6 +447,8 @@ async def test_a_row_rule_filters_by_its_own_column(engine, monkeypatch, model):
 async def test_a_column_of_a_view_it_reads_is_the_one_the_build_read(
     engine, monkeypatch, aliases, name, definition, history
 ):
+    if "SELECT *" in definition:
+        name = aliases.get(name, name)  # a star gives a view's columns as they are registered
     view = _View(monkeypatch, "moved", definition.format(n=name), history=history, inner=aliases)
     run = engine(view.columns)
     stored = await view.build(run)
@@ -493,6 +497,8 @@ async def test_an_output_with_no_name_of_its_own_is_masked_as_its_column(engine,
 async def test_a_row_rule_on_a_view_it_reads_filters_by_its_own_column(
     engine, monkeypatch, aliases, definition, history, outputs
 ):
+    if "SELECT *" in definition:
+        outputs = tuple(aliases.get(name, name) for name in outputs)
     view = _View(monkeypatch, "moved", definition, history=history, outputs=outputs, inner=aliases)
     run = engine(view.columns)
     rule = "p = 'raw-title'"

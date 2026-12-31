@@ -57,6 +57,9 @@ def engine():
     con.execute(
         "CREATE TABLE __derived__.sales.legacy AS " + _SQL.format(customers="pg.sales.customers")
     )
+    # Where its build keeps them, for a statement that is routed.
+    con.execute("CREATE SCHEMA mv")
+    con.execute("CREATE TABLE mv.mv_legacy AS SELECT * FROM __derived__.sales.legacy")
     yield con
     con.close()
 
@@ -113,8 +116,9 @@ _RIGHTS = {
     "nothing": ({}, _WHOLE, {(1, "Ada"), (2, "Bo"), (3, "Cy")}),
     "a rule on the Class": ({"rules": _CLASS_RULE}, _WHOLE, {(1, "Ada"), (3, "Cy")}),
     "a rule on the view": ({"rules": {LEGACY: "cno < 3"}}, _WHOLE[:2], {(1, "Ada"), (2, "Bo")}),
-    "a rule on a registered name": (
-        {"rules": {LEGACY: "seq_no < 4 AND id > 1"}},
+    # A row rule reads a stored name before a registered one, on a view as on a table.
+    "a rule on both names": (
+        {"rules": {LEGACY: "seq_no < 4 AND id > 2"}},
         _WHOLE[1:2],
         {(2, "Bo")},
     ),
