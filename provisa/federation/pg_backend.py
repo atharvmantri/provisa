@@ -103,7 +103,7 @@ class PgBackend(NativeEngineBackend):
         )
         return (*connection, *lent_connection), (*query, *lent_query)
 
-    keeps_reads = lends_reads = True  # REQ-2404: lent_read
+    keeps_reads = True  # REQ-2404: lent_read
 
     def lends(self, state: Any, statement: BoundStatement, *, streamed: bool = False) -> bool:
         """REQ-2404: whether ``statement`` is read on a connection the engine's read pool lends,
@@ -114,6 +114,8 @@ class PgBackend(NativeEngineBackend):
         """REQ-2404: ``statement`` (one :meth:`lends`) read as a direct PostgreSQL read is, each
         table it reads attached first, as for every read (``_reading``)."""
         return self._reading(state, statement).lent_read(statement)
+
+    lends_reads = True  # REQ-2404: of this pool
 
     def lent_pool(self, state: Any) -> Any:
         """REQ-2404: the pool whose lender lends the compiled adapter the connections of a kept
