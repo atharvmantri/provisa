@@ -194,7 +194,7 @@ body {
 @media (max-width: 116em) {
   .navbar {
     gap: 0.5rem;
-    padding-inline: 1rem;
+    padding-inline-start: 1rem;
   }
   .navbar-links {
     gap: 0;
