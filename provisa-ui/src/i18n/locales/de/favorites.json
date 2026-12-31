@@ -3,7 +3,7 @@
     "add": "Zu Favoriten hinzufügen",
     "added": "{{label}} zu Favoriten hinzugefügt",
     "title": "Favoriten",
-    "empty": "Noch keine Favoriten. Klicken Sie im SQL Explorer, in Cypher oder SPARQL oder an einem Diagramm auf den Stern, um es hier aufzubewahren.",
+    "empty": "Noch keine Favoriten. Klicken Sie im SQL Explorer, in Cypher oder SPARQL oder an einer Sicht, einer Metrik, einem Bericht oder einem Diagramm auf den Stern, um es hier aufzubewahren.",
     "kind": {
       "query": "Abfragen",
       "view": "Views",
