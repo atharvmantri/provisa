@@ -444,12 +444,13 @@ ENGINES_OWN = {
     "clickhouse": CLICKHOUSE_SERVER | CLICKHOUSE_SERVER_TABLES,
 }
 
-#: The settings ``current_setting`` tells of: how a session's values are read and written. Any other
-#: is the server's -- a path, a credential, a limit -- or its login's.
+#: The settings ``current_setting`` tells of: how a session's values are read and written, and the
+#: role it runs as, which ``current_user`` tells. Any other is the server's -- a path, a credential,
+#: a limit -- or its login's.
 SESSION_SETTINGS = frozenset(
     """
     application_name client_encoding datestyle default_transaction_read_only extra_float_digits
-    integer_datetimes intervalstyle lc_monetary search_path server_encoding server_version
+    integer_datetimes intervalstyle lc_monetary role search_path server_encoding server_version
     server_version_num standard_conforming_strings timezone
     """.split()
 )

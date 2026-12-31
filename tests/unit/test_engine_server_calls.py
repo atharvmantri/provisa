@@ -125,9 +125,9 @@ def test_a_setting_of_the_session_is_told(engine):
     assert _said("SELECT current_setting('timezone'::text, true) AS c", engine) == []
 
 
-def test_the_sessions_settings_are_ones_pgwire_answers():
+def test_the_sessions_settings_are_ones_pgwire_answers_and_its_role():
     of_the_server = {"is_superuser", "session_authorization", "in_hot_standby"}
-    assert SESSION_SETTINGS == set(_KNOWN_SETTINGS) - of_the_server
+    assert SESSION_SETTINGS == set(_KNOWN_SETTINGS) - of_the_server | {"role"}
 
 
 def test_a_catalog_statement_calls_provisas_form_of_what_postgresql_ships():
