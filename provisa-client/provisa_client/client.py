@@ -11,12 +11,15 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
 import pyarrow as pa
 import pyarrow.flight as fl
+
+from provisa_client.parquet import SavedParquet, save
 
 
 def flight_location(base_url: str, port: int, flight_tls: bool | None) -> str:
@@ -178,6 +181,8 @@ class ProvisaClient:
         as_of: str | None = None,
     ) -> pa.Table:
         """Execute a GraphQL, SQL, or Cypher query via Arrow Flight. Returns a pyarrow Table.
+        ``variables``: a GraphQL query's variables, or a Cypher query's parameters by name
+        without the ``$``.
         ``as_of``: an ISO 8601 time the query reads bitemporal materialized views as of."""
         reader = self._flight_client().do_get(self._flight_ticket(query, variables, as_of))
         return reader.read_all()
@@ -189,8 +194,23 @@ class ProvisaClient:
         *,
         as_of: str | None = None,
     ):
-        """Execute a GraphQL, SQL, or Cypher query via Arrow Flight. Returns a pandas DataFrame."""
+        """:meth:`flight`, answered as a pandas DataFrame."""
         return self.flight(query, variables, as_of=as_of).to_pandas()
+
+    def flight_parquet(
+        self,
+        query: str,
+        path: str | os.PathLike[str],
+        variables: dict[str, Any] | None = None,
+        *,
+        as_of: str | None = None,
+        replace: bool = False,
+    ) -> SavedParquet:
+        """:meth:`flight`, written to the Parquet file ``path`` as it arrives (REQ-2070): the
+        client holds some of the rows at a time, never all of them. A read that fails leaves no
+        file under that name. A file already there is refused, unless ``replace``."""
+        ticket = self._flight_ticket(query, variables, as_of)
+        return save(lambda: self._flight_client().do_get(ticket), path, replace=replace)
 
     # ── Catalog / discovery ───────────────────────────────────────────────
 
