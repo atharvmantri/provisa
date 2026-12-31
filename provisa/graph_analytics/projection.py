@@ -493,7 +493,7 @@ def _property(found: columnar.Columns, name: str, last: np.ndarray) -> Column:
             np.ascontiguousarray(np.asarray(numbers)[last]),
         )
     values = found.values(name)
-    return column_of([_plain(columnar.plain_value(values[row])) for row in last.tolist()])
+    return column_of([_plain(values[row]) for row in last.tolist()])
 
 
 def _types(found: columnar.Columns) -> tuple[list[str], np.ndarray]:

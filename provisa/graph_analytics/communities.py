@@ -12,9 +12,8 @@
 
 Louvain and Leiden share one step, moving each node to the community of a neighbour that raises
 modularity most, and one graph, the communities of a level joined by the relationships between
-them. networkx has no Leiden, and its Louvain takes no ``maxIterations``. A relationship counts in
-its own direction: on an undirected projection, which holds each both ways, this is the
-modularity Neo4j answers, and on a directed one Leicht and Newman's (networkx's).
+them. A relationship counts in its own direction: on an undirected projection, which holds each
+both ways, this is the modularity Neo4j answers, and on a directed one Leicht and Newman's.
 
 Every node is visited in the projection's order and a tie goes to the community met first, so an
 answer is the same on every worker.

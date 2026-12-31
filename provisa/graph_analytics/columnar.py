@@ -32,7 +32,7 @@ import numpy as np
 import pyarrow as pa
 
 from provisa.executor.result import ArrowResult
-from provisa.gql.assembler import answered_columns, take_overrun, to_serializable
+from provisa.gql.assembler import answered_columns, take_overrun
 from provisa.gql.translator_types import CUT_COLUMN
 from provisa.graph_analytics import node_numbers
 
@@ -220,11 +220,6 @@ async def _numbered(state: Any, column: Any, reading: Reading) -> np.ndarray | l
     identities = [text[len(mark) :] for text in column.distinct]
     numbers = await reading.number(state, identities)
     return np.array([numbers[i] for i in identities], dtype=np.int64)[column.of]
-
-
-def plain_value(value: Any) -> Any:
-    """``value`` of a column as the row path leaves it."""
-    return to_serializable(value, keep_values=True)
 
 
 async def answered(

@@ -194,6 +194,7 @@ def test_an_older_notification_does_not_drop_a_newer_copy():
     sessions = cache.Sessions.__new__(cache.Sessions)
     import threading
 
+    sessions._engine = None
     sessions._lock = threading.Lock()
     sessions._held = {}
     sessions.empty = http_graphql.Sessions()
@@ -244,6 +245,7 @@ def test_a_none_notification_always_drops_the_copy():
     sessions = cache.Sessions.__new__(cache.Sessions)
     import threading
 
+    sessions._engine = None
     sessions._lock = threading.Lock()
     sessions._held = {}
     sessions.empty = http_graphql.Sessions()

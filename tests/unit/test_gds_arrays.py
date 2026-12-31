@@ -60,6 +60,18 @@ def _mixed(undirected: bool) -> nx.MultiDiGraph:
 # --- the arrays ----------------------------------------------------------------------------------
 
 
+def _same(said, expected) -> bool:
+    """Whether two answers are one, each score to 12 digits: the processors Provisa runs on do not
+    round the last ones alike."""
+    if isinstance(expected, dict):
+        return said.keys() == expected.keys() and all(_same(said[k], expected[k]) for k in said)
+    if isinstance(expected, list):
+        return len(said) == len(expected) and all(map(_same, said, expected))
+    if isinstance(expected, float) and isinstance(said, float):
+        return said == pytest.approx(expected, rel=1e-12, abs=1e-12)
+    return type(said) is type(expected) and said == expected
+
+
 @pytest.mark.parametrize("undirected", [False, True])
 def test_every_algorithm_answers_as_it_did_over_a_networkx_graph(undirected):
     way = "UNDIRECTED" if undirected else "NATURAL"
@@ -85,7 +97,7 @@ def test_every_algorithm_answers_as_it_did_over_a_networkx_graph(undirected):
     ]
     said = json.loads(json.dumps(said))
     assert said.keys() == expected.keys()
-    assert {k: said[k] for k in said if said[k] != expected[k]} == {}
+    assert [case for case in said if not _same(said[case], expected[case])] == []
 
 
 def test_parallel_self_isolated_and_weighted_relationships_are_held():
