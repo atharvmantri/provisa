@@ -382,7 +382,8 @@ def test_an_index_built_on_one_table_s_copy_ends_the_kept_reads_of_that_table_al
         with _connect(server) as sock:
             body = json.dumps({"table": "people"}).encode()
             changed = _send(sock, "PUT", "/test/index", body, {})
-        assert (changed.status, json.loads(changed.body)) == (200, 1)
+        # Those of its key and of the column its relationship joins by were built.
+        assert (changed.status, json.loads(changed.body)) == (200, 2)
         assert _whole(client, _MANY, {}) == pythons[_MANY]
         assert _keep(server, True) == 1, _state(server)["why"]
         assert _whole(client, people, {}) == pythons[people]
