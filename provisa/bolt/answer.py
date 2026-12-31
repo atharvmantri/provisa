@@ -294,8 +294,9 @@ def _reads_batches(plan: Any, state: Any) -> bool:
     result, and so the engine's where it lends its connection (``runtime.lends``); any other batch of
     the engine's is its driver's rows.
     Only where that terminal does all the buffered one does for the same plan: a landing, the
-    response cache, a tier's ceiling, a role's own time limit, a replica to wait for and an engine
-    to wake are the buffered terminal's (``_execute_plan``)."""
+    response cache, a tier's ceiling, a role's own time limit, rows to fetch by key and an engine to
+    wake are the buffered terminal's (``_execute_plan``). A replica to wait for is waited for here
+    as it does (:func:`_from_cursor`)."""
     from provisa.core import request_deadline
     from provisa.core.json_refusal import NON_FINITE
     from provisa.executor.drivers.postgresql import PostgreSQLDriver
@@ -314,7 +315,7 @@ def _reads_batches(plan: Any, state: Any) -> bool:
     # A list held to the row limit may have been cut: the buffered terminal looks and says so.
     if plan.writes_tables or plan.audit is None or plan.list_limit is not None:
         return False
-    if not plan.reads_its_source and answers.asks_residency(plan):
+    if not plan.reads_its_source and (answers.row_level or plan.pk_bounds):
         return False
     # The deadline a role's own time limit sets is the buffered terminal's, when it is the
     # tighter one, and so is that of a statement of no request.
@@ -347,9 +348,15 @@ async def _from_cursor(
     from provisa.audit.pipeline import failed_status
     from provisa.executor.plan_stats import record_plan_execution
     from provisa.otel_compat import annotate_request
-    from provisa.pgwire._pipeline import finalize_audit, open_plan_rows
+    from provisa.federation.model_answers import answers_in_force
+    from provisa.pgwire._pipeline import finalize_audit, have_resident, open_plan_rows
     from provisa.transpiler.router import Route
 
+    answers = answers_in_force(state)
+    if not plan.reads_its_source and (answers is None or answers.asks_residency(plan)):
+        # Outside the statement, as at the buffered terminal: a wait that fails is no read of it.
+        await have_resident(plan, state)
+        plan.resident = True
     started = time.perf_counter()
     direct = plan.route == Route.DIRECT
     batches: list[Any] = []

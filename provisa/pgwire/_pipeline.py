@@ -338,6 +338,8 @@ class _Plan:
     # (``audit_pulled``), and the transport completes it when the result ends.
     rows_pulled: bool = False
     audit_pulled: "PulledAudit | None" = field(default=None, repr=False)
+    # REQ-1661: what it reads was made resident (:func:`have_resident`) before its rows are opened.
+    resident: bool = False
     # REQ-203: the approval hook answered this statement from what it remembered, not by asking
     # its service: the audit row says so. Carried here, not in the context, since a surface may
     # write the row on another run of its connection loop than the one that planned it.
@@ -7026,7 +7028,7 @@ async def _execute_plan_with_secrets(plan: _Plan, state: Any) -> QueryResult:
     return await _execute_plan_in_org(plan, state)
 
 
-async def _have_resident(plan: _Plan, state: Any) -> None:
+async def have_resident(plan: _Plan, state: Any) -> None:
     """Every row ``plan`` reads from a replica or a row cache, landed before it runs."""
     # REQ-1661: a MATERIALIZED source this plan reads that has never landed, or has gone stale, is
     # landed before the read -- here, the one seam every surface reaches, so no transport can
@@ -7135,7 +7137,7 @@ async def _execute_plan_in_org(plan: _Plan, state: Any) -> QueryResult:  # REQ-0
     if plan.reads_its_source:
         await _hold_to_home_region(plan, state, answered=_answers is not None)
     elif _answers is None or _answers.asks_residency(plan):
-        await _have_resident(plan, state)
+        await have_resident(plan, state)
     # REQ-1897: the one response cache, at the chokepoint every surface that reaches it shares: a
     # hit is served without touching the engine -- with the same audit row and tier/egress
     # accounting a live execution would have written, not a silent skip.
@@ -8108,7 +8110,8 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
     try:
         if wakes_engine(state):
             await ensure_engine_awake(state)  # REQ-1448
-        await prepare_engine_residency(state, plan)  # REQ-1661/REQ-1865
+        if not plan.resident:
+            await prepare_engine_residency(state, plan)  # REQ-1661/REQ-1865
         statement = engine_statement(plan, engine)
         # An engine that lends takes no session properties (native_backend.execute_sync).
         if plan.tier_caps is None and engine.lends(statement):

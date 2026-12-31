@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -49,6 +50,10 @@ from tests.unit.test_http_graphql_adapter import (
 
 _MANY = "MATCH (m:Many) RETURN m.id AS id, m.label AS label ORDER BY id"
 _ONE = "MATCH (m:Many {id: $id}) RETURN m.id AS id, m.label AS label"
+#: A bookmark is its transaction's own.
+_BOOKMARK = re.compile(rb"provisa:[0-9a-f]{32}")
+#: Not read from a cursor by Python's path, which looks at each value of its JSON first (REQ-1965).
+_PYTHONS = [q for q in _PACKED if "AS m ORDER BY p.id" in q]
 _VERSIONS = pytest.mark.parametrize("version", [(5, 4), (4, 4)], ids=["bolt5", "bolt4"])
 
 
@@ -130,10 +135,14 @@ def _whole(client: Client, query: str, given: dict[str, Any], *, ordered: bool =
     if ran[1] != msg.SUCCESS:
         assert client.said(msg.RESET)[-1][1] == msg.SUCCESS
         return ran
-    *records, end = client.said(msg.PULL, {"n": -1})
+    *records, end = _said(client, msg.PULL, {"n": -1})
     if end[1] != msg.SUCCESS:
         assert client.said(msg.RESET)[-1][1] == msg.SUCCESS
     return ran, records if ordered else sorted(records), end
+
+
+def _said(client: Client, tag: int, *fields: Any) -> list[bytes]:
+    return [_BOOKMARK.sub(b"provisa:", m) for m in client.said(tag, *fields)]
 
 
 def _made_kept(boot: WorkerBoot, client: Client, query: str, **given: Any) -> None:
@@ -178,7 +187,7 @@ def test_a_kept_read_of_each_kind_of_value_is_the_one_python_gives(server, role,
             served = _keep(server, False)
             if kept != [python] * 3:
                 wrong.append((query, "differs", python, kept))
-            if served < 2:
+            if served < 2 and query not in _PYTHONS:
                 wrong.append((query, served, _state(server)["why"]))
     assert not wrong, "\n\n".join(str(w)[:1500] for w in wrong)
 
@@ -206,10 +215,10 @@ def test_a_client_pulls_as_many_records_as_it_asks_for(server, pull):
         _made_kept(server, client, _MANY)
         for keep in (False, True):
             _keep(server, keep)
-            said = client.said(msg.RUN, _MANY, {}, {})
+            said = _said(client, msg.RUN, _MANY, {}, {})
             more = True
             while more:
-                part = client.said(msg.PULL, {"n": pull})
+                part = _said(client, msg.PULL, {"n": pull})
                 more = unpack(part[-1][2:]).get("has_more", False)
                 said += part
             answers.append(said)
@@ -223,11 +232,11 @@ def test_records_are_passed_over_as_python_passes_them(server):
         _made_kept(server, client, _MANY)
         for keep in (False, True):
             _keep(server, keep)
-            said = client.said(msg.RUN, _MANY, {}, {})
-            said += client.said(msg.PULL, {"n": 3})
-            said += client.said(msg.DISCARD, {"n": 1500})
-            said += client.said(msg.PULL, {"n": 2})
-            said += client.said(msg.DISCARD, {"n": -1})
+            said = _said(client, msg.RUN, _MANY, {}, {})
+            said += _said(client, msg.PULL, {"n": 3})
+            said += _said(client, msg.DISCARD, {"n": 1500})
+            said += _said(client, msg.PULL, {"n": 2})
+            said += _said(client, msg.DISCARD, {"n": -1})
             answers.append(said)
         assert _keep(server, False) == 1
     assert answers[0] == answers[1]
@@ -241,18 +250,18 @@ def test_several_results_of_a_transaction_are_pulled_by_their_qids(server):
         _made_kept(server, client, _ONE, id=4)
         for keep in (False, True):
             _keep(server, keep)
-            said = client.said(msg.BEGIN, {})
-            said += client.said(msg.RUN, _MANY, {}, {})
-            said += client.said(msg.PULL, {"n": 5})
-            said += client.said(msg.RUN, _ONE, {"id": 9}, {})
-            said += client.said(msg.RUN, _MANY, {}, {})
-            said += client.said(msg.PULL, {"n": 2, "qid": 0})
-            said += client.said(msg.PULL, {"n": -1, "qid": 1})
-            said += client.said(msg.PULL, {"n": -1, "qid": 0})
-            said += client.said(msg.PULL, {"n": 1100, "qid": 2})
-            said += client.said(msg.PULL, {"n": -1, "qid": 2})
-            said += client.said(msg.COMMIT)
-            answers.append([m for m in said if b"bookmark" not in m])
+            said = _said(client, msg.BEGIN, {})
+            said += _said(client, msg.RUN, _MANY, {}, {})
+            said += _said(client, msg.PULL, {"n": 5})
+            said += _said(client, msg.RUN, _ONE, {"id": 9}, {})
+            said += _said(client, msg.RUN, _MANY, {}, {})
+            said += _said(client, msg.PULL, {"n": 2, "qid": 0})
+            said += _said(client, msg.PULL, {"n": -1, "qid": 1})
+            said += _said(client, msg.PULL, {"n": -1, "qid": 0})
+            said += _said(client, msg.PULL, {"n": 1100, "qid": 2})
+            said += _said(client, msg.PULL, {"n": -1, "qid": 2})
+            said += _said(client, msg.COMMIT)
+            answers.append(said)
         assert _keep(server, False) == 3
     assert answers[0] == answers[1]
 
@@ -491,7 +500,7 @@ def secured(postgres):
         postgres,
         "source",
         "provisa_bolt_kept_secured",
-        auth=_AUTH,
+        auth={**_AUTH, "default_role": "analyst"},
     ) as boot:
         yield boot
 

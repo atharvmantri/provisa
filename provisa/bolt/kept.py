@@ -315,8 +315,6 @@ def _check_plan(plan: Any, rows: Any, translation: CypherTranslation, state: Any
     check_kept_plan(read, rows.libpq_columns, state)
     if rows.libpq_columns is None:
         raise kept_reads.Pythons("the encoder does not read one of its columns from libpq")
-    if plan.audit_again is None:
-        raise kept_reads.Pythons("its plan answers no other request")
     if plan.list_limit is not None or any(n.lower() == CUT_COLUMN for n in rows.column_names):
         raise kept_reads.Pythons("a list of its rows may be cut")
     if virtual.MARK in translation.text:

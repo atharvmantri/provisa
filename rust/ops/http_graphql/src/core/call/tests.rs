@@ -505,6 +505,14 @@ fn an_answer_its_client_was_told_of_records_a_failure_before_any_row() {
     assert_eq!(request.records(), [("whole", 500, Some(0))]);
 }
 
+#[test]
+fn an_answer_whose_deadline_passed_in_its_clients_hands_is_recorded_as_a_failure() {
+    let (request, heard) = source([Next::Rows(vec![1, 2]), Next::Rows(vec![3, 4]), Next::Hangs]);
+    began(&request).take(1).ok().unwrap().rest.unwrap().expired();
+    assert_eq!(request.records(), [("whole", 500, Some(1))]);
+    assert_eq!(said(&heard), ["ended", "let go"]);
+}
+
 /// The thread that waits for it is told, and the loop serves the next.
 #[test]
 fn a_read_that_breaks_ends_alone() {
