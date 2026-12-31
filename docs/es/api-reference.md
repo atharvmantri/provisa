@@ -241,7 +241,6 @@ Las consultas Cypher también pueden enviarse al endpoint exclusivo de Cypher `P
 ```json
 {
   "query": "{ orders { id } }",
-  "params": {},
   "variables": {},
   "role": "org_admin"
 }

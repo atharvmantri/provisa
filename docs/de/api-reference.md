@@ -241,7 +241,6 @@ Cypher-Abfragen können auch an den reinen Cypher-Endpunkt `POST /data/cypher` g
 ```json
 {
   "query": "{ orders { id } }",
-  "params": {},
   "variables": {},
   "role": "org_admin"
 }

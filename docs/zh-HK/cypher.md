@@ -205,7 +205,7 @@ Cypher 透過 `/data/cypher` 端點支援三種寫入模式，由 `provisa/cyphe
 
 Cypher 經由兩種傳輸方式抵達相同的受治理管線：
 
-- **HTTP**——`POST /data/cypher`，帶一個 JSON 本文（`{"query": "...", "params": {...}}`）。回傳具型別的資料列，或於寫入時回傳 `affected_rows`。`RETURN` 子句中的圖形變數序列化為 JSON：節點帶有 `id`、`label`、`tableLabel` 及 `properties`；邊帶有 `identity`、`start`、`end`、`type`、`properties`、`startNode` 及 `endNode`；路徑帶有 `nodes`、`edges` 及 `length`/`hops`。 已註冊的命令亦可於此處經 `CALL fn(args) YIELD col1, col2` 呼叫，位置式引數依序對應至該命令所宣告的引數名稱。
+- **HTTP**——`POST /data/cypher`，帶一個 JSON 本文（`{"query": "...", "variables": {...}}`）。回傳具型別的資料列，或於寫入時回傳 `affected_rows`。`RETURN` 子句中的圖形變數序列化為 JSON：節點帶有 `id`、`label`、`tableLabel` 及 `properties`；邊帶有 `identity`、`start`、`end`、`type`、`properties`、`startNode` 及 `endNode`；路徑帶有 `nodes`、`edges` 及 `length`/`hops`。 已註冊的命令亦可於此處經 `CALL fn(args) YIELD col1, col2` 呼叫，位置式引數依序對應至該命令所宣告的引數名稱。
 - **Bolt**——一個相容於 Neo4j 的二進位協定伺服器（PackStream 編解碼器、分塊 framing），讓 Neo4j Browser、Bloom 及 Bolt 驅動程式可於聯邦圖形上執行 Cypher。 當 `PROVISA_BOLT_PORT` 設為非零值時啟動，預設為停用；TLS 請設定 `PROVISA_BOLT_CERT` / `PROVISA_BOLT_KEY`。 Bolt 驗證將主體對應至使用者，將資料庫對應至角色：`SHOW DATABASES` 會為每個（檢視 × 角色）配對列出一筆項目，命名為 `provisa_<role>`（業務領域）或 `provisa_ops_<role>`（含系統/中繼/ops 領域）；`:use` 選取使用中的角色及檢視。 關係經由一個 `rel_ids` 資料表取得持久性整數 ID，其設計仿照 `node_ids`。 已註冊的命令可以 `CALL command(args)` 呼叫，位置式引數依序對應至已宣告的引數名稱；`CALL dbms.*` / `CALL db.*` 程序具優先權。
 
 ### 圖形分析 {: #graph-analytics }

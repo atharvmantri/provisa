@@ -241,7 +241,6 @@ X-Provisa-Redirect-Threshold: 1000
 ```json
 {
   "query": "{ orders { id } }",
-  "params": {},
   "variables": {},
   "role": "org_admin"
 }
