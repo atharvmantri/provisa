@@ -1,0 +1,498 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: cce31918-8da4-4075-8f01-b1d3a7ffa2ca
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A walk of a variable number of relationships answers every path of the graph, once, for a role
+that sees all of it, one that sees part of its rows, and one that reads its keys masked (REQ-345,
+REQ-348, REQ-603). A masked key joins a walk as it joins one hop, by its real value, and is shown
+masked. Statements go through the compiled pipeline's own stage and run on PostgreSQL and DuckDB;
+what they answer is held to a search of the same rows."""
+
+# Requirements: REQ-345, REQ-348, REQ-603, REQ-039
+
+from __future__ import annotations
+
+import json
+import time
+from collections import Counter
+from collections.abc import Iterator
+from typing import Any, NamedTuple
+
+import pytest
+
+from provisa.compiler.context import build_context
+from provisa.compiler.introspect import ColumnMetadata
+from provisa.compiler.rls import RLSContext, as_rule
+from provisa.compiler.schema_gen import SchemaInput
+from provisa.compiler.sql_selection import MOST_TAKEN
+from provisa.compiler.sql_validator import GovernanceRefused
+from tests.governed_pg import governed_database
+from tests.unit.test_cypher_relationship_compared_directly import (
+    _constant,
+    _in_one_database,
+    _on_duckdb,
+    _translated_in,
+    governed_in,  # noqa: F401  # a fixture
+)
+
+PEOPLE, PETS, CARS = 1, 2, 3
+_COLUMNS = {
+    PEOPLE: ("people", ["id", "name", "pet_id", "car_id", "boss_id"]),
+    PETS: ("pets", ["id", "name"]),
+    CARS: ("cars", ["id", "name"]),
+}
+#: Bo is his own boss.
+_ROWS = {
+    PEOPLE: [(1, "Ann", 1, 1, 2), (2, "Bo", 2, 1, 2), (3, "Cy", 1, 2, 1)],
+    PETS: [(1, "Rex"), (2, "Mia")],
+    CARS: [(1, "Vw"), (2, "Kia")],
+}
+_HELD = {
+    f"public.{name}": [dict(zip(columns, row)) for row in _ROWS[table]]
+    for table, (name, columns) in _COLUMNS.items()
+}
+_ROW_RULES = {PEOPLE: "name <> 'Cy'", PETS: "name <> 'Mia'"}
+_KEYS_MASKED = {
+    (table, "admin"): {
+        column: (_constant(None if column == "id" else 0), "integer")
+        for column in columns
+        if column != "name"
+    }
+    for table, (_, columns) in _COLUMNS.items()
+}
+_ROLES = ["full", "part of the rows", "keys masked"]
+
+
+class Model(NamedTuple):
+    #: The foreign keys of people: (its type, its column, the table it names).
+    links: tuple[tuple[str, str, int], ...]
+    #: Tables with no primary key registered.
+    keyless: frozenset[int] = frozenset()
+
+
+_APART = Model((("OWNS", "pet_id", PETS), ("DRIVES", "car_id", CARS), ("BOSS", "boss_id", PEOPLE)))
+#: One relationship type from people to pets and to cars, whose keys are the same numbers.
+_ONE_NAME = Model((("HAS", "pet_id", PETS), ("HAS", "car_id", CARS)))
+_NO_CYCLE = Model((("OWNS", "pet_id", PETS), ("DRIVES", "car_id", CARS)))
+
+
+@pytest.fixture(scope="module")
+def pg(embedded_postgres):
+    return governed_database(embedded_postgres, "test_walks_for_each_role")
+
+
+@pytest.fixture(autouse=True)
+def _org(bind_org):
+    bind_org("org-a")
+
+
+def _tables(model: Model, columns: dict[int, tuple[str, list[str]]]) -> list[dict]:
+    return [
+        {
+            "id": table,
+            "source_id": "pg",
+            "domain_id": "shop",
+            "schema_name": "public",
+            "table_name": name,
+            "columns": [
+                {
+                    "column_name": c,
+                    "visible_to": ["admin"],
+                    "is_primary_key": c == "id" and table not in model.keyless,
+                }
+                for c in held
+            ],
+            "write_ops": [],
+            "write_returns_rows": False,
+            "write_refused_forms": [],
+        }
+        for table, (name, held) in columns.items()
+    ]
+
+
+@pytest.fixture
+def governed(governed_in):  # noqa: F811  # the fixture imported
+    """The statement of ``query`` over ``model``, governed for ``role``."""
+
+    async def _govern(query: str, model: Model, role: str, columns=None):
+        columns = columns or _COLUMNS
+        tables = _tables(model, columns)
+        context = build_context(
+            SchemaInput(
+                tables=tables,
+                relationships=[
+                    {
+                        "id": n,
+                        "source_table_id": PEOPLE,
+                        "target_table_id": target,
+                        "source_column": column,
+                        "target_column": "id",
+                        "cardinality": "many-to-one",
+                        "alias": kind,
+                        "graphql_alias": f"link{n}",
+                    }
+                    for n, (kind, column, target) in enumerate(model.links, 1)
+                ],
+                column_types={
+                    table: [
+                        ColumnMetadata(
+                            column_name=c,
+                            data_type="varchar" if c == "name" else "integer",
+                            is_nullable=True,
+                        )
+                        for c in held
+                    ]
+                    for table, (_, held) in columns.items()
+                },
+                naming_rules=[],
+                role={"id": "admin", "capabilities": ["query_development"], "domain_access": ["*"]},
+                domains=[{"id": "shop", "description": "Shop"}],
+            )
+        )
+        rules = _ROW_RULES if role == "part of the rows" else {}
+        return await governed_in(
+            _translated_in(context, tables, query),
+            context,
+            tables,
+            rls=RLSContext(rules={table: as_rule(rule) for table, rule in rules.items()}),
+            masks=_KEYS_MASKED if role == "keys masked" else {},
+            views=None,
+        )
+
+    return _govern
+
+
+def _shown(value: Any) -> Any:
+    """``value`` with each relationship as its type and each node as its name."""
+    if isinstance(value, str) and value[:1] in ("[", "{"):
+        value = json.loads(value)
+    if isinstance(value, (list, tuple)):
+        return [_shown(item) for item in value]
+    if isinstance(value, dict):
+        return value["type"] if "startNode" in value else value["properties"]["name"]
+    return value
+
+
+def _answers(pg, ran) -> tuple[Counter, Counter]:
+    """What the statement answers on PostgreSQL and on DuckDB, without the column that says
+    whether a walk went on past what was searched, which says it did not."""
+    names = [item.alias_or_name for item in ran.governed_tree.selects]
+    statement = _in_one_database(ran)
+    found = []
+    for rows in (pg.answer(statement, _HELD), _on_duckdb(statement, _HELD)):
+        kept: Counter = Counter()
+        for row in rows:
+            assert not any(v for n, v in zip(names, row) if n == "__cut")
+            kept[repr([_shown(v) for n, v in zip(names, row) if n != "__cut"])] += 1
+        found.append(kept)
+    return found[0], found[1]
+
+
+#: A node, and a relationship: the table and key of a node, and the type, column, and two nodes.
+_Node = tuple[int, int]
+_Edge = tuple[str, str, _Node, _Node]
+
+
+def _names(role: str) -> dict[_Node, str]:
+    out = {(t, row[0]): row[1] for t, rows in _ROWS.items() for row in rows}
+    hidden = ("Cy", "Mia") if role == "part of the rows" else ()
+    return {node: name for node, name in out.items() if name not in hidden}
+
+
+def _trails(
+    model: Model, role: str, start: int, end: int | None, least: int, most: int, either_way: bool
+) -> Iterator[tuple[list[str], list[str]]]:
+    """Each path from a node of ``start`` to one of ``end`` that takes no relationship twice, as
+    the names of its nodes and the types of its relationships."""
+    names = _names(role)
+    edges: list[_Edge] = []
+    for row in _HELD["public.people"]:
+        for kind, column, table in model.links:
+            ends = ((PEOPLE, row["id"]), (table, row[column]))
+            if all(node in names for node in ends):
+                edges.append((kind, column, *ends))
+
+    def onward(at: _Node, nodes: list[_Node], taken: list[_Edge]):
+        if len(taken) >= least and end in (None, at[0]):
+            yield [names[n] for n in nodes], [edge[0] for edge in taken]
+        for edge in edges if len(taken) < most else ():
+            _, _, source, target = edge
+            if edge in taken:
+                continue
+            if source == at:
+                yield from onward(target, [*nodes, target], [*taken, edge])
+            elif either_way and target == at:
+                yield from onward(source, [*nodes, source], [*taken, edge])
+
+    for node in names:
+        if node[0] == start:
+            yield from onward(node, [node], [])
+
+
+_BOTH = "RETURN z.name AS z, g.name AS g"
+_READ = f"{_BOTH}, size(r) AS n, r"
+
+
+async def _holds(governed, pg, query: str, model: Model, role: str, expected: list[list]) -> None:
+    ran = await governed(query, model, role)
+    rows = Counter(repr(row) for row in expected)
+    on_postgres, on_duckdb = _answers(pg, ran)
+    assert on_postgres == rows
+    assert on_duckdb == rows
+
+
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize("hops", [(1, 2), (2, 3)])
+async def test_the_relationships_of_a_walk_between_two_labels_are_those_it_took(
+    governed, pg, role, hops
+):
+    least, most = hops
+    trails = list(_trails(_APART, role, PEOPLE, PETS, least, most, True))
+    assert trails
+    walk = f"MATCH (z:People)-[r*{least}..{most}]-(g:Pets)"
+    await _holds(
+        governed,
+        pg,
+        f"{walk} {_READ}",
+        _APART,
+        role,
+        [[nodes[0], nodes[-1], len(taken), taken] for nodes, taken in trails],
+    )
+    await _holds(
+        governed,
+        pg,
+        f"{walk} WHERE size(r) = {most} RETURN z.name AS z, [x IN r | type(x)] AS t",
+        _APART,
+        role,
+        [[nodes[0], taken] for nodes, taken in trails if len(taken) == most],
+    )
+
+
+@pytest.mark.parametrize("role", _ROLES)
+async def test_the_relationships_of_a_walk_over_one_type_are_those_it_took(governed, pg, role):
+    model = Model((("BOSS", "boss_id", PEOPLE),))
+    await _holds(
+        governed,
+        pg,
+        f"MATCH (z:People)-[r:BOSS*1..3]->(g:People) {_READ}",
+        model,
+        role,
+        [
+            [nodes[0], nodes[-1], len(taken), taken]
+            for nodes, taken in _trails(model, role, PEOPLE, PEOPLE, 1, 3, False)
+        ],
+    )
+
+
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize("start", ["Pets", "Cars"])
+async def test_two_relationships_of_one_name_are_two(governed, pg, role, start):
+    """Rex, pet 1, and the Vw, car 1, are each Ann's by HAS: one is not the other's way back."""
+    here, there = (PETS, CARS) if start == "Pets" else (CARS, PETS)
+    end = "Cars" if start == "Pets" else "Pets"
+    trails = list(_trails(_ONE_NAME, role, here, there, 1, 2, True))
+    assert ["Rex", "Ann", "Vw"] in [
+        nodes if start == "Pets" else nodes[::-1] for nodes, _ in trails
+    ]
+    for asked, columns in ((_BOTH, 2), ("RETURN [n IN nodes(p) | n.name] AS n", 1)):
+        await _holds(
+            governed,
+            pg,
+            f"MATCH p = (z:{start})-[:HAS*1..2]-(g:{end}) {asked}",
+            _ONE_NAME,
+            role,
+            [[nodes[0], nodes[-1]] if columns == 2 else [nodes] for nodes, _ in trails],
+        )
+
+
+_WALKS: dict[str, tuple[int, int | None, int, int, bool]] = {
+    "(z:People)-[*1..2]-(g:Pets)": (PEOPLE, PETS, 1, 2, True),
+    "(z:People)-[*1..2]->(g:Pets)": (PEOPLE, PETS, 1, 2, False),
+    "(z:People)-[:OWNS*1..2]-(g:Pets)": (PEOPLE, PETS, 1, 1, False),
+    "(z:Pets)-[*2..2]-(g:Pets)": (PETS, PETS, 2, 2, True),
+    "(z:People)-[*0..2]-(g:People)": (PEOPLE, PEOPLE, 0, 2, True),
+    "(z:People)-[*1..2]->(g)": (PEOPLE, None, 1, 2, False),
+    "(z:Pets)-[*1..2]-(g)": (PETS, None, 1, 2, True),
+}
+
+
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize("walk", _WALKS)
+async def test_a_walk_joins_on_the_key_the_role_reads_masked(governed, pg, role, walk):
+    """And shows it masked, wherever the statement reads it."""
+    trails = list(_trails(_APART, role, *_WALKS[walk]))
+    assert trails
+    ends = [[nodes[0], nodes[-1]] for nodes, _ in trails]
+    await _holds(governed, pg, f"MATCH {walk} {_BOTH}", _APART, role, ends)
+    if role == "keys masked":
+        await _holds(
+            governed,
+            pg,
+            f"MATCH {walk} {_BOTH}, z.id AS i, g.id AS j",
+            _APART,
+            role,
+            [[*end, None, None] for end in ends],
+        )
+
+
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize("arrow", ["-", "->"])
+async def test_a_walk_with_no_bound_over_one_type_joins_on_the_masked_key(
+    governed, pg, role, arrow
+):
+    model = Model((("BOSS", "boss_id", PEOPLE),))
+    await _holds(
+        governed,
+        pg,
+        f"MATCH (z:People)-[:BOSS*]{arrow}(g:People) {_BOTH}",
+        model,
+        role,
+        [
+            [nodes[0], nodes[-1]]
+            for nodes, _ in _trails(model, role, PEOPLE, PEOPLE, 1, 9, arrow == "-")
+        ],
+    )
+
+
+_CARRIED = ["__s0", "__k0", "__trail", "__on_id", "__on_pet_id"]
+
+
+@pytest.mark.parametrize("keyless", [frozenset(), frozenset({PETS})])
+@pytest.mark.parametrize("walk", ["(z:People)-[*1..2]->(g)", "(z:People)-[*1..2]-(g:Pets)"])
+@pytest.mark.parametrize("column", _CARRIED)
+async def test_no_statement_reads_the_key_a_walk_is_joined_by(governed, pg, column, walk, keyless):
+    """The columns that carry it are the compiler's: a node has no property of their name."""
+    model = _APART._replace(keyless=keyless)
+    try:
+        ran = await governed(f"MATCH {walk} RETURN g.`{column}` AS k", model, "keys masked")
+    except (GovernanceRefused, ValueError):
+        return
+    for rows in (pg.answer(_in_one_database(ran), _HELD), _on_duckdb(_in_one_database(ran), _HELD)):
+        assert {row[0] for row in rows} <= {None}
+
+
+@pytest.mark.parametrize("role", _ROLES)
+async def test_the_walk_from_a_keyless_start_that_has_no_route_answers_nothing(governed, pg, role):
+    """Pets registers no key, so the walk starts from its other end, where BOSS leads to people
+    alone."""
+    model = _APART._replace(keyless=frozenset({PETS}))
+    for bounds in ("0..3", "1..3"):
+        walk = f"(g:Pets)-[:DRIVES|BOSS*{bounds}]-(z:Cars)"
+        await _holds(governed, pg, f"MATCH {walk} {_BOTH}", model, role, [])
+
+
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize("most", [1, 2, 3])
+async def test_a_walk_from_a_keyless_start_takes_its_last_hop(governed, pg, role, most):
+    """The relationships within reach of its start are not those within reach of the end it is
+    walked from."""
+    model = _APART._replace(keyless=frozenset({PEOPLE}))
+    model = model._replace(links=model.links[:2])
+    await _holds(
+        governed,
+        pg,
+        f"MATCH (z:People)-[*1..{most}]-(g:Pets) {_BOTH}",
+        model,
+        role,
+        [[nodes[0], nodes[-1]] for nodes, _ in _trails(model, role, PEOPLE, PETS, 1, most, True)],
+    )
+
+
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize(
+    "walk", ["[*1..2]-(g:Pets)", "[:BOSS*1..2]-(g:People)", "[:BOSS*]-(g:People)"]
+)
+async def test_a_relationship_of_a_node_to_itself_is_taken_once(governed, pg, role, walk):
+    """Bo is his own boss: that relationship, taken either way, is one."""
+    model = _APART if "Pets" in walk else Model((("BOSS", "boss_id", PEOPLE),))
+    most = 2 if ".." in walk else 9
+    end = PETS if "Pets" in walk else PEOPLE
+    trails = list(_trails(model, role, PEOPLE, end, 1, most, True))
+    await _holds(
+        governed,
+        pg,
+        f"MATCH (z:People)-{walk} {_BOTH}",
+        model,
+        role,
+        [[nodes[0], nodes[-1]] for nodes, _ in trails],
+    )
+
+
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize(
+    ("model", "walk"),
+    [
+        (_NO_CYCLE, "(z:Pets)-[*]-(g:Cars)"),
+        (_ONE_NAME, "(z:Pets)-[*]-(g:Cars)"),
+        (_NO_CYCLE, "(z:People)-[*]->(g)"),
+        (_APART, "(z:People)-[*]-(g:Pets)"),
+        (_APART, "(z:People)-[*2..]->(g:Pets)"),
+    ],
+)
+async def test_a_walk_with_no_bound_answers_every_path_its_rows_hold(
+    governed, pg, role, model, walk
+):
+    start, end = (PETS, CARS) if "z:Pets" in walk else (PEOPLE, PETS if "g:Pets" in walk else None)
+    least = 2 if "2.." in walk else 1
+    trails = list(_trails(model, role, start, end, least, 99, "->" not in walk))
+    assert trails
+    await _holds(
+        governed,
+        pg,
+        f"MATCH {walk} {_BOTH}",
+        model,
+        role,
+        [[nodes[0], nodes[-1]] for nodes, _ in trails],
+    )
+
+
+async def test_a_walk_with_no_bound_that_goes_on_past_what_is_written_says_so(governed, pg):
+    """A chain of bosses longer than the hops written out: never an answer that leaves some out."""
+    chain = [(n, f"p{n}", 1, 1, n + 1) for n in range(1, 40)]
+    held = {**_HELD, "public.people": [dict(zip(_COLUMNS[PEOPLE][1], row)) for row in chain]}
+    ran = await governed(f"MATCH (z:People)-[*]->(g:Pets) {_BOTH}", _APART, "full")
+    names = [item.alias_or_name for item in ran.governed_tree.selects]
+    statement = _in_one_database(ran)
+    for rows in (pg.answer(statement, held), _on_duckdb(statement, held)):
+        assert any(dict(zip(names, row))["__cut"] for row in rows)
+
+
+@pytest.mark.parametrize("role", _ROLES)
+async def test_the_relationships_of_an_optional_walk_that_has_no_route_are_null(governed, pg, role):
+    people = [name for (t, _), name in _names(role).items() if t == PEOPLE]
+    await _holds(
+        governed,
+        pg,
+        "MATCH (z:People) OPTIONAL MATCH (z)-[r:OWNS*2..2]->(g:People) "
+        "RETURN z.name AS z, r IS NULL AS n, size(r) AS s",
+        _APART,
+        role,
+        [[name, True, None] for name in people],
+    )
+
+
+async def test_a_walk_over_more_relationships_than_are_written_out_is_refused_soon(governed):
+    """What refuses it is judged on a few of its hops: 300 of them ran past Python's recursion
+    limit, and 201 took the guard many times what the most that are written out do."""
+    links = 300
+    columns = {**_COLUMNS, PEOPLE: ("people", ["id", "name", *(f"r{n}" for n in range(links))])}
+    seconds = []
+    for count in (MOST_TAKEN, links):
+        model = Model(tuple((f"R{n}", f"r{n}", PETS) for n in range(count)))
+        began = time.process_time()
+        if count == MOST_TAKEN:
+            await governed(f"MATCH (z:People)-[*1..1]-(g:Pets) {_BOTH}", model, "full", columns)
+        else:
+            with pytest.raises(GovernanceRefused) as refused:
+                await governed(f"MATCH (z:People)-[*1..2]-(g:Pets) {_BOTH}", model, "full", columns)
+            said = refused.value.violations[0]
+            assert said.code == "V002"
+            assert f"at most {MOST_TAKEN} relationships" in said.message
+        seconds.append(time.process_time() - began)
+    assert seconds[1] < 5 * seconds[0]
