@@ -30159,3 +30159,17 @@ A TAG REACHES WHAT IS BENEATH IT. Maintainer 2026-12-30: "back to tag propagatio
 **Code:** —
 
 **Tests:** —
+
+## 11. Platform, Infrastructure & Delivery
+
+### REQ-2524 · Regions {#REQ-2524}
+
+**Status:** ✓ accepted · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-30: "I think this becomes a new feature. move materialized store.", "you would have to connect a second engine in a new region", "and ask it to duplicate the engine". MOVE THE MATERIALIZED STORE. An organization changes its engine, or the store its engine keeps, without losing what the sources cannot give again: kept history (scd2 and snapshot), rows pushed into ingest tables, load-once tables and sealed snapshots. (1) The new engine is connected as the engine of a second region, an ordinary region ([REQ-1922](#REQ-1922)); no new kind of region is added. (2) It is asked to duplicate the first engine: everything the first region's store holds is carried to the second region's store, whatever the kinds of the two engines. (3) The first engine keeps serving, and no table is taken out of service, until the duplicate is complete and checked. What arrives in the first store in the meantime reaches the second before the switch. (4) Then the switch, maintainer: "and the region is a URI", "so at the end just change the URI", "no one knows the diff". The first region keeps its id and is pointed at the new engine and stores, so no table's home changes and names, grants, rules, addresses and queries are unchanged. The duplicate is therefore readable under the first region's names. A duplicate that fails or does not match is not switched to, and the report names what differed. (5) Residency is the existing rule of [REQ-1921](#REQ-1921), maintainer 2026-12-30: "Yes, the existing rule". Carrying a table whose home is the first region takes the data residency right for both regions, as moving one table does; without it the duplicate is refused before anything is copied, naming the tables. Copying a table from one source to another is not this feature ([REQ-1941](#REQ-1941)), and CREATE TABLE AS stays refused ([REQ-1926](#REQ-1926)).
+
+**Use case:** A team that started on DuckDB moves to PostgreSQL or ClickHouse and keeps three years of table history that no source holds any more.
+
+**Code:** —
+
+**Tests:** —
