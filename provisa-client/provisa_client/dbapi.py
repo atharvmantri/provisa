@@ -153,7 +153,7 @@ def _sent_as(name: str, value: Any) -> tuple[Any, str | None]:
     text JSON has no type for."""
     if isinstance(value, dt.datetime):  # before date, which it is too
         zoned = value.tzinfo is not None
-        return value.isoformat(), "TIMESTAMP WITH TIME ZONE" if zoned else "TIMESTAMP"
+        return value.isoformat(sep=" "), "TIMESTAMP WITH TIME ZONE" if zoned else "TIMESTAMP"
     if isinstance(value, dt.date):
         return value.isoformat(), "DATE"
     if isinstance(value, dt.time):
@@ -174,6 +174,16 @@ def _json_value(name: str, value: Any) -> Any:
     except (TypeError, ValueError) as exc:
         raise DataError(f"parameter {name!r} cannot be sent: {exc}") from exc
     return value
+
+
+def _require_named(parameters: Any) -> None:
+    if parameters and not isinstance(parameters, Mapping):
+        raise ProgrammingError("parameters are given by name: a mapping, not a sequence")
+
+
+def _variables(parameters: Mapping[str, Any]) -> dict[str, Any]:
+    """``parameters`` as a GraphQL or Cypher query's variables, in a request's JSON."""
+    return {name: _json_value(name, value) for name, value in parameters.items()}
 
 
 def _bind_parameters(query: str, parameters: Mapping[str, Any]) -> tuple[str, list[Any]]:
@@ -341,17 +351,16 @@ class Cursor:
         (REQ-1937)."""
         self._check_open()
         self._conn._check_open()
-        if parameters and not isinstance(parameters, Mapping):
-            raise ProgrammingError("parameters are given by name: a mapping, not a sequence")
+        _require_named(parameters)
         if _is_graphql(query):
             self._execute_graphql(query, parameters)
         else:
             self._execute_sql(query, parameters)
 
     def _execute_graphql(self, query: str, variables: Mapping[str, Any] | None = None) -> None:
-        body: dict[str, Any] = {"query": query, "role": self._conn._role}
+        body: dict[str, Any] = {"query": query}
         if variables:
-            body["variables"] = {k: _json_value(k, v) for k, v in variables.items()}
+            body["variables"] = _variables(variables)
         try:
             r = httpx.post(
                 f"{self._conn._base_url}/data/graphql",
@@ -378,7 +387,7 @@ class Cursor:
         self._set_rows(rows_raw, _encrypted_columns(answer))
 
     def _execute_sql(self, query: str, parameters: Mapping[str, Any] | None = None) -> None:
-        sent: dict[str, Any] = {"sql": query, "role": self._conn._role}
+        sent: dict[str, Any] = {"sql": query}
         if parameters:
             sent["sql"], values = _bind_parameters(query, parameters)
             if values:

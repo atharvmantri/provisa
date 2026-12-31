@@ -290,24 +290,24 @@ def test_a_value_is_sent_beside_the_statement_and_never_in_it(value):
     ],
 )
 def test_a_placeholder_is_a_whole_name_outside_quotes_and_comments(query, sql, params):
-    assert _sent(query, {"a": "A", "ab": "AB"}) == {"sql": sql, "role": None, "params": params}
+    assert _sent(query, {"a": "A", "ab": "AB"}) == {"sql": sql, "params": params}
 
 
 @pytest.mark.parametrize("parameters", [None, {}])
 def test_a_statement_with_no_parameters_is_sent_as_written(parameters):
     query = "SELECT ':a', x::date FROM t"
-    assert _sent(query, parameters) == {"sql": query, "role": None}
+    assert _sent(query, parameters) == {"sql": query}
 
 
 @pytest.mark.parametrize(
     "value, sql, sent",
     [
         (dt.date(2026, 1, 2), "CAST($1 AS DATE)", "2026-01-02"),
-        (dt.datetime(2026, 1, 2, 3, 4, 5), "CAST($1 AS TIMESTAMP)", "2026-01-02T03:04:05"),
+        (dt.datetime(2026, 1, 2, 3, 4, 5), "CAST($1 AS TIMESTAMP)", "2026-01-02 03:04:05"),
         (
             dt.datetime(2026, 1, 2, 3, 4, 5, tzinfo=dt.UTC),
             "CAST($1 AS TIMESTAMP WITH TIME ZONE)",
-            "2026-01-02T03:04:05+00:00",
+            "2026-01-02 03:04:05+00:00",
         ),
         (dt.time(3, 4, 5), "CAST($1 AS TIME)", "03:04:05"),
         (Decimal("12345678901234567.89"), "CAST($1 AS DECIMAL(19, 2))", "12345678901234567.89"),

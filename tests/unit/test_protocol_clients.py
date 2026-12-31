@@ -164,7 +164,7 @@ class TestParameters:
     @pytest.mark.parametrize("parameters", [None, {}])
     def test_no_parameters_sends_the_query_unchanged(self, parameters):
         sql = "SELECT * FROM orders"
-        assert self._sent(sql, parameters) == {"sql": sql, "role": None}
+        assert self._sent(sql, parameters) == {"sql": sql}
 
     @pytest.mark.parametrize("value", ["Alice", "O'Brien", 42, 3.14, True, None])
     def test_a_value_is_bound_not_written(self, value):
@@ -178,6 +178,17 @@ class TestParameters:
         )
         assert sent["sql"] == "SELECT * FROM t WHERE name = $1 AND age = $2"
         assert sent["params"] == ["Bob", 30]
+
+    @pytest.mark.parametrize("parameters", [None, {"v": "x"}])
+    def test_the_server_takes_the_body_of_a_connection_that_names_no_role(self, parameters):
+        """A signed-in connection leaves its role to the server, whose ``role`` is no null."""
+        from provisa.api.data.endpoint import GraphQLRequest
+        from provisa.api.data.endpoint_dev import SQLRequest
+
+        sql = SQLRequest(**self._sent("SELECT :v" if parameters else "SELECT 1", parameters))
+        assert sql.params == (["x"] if parameters else None)
+        asked = GraphQLRequest(**self._sent("query Q($v: String) { a(v: $v) { id } }", parameters))
+        assert asked.variables == parameters
 
     def test_the_server_reads_the_placeholders_the_client_writes(self):
         """Both read past quotes and comments: what the client numbers is what the server binds."""

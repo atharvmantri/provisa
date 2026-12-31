@@ -290,7 +290,7 @@ class TestThroughAnEngine:
         assert body["params"] == ["a'b", "c", 5]
 
     def test_a_statement_without_parameters_sends_none(self):
-        assert self._sent(text("SELECT 1 AS id")) == {"sql": "SELECT 1 AS id", "role": None}
+        assert self._sent(text("SELECT 1 AS id")) == {"sql": "SELECT 1 AS id"}
 
     @respx.mock
     def test_a_refused_sign_in_raises_from_the_engine(self):

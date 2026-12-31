@@ -19,7 +19,7 @@ import pyarrow as pa
 import pyarrow.flight as fl
 
 from provisa_client.client import flight_location
-from provisa_client.dbapi import _auth_login
+from provisa_client.dbapi import _auth_login, _require_named, _variables
 from provisa_client.encryption import ClientEncryptionService, build_client_encryption
 
 
@@ -134,7 +134,7 @@ class AdbcCursor:
         self._pos: int = 0
         self._closed = False
 
-    def _build_ticket(self, query: str) -> fl.Ticket:  # pyright: ignore[reportPrivateImportUsage]
+    def _build_ticket(self, query: str, parameters: Any = None) -> fl.Ticket:  # pyright: ignore[reportPrivateImportUsage]
         # REQ-273: no mode; role sent only when requested and validated server-side against
         # the token's assignments.
         data: dict = {"query": query}
@@ -144,14 +144,19 @@ class AdbcCursor:
             data["org"] = self._conn._org
         if self._conn._token:
             data["token"] = self._conn._token
+        _require_named(parameters)
+        if parameters:
+            data["variables"] = _variables(parameters)
         return fl.Ticket(json.dumps(data).encode())  # pyright: ignore[reportPrivateImportUsage]
 
     def execute(self, query: str, parameters: Any = None) -> None:
+        """Run ``query``. ``parameters`` are a GraphQL or Cypher query's variables, by name, sent
+        beside its text in the ticket. The Flight server binds none in a SQL statement."""
         if self._closed:
             raise RuntimeError("Cursor is closed")
         if self._conn._closed:
             raise RuntimeError("Connection is closed")
-        ticket = self._build_ticket(query)
+        ticket = self._build_ticket(query, parameters)
         self._stream = self._conn._flight_client.do_get(ticket)
         self._table = None
         self._rows = None
