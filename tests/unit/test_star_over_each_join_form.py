@@ -557,12 +557,10 @@ async def test_two_columns_of_one_name_past_the_join(model, clickhouse):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("join", ["JOIN", "LEFT JOIN", "RIGHT JOIN", "FULL JOIN"])
-@pytest.mark.parametrize("merging", ["{} s.zones y USING (id)", "NATURAL {} s.zones y"])
-async def test_a_star_over_a_merging_join_beside_a_semi_join(model, clickhouse, join, merging):
+async def test_a_star_over_a_merging_join_beside_a_semi_join(model, clickhouse, join):
     """What the merging join joins has no hidden column: the star is its columns, each once."""
-    using = merging.format(join)
     model(
-        f"SELECT * FROM (SELECT id, 'q' AS q FROM s.zones WHERE id < 2) z {using} "
+        f"SELECT * FROM (SELECT id, 'q' AS q FROM s.zones WHERE id < 2) z {join} s.zones y USING (id) "
         "SEMI JOIN s.ev e ON e.id = y.id"
     )
     rows = [(1, "q", "a")]
@@ -574,6 +572,17 @@ async def test_a_star_over_a_merging_join_beside_a_semi_join(model, clickhouse, 
     by_name = await _answers(clickhouse, "SELECT v.id FROM s.said v")
     assert by_name["duckdb"] == [row[:1] for row in rows]
     assert by_name["clickhouse"] == ["1", "2"][: len(rows)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("join", ["JOIN", "LEFT JOIN", "RIGHT JOIN", "FULL JOIN"])
+async def test_a_natural_join_beside_a_hidden_column_is_refused(model, join):
+    model(
+        f"SELECT * FROM (SELECT id, 'q' AS q FROM s.zones) z NATURAL {join} s.zones y "
+        "SEMI JOIN s.ev e ON e.id = y.id"
+    )
+    with pytest.raises(PermissionError, match="V003"):
+        await _pipeline.govern_statement("SELECT * FROM s.said v", "analyst")
 
 
 @pytest.mark.asyncio

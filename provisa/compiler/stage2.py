@@ -2509,6 +2509,23 @@ def _govern_relations(
         # The approved join reads the real key the relation carries under its internal name.
         col.set("this", _key_identifier(_key_name(physical)))
         col.meta[_GOVERNED] = True
+    _refuse_named_groups(tree)
+
+
+def _refuse_named_groups(tree: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
+    """Refuse (V006) a join in parentheses under a name of its own, led by a derived table
+    (``((SELECT ..) z JOIN ev e ON ..) AS g``), that holds a relation with a private column: ``g.*``,
+    ``g`` and ``g.ssn`` would give it, and none of them is known to be a read of that relation."""
+    for group in tree.find_all(exp.Subquery):
+        if not isinstance(group.this, exp.Subquery) or not group.args.get("alias"):
+            continue
+        for item in () if _inside_governed(group) else _with_joined([group.this]):
+            relation = _relation(item)
+            if relation is not None and _private_columns(relation):
+                raise PermissionError(
+                    f"[V006] Relation {relation.alias!r} is in a parenthesised join group that has "
+                    "a name, which is not supported: write the join without the parentheses"
+                )
 
 
 def _from_items(select: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
@@ -2706,7 +2723,9 @@ def _item_columns(item: exp.Expr, names_of: _NamesOf | None = None) -> Columns: 
         and isinstance(of.this, (exp.Query, exp.Values))
         and not _is_group(of)
     ):
-        return _listed_columns(of, listed, names_of)
+        # Its query, without the joins written on the item, which are the statement's.
+        query = of.this if isinstance(of, exp.Subquery) else of
+        return _listed_columns(query, listed, names_of)
     if isinstance(of, exp.Subquery):
         return UNKNOWN.under(listed)  # a join in parentheses, under a name of its own
     if not isinstance(of, exp.Table) or not isinstance(of.this, exp.Identifier):
@@ -3386,6 +3405,8 @@ def _refuse_unserved(col: exp.Column, gov_ctx: GovernanceContext) -> None:  # RE
         raise PermissionError(f"[V008] {reserved_name_message('SQL', col.name)}")
     if col.find_ancestor(exp.Lambda) is not None:
         return
+    if isinstance(col.parent, exp.Ordered) and col.sql().upper() == "ALL":
+        return  # DuckDB's ORDER BY ALL, a word no column goes by without quotes
     qualifier = _folded(col.args.get("table"))
     first = col.find_ancestor(exp.Select)
     if first is not None and not qualifier and _names_an_output(col, first, exp.Order):
@@ -3397,7 +3418,7 @@ def _refuse_unserved(col: exp.Column, gov_ctx: GovernanceContext) -> None:  # RE
     # And whether one joined after the condition ``col`` stands in, or a row ``col`` names, was.
     unsure = later = row = False
     while scope is not None:
-        items = _items_shown(scope, col).kept
+        items, dropped = _items_shown(scope, col)
         if qualifier:
             for item in items:
                 alias = item.args.get("alias")
@@ -3410,6 +3431,8 @@ def _refuse_unserved(col: exp.Column, gov_ctx: GovernanceContext) -> None:  # RE
                     )
                 return
         else:
+            if _named_by_star(col) and any(_item_columns(i).has_name(name) for i in dropped):
+                return  # a star past the join gives none of that name; it is no hidden one's
             # What a group in parentheses may supply, its own items do.
             others = [i for i in items if _relation(i) is None and not _is_group(i)]
             here = around.get(id(scope))
@@ -3667,13 +3690,18 @@ def _merges(scope: _Scope, name: str) -> bool:
     )
 
 
+def _named_by_star(col: exp.Column) -> bool:
+    """Whether ``col`` is one a star leaves out or renames."""
+    named = col.parent if isinstance(col.parent, exp.Alias) else col
+    return isinstance(named.parent, exp.Star) and named.arg_key in ("except_", "rename")
+
+
 def _needs_qualifier(col: exp.Column, found: _Found) -> bool:
     """Whether the unqualified ``col``, written as its relation exposes it, could be read as
     anything else than what it is bound to."""
     out = found.out
-    named = col.parent if isinstance(col.parent, exp.Alias) else col
-    if isinstance(named.parent, exp.Star) and named.arg_key in ("except_", "rename"):
-        return False  # a column a star leaves out or renames, which no engine reads elsewhere
+    if _named_by_star(col):
+        return False  # no engine reads it elsewhere
     for item in found.nearer:
         if _has_column(item, out):
             return True
@@ -4163,39 +4191,118 @@ def _column_before_row(
     return False
 
 
-def _star_columns(
-    relation: _Relation,
-    gov_ctx: GovernanceContext,
-    options: dict[str, list[exp.Expr]],  # pyright: ignore[reportPrivateImportUsage]
-    *,
-    final: bool,
-) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
-    """A star's columns of ``relation``: the served ones, each as the answer reads it, less those
-    the star's ``options`` leave out (``EXCLUDE``), each they replace or rename as they say."""
-    of = ("", relation.alias.lower())
-    left_out = {name for table, name in map(_starred_name, options["except_"]) if table in of}
-    replaced = {e.alias.lower(): e for e in options["replace"]}
-    renamed = {
-        name: e.args["alias"]
-        for e in options["rename"]
-        for table, name in [_starred_name(e.this)]
-        if table in of
-    }
-    result: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
+class _Held(NamedTuple):  # REQ-039
+    """A column a star stands for: its name as its relation gives it, and the read of it."""
+
+    name: exp.Identifier
+    read: exp.Expr  # pyright: ignore[reportPrivateImportUsage]
+
+
+def _served_columns(relation: _Relation, gov_ctx: GovernanceContext, *, final: bool) -> list[_Held]:
+    """A star's columns of ``relation``: the served ones, each as the answer reads it."""
+    result: list[_Held] = []
     for out, physical in relation.columns:
-        if physical in relation.hidden or out.lower() in left_out:
-            continue
-        if out.lower() in replaced:
-            result.append(replaced[out.lower()].copy())
+        if physical in relation.hidden:
             continue
         col = exp.column(out, table=relation.alias, quoted=True)
         read = _answer_read(col, relation, physical, gov_ctx) if final else col
         if read is not col:
             read.meta[_GOVERNED] = True
-        if out.lower() in renamed:
-            result.append(exp.Alias(this=read, alias=renamed[out.lower()].copy()))
+        result.append(_Held(exp.to_identifier(out, quoted=True), read))
+    return result
+
+
+def _derived_columns(item: exp.Expr) -> list[_Held] | None:  # pyright: ignore[reportPrivateImportUsage]
+    """A star's columns of the FROM item ``item``, no governed relation, by name; None where what
+    they are, or what each is called, is not known (:func:`_item_columns`)."""
+    said, known = _said_of(item), _item_columns(item)
+    if said is None or not known.whole or known.several:
+        return None
+    result: list[_Held] = []
+    for names in known.named:
+        if len(names) != 1:
+            return None
+        (name,) = names
+        written = _as_written(item, name) or exp.to_identifier(name)
+        result.append(_Held(written, exp.Column(this=written.copy(), table=said.copy())))
+    return result
+
+
+def _as_written(item: exp.Expr, name: str) -> exp.Identifier | None:  # pyright: ignore[reportPrivateImportUsage]
+    """The name of the column ``name``, in lower case, of the FROM item ``item``, in the letter case
+    and quotes its relation or the statement gives it, which ClickHouse and PostgreSQL compare."""
+    relation = _relation(item)
+    if relation is not None:
+        outs = (out for out, physical in relation.columns if physical not in relation.hidden)
+        return next((exp.to_identifier(o, quoted=True) for o in outs if o.lower() == name), None)
+    of = item.this if isinstance(item, exp.Lateral) else item
+    cte = None
+    if isinstance(of, exp.Table) and isinstance(of.this, exp.Identifier):
+        cte = cte_in_scope(of)
+    for holder in (item, cte):
+        alias = None if holder is None else holder.args.get("alias")
+        for listed in alias.args.get("columns") or [] if isinstance(alias, exp.TableAlias) else []:
+            if listed.name.lower() == name:
+                return (listed.this if isinstance(listed, exp.ColumnDef) else listed).copy()
+    query = of if cte is None else cte.this
+    return _output_written(query, name) if isinstance(query, (exp.Query, *_WRITES)) else None
+
+
+def _output_written(query: exp.Expr, name: str) -> exp.Identifier | None:  # pyright: ignore[reportPrivateImportUsage]
+    """:func:`_as_written`, of an output column of ``query``."""
+    while isinstance(query, exp.Subquery):
+        query = query.this
+    if isinstance(query, exp.SetOperation):
+        return _output_written(query.this, name) or _output_written(query.expression, name)
+    returned = query.args.get("returning") if isinstance(query, _WRITES) else query
+    for output in [] if returned is None else returned.expressions:
+        of = output.unalias()
+        if isinstance(of, (exp.Star, exp.Column)) and of.is_star:
+            options = _star_options(of)
+            left_out = {_starred_name(e) for e in options["except_"]}
+            said = [e.args["alias"] for e in options["rename"]]
+            for item in _items_starred(query, of) or []:
+                if not {("", name), (_alias_of(item).lower(), name)} & left_out:
+                    said.append(_as_written(item, name))
+        elif isinstance(output, exp.Alias):
+            said = [output.args["alias"]]
         else:
-            result.append(col if read is col else exp.alias_(read, out, quoted=True))
+            said = [of.this] if type(of) is exp.Column else []
+        for written in said:
+            if written is not None and written.name.lower() == name:
+                return written.copy()
+    return None
+
+
+def _as_star_says(
+    of: str,
+    held: list[_Held],
+    options: dict[str, list[exp.Expr]],  # pyright: ignore[reportPrivateImportUsage]
+    replaced: set[str],
+) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """The select items a star with ``options`` gives for ``held``, columns of the item ``of`` it
+    does not leave out: each it replaces or renames as it says. ``replaced``: the names it replaced
+    in the items before, added to; DuckDB puts the new value where the name first stands, alone."""
+    values = {e.alias.lower(): e for e in options["replace"]}
+    renamed = {
+        name: e.args["alias"]
+        for e in options["rename"]
+        for table, name in [_starred_name(e.this)]
+        if table in ("", of.lower())
+    }
+    result: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
+    for column, read in held:
+        name = column.name.lower()
+        if name in values:
+            if name not in replaced:
+                result.append(values[name].copy())
+            replaced.add(name)
+        elif name in renamed:
+            result.append(exp.Alias(this=read, alias=renamed[name].copy()))
+        elif type(read) is exp.Column and read.name == column.name:
+            result.append(read)
+        else:
+            result.append(exp.Alias(this=read, alias=column.copy()))
     return result
 
 
@@ -4223,20 +4330,53 @@ def _answer_read(
     return exp.Cast(this=col, to=exp.DataType.build("double precision", dialect="postgres"))
 
 
-def _merging_joins(select: exp.Select) -> bool:
-    """Whether a join of ``select`` gives a column of both its sides once. A SEMI or ANTI join
-    gives those of one side alone."""
-    items = _from_items(select)
-    return any(
-        gives_columns(j)
-        and (
-            j.args.get("using")
-            or (j.args.get("method") or "").upper() == "NATURAL"
-            or j.args.get("kind") == "NATURAL"
-        )
-        for holder in (select, *items)
-        for j in holder.args.get("joins") or []
-    ) or any(map(_is_group, items))
+def _merges_columns(join: exp.Join) -> bool:
+    """Whether ``join`` gives a column of both its sides once. A SEMI or ANTI join gives those of
+    one side alone."""
+    return gives_columns(join) and bool(
+        join.args.get("using")
+        or (join.args.get("method") or "").upper() == "NATURAL"
+        or join.args.get("kind") == "NATURAL"
+    )
+
+
+def _merging_joins(select: exp.Select, kept: list[exp.Expr]) -> list[exp.Join]:  # pyright: ignore[reportPrivateImportUsage]
+    """The joins of ``select`` that merge columns (:func:`_merges_columns`) of ``kept``, the FROM
+    items its ``*`` stands for."""
+    return [
+        join
+        for holder in (select, *kept)
+        for join in holder.args.get("joins") or []
+        if _merges_columns(join) and any(join.this is item for item in kept)
+    ]
+
+
+def _merge_held(held: dict[int, list[_Held]], joins: list[exp.Join]) -> None:
+    """Leave each column that ``joins`` merge, IN PLACE, once in ``held``, the columns of each FROM
+    item by its id, in order: where it first stands, read as the join gives it."""
+    for join in joins:
+        mine = held[id(join.this)]
+        before = list(itertools.takewhile(lambda columns: columns is not mine, held.values()))
+        using = {u.name.lower() for u in join.args.get("using") or []}
+        for column in list(mine):
+            name = column.name.name.lower()
+            left = [c for columns in before for c in columns if c.name.name.lower() == name]
+            if not left or (using and name not in using):
+                continue
+            mine.remove(column)
+            side = (join.args.get("side") or "").upper()
+            if side not in ("RIGHT", "FULL"):
+                continue  # the left side's own column
+            if len(left) > 1:
+                raise PermissionError(
+                    f"[V006] a star over a join that merges {name!r} of several relations is not "
+                    "supported here: name the columns"
+                )
+            read = column.read
+            if side == "FULL":  # the unqualified name is ambiguous in a later ON of ClickHouse
+                read = exp.Coalesce(this=left[0].read, expressions=[column.read])
+            columns = next(columns for columns in before if left[0] in columns)
+            columns[columns.index(left[0])] = _Held(left[0].name, read)
 
 
 def _refuse_unshown_field_star(select: exp.Select, star: exp.Column, shown: _Shown) -> None:
@@ -4265,7 +4405,8 @@ def _expand_stars(
     the statement's answer over a relation a read of which converts a column (REQ-1961). Any other
     star is left as written: the relations it covers expose only what the role is served. A ``*``
     past a SEMI or ANTI join either side of which carries one is the columns of the side kept."""
-    for select in list(tree.find_all(exp.Select)):
+    # The innermost first: what a star over a derived table gives is what that table's own stars do.
+    for select in reversed(list(tree.find_all(exp.Select))):
         if _inside_governed(select):
             continue
         final = answers and isinstance(tree, exp.Query) and _is_the_answer(select, tree)
@@ -4308,45 +4449,105 @@ def _expand_stars(
             if not (private or converts):
                 expanded.append(expr)
                 continue
-            if isinstance(expr, exp.Star) and _merging_joins(select):
-                if private:
+            merging = _merging_joins(select, covered) if isinstance(expr, exp.Star) else []
+            grouped = isinstance(expr, exp.Star) and any(map(_is_group, covered))
+            hidden = any(r is not None and _private_columns(r) for r in relations)
+            if merging or grouped:
+                if hidden or (private and merging and grouped):
                     raise PermissionError(
                         "[V006] a star over a NATURAL, USING or parenthesised join of a relation "
                         "read through a relationship's key is not supported: name the columns"
                     )
-                expanded.append(expr)
-                continue
+                if not private:
+                    expanded.append(expr)
+                    continue
             changed = True
-            options = _star_options(expr)
-            form = expr if isinstance(expr, exp.Star) else expr.this
-            if form.args.get("ilike") or (
-                any(options.values()) and len(covered) > 1 and None in relations
-            ):
-                raise PermissionError(
-                    "[V006] a star that picks, leaves out, replaces or renames columns beside a "
-                    "governed relation is not supported here: name the columns"
-                )
-            for item, relation in zip(covered, relations):
-                if relation is not None:
-                    columns = _star_columns(relation, gov_ctx, options, final=final)
-                    if shown.dropped:
-                        # ClickHouse names a column both sides of the join have ``e.id``.
-                        columns = [
-                            exp.alias_(c, c.name, quoted=True) if type(c) is exp.Column else c
-                            for c in columns
-                        ]
-                    expanded.extend(columns)
-                elif (said := _said_of(item)) is not None:
-                    expanded.append(exp.Column(this=form.copy(), table=said.copy()))
-                else:
-                    raise PermissionError(
-                        "[V006] a star over an unaliased relation beside a governed one is not "
-                        "supported: alias it or name the columns"
-                    )
+            expanded.extend(_items_of_star(expr, covered, merging, shown, gov_ctx, final=final))
         if changed:
             if not expanded:  # never a SELECT of nothing
                 raise PermissionError("[V003] no column of the star is visible to this role")
+            if shown.dropped:
+                _name_outputs(expanded)
             select.set("expressions", expanded)
+
+
+def _items_of_star(
+    star: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    covered: list[exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
+    merging: list[exp.Join],
+    shown: _Shown,
+    gov_ctx: GovernanceContext,
+    *,
+    final: bool,
+) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """The select items ``star`` is, over the FROM items ``covered``: those of a governed relation
+    its served columns, those of any other its columns by name, where the star says anything of
+    them, its joins merge them or a SEMI or ANTI join stands beside them, and its own star else."""
+    options = _star_options(star)
+    form = star if isinstance(star, exp.Star) else star.this
+    items = [item for item in covered if not _is_group(item)]  # a group is the items in it
+    named = bool(merging) or (any(options.values()) and len(items) > 1)
+    left_out = {_starred_name(e) for e in options["except_"]}
+    held: dict[int, list[_Held]] = {}
+    for item in items:
+        relation = _relation(item)
+        if relation is not None:
+            held[id(item)] = _served_columns(relation, gov_ctx, final=final)
+            continue
+        if _said_of(item) is None:
+            raise PermissionError(
+                "[V006] a star over an unaliased relation beside a governed one is not "
+                "supported: alias it or name the columns"
+            )
+        columns = _derived_columns(item) if named or shown.dropped else None
+        if columns is not None:
+            held[id(item)] = columns
+        elif named:
+            break
+    if form.args.get("ilike"):
+        raise PermissionError(
+            "[V006] a star that picks columns by a pattern beside a governed relation is not "
+            "supported: name the columns"
+        )
+    if named and len(held) < len(items):
+        raise PermissionError(
+            "[V006] a star over a join that merges columns, or one that leaves out, replaces or "
+            "renames columns, is not supported beside a relation whose columns have no known "
+            "names: name the columns"
+        )
+    for item in items:
+        if id(item) in held:
+            of = _alias_of(item).lower()
+            held[id(item)] = [
+                c
+                for c in held[id(item)]
+                if not {("", c.name.name.lower()), (of, c.name.name.lower())} & left_out
+            ]
+    if any(of for of, _ in left_out) and any(
+        (join.args.get("side") or "").upper() in ("RIGHT", "FULL") for join in merging
+    ):
+        raise PermissionError(
+            "[V006] a star that leaves out one relation's column of those a RIGHT or FULL join "
+            "merges is not supported here: name the columns"
+        )
+    _merge_held(held, merging)
+    replaced: set[str] = set()
+    result: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
+    for item in items:
+        if id(item) in held:
+            result.extend(_as_star_says(_alias_of(item), held[id(item)], options, replaced))
+        else:
+            result.append(exp.Column(this=form.copy(), table=exp.maybe_copy(_said_of(item))))
+    return result
+
+
+def _name_outputs(outputs: list[exp.Expr]) -> None:  # pyright: ignore[reportPrivateImportUsage]
+    """Give each column of the select list ``outputs`` past a SEMI or ANTI join, IN PLACE, its own
+    name as its alias: ClickHouse names one both sides of the join have ``e.id``. Of two of one
+    name, the first has it there (``distinct_result_names``)."""
+    for n, output in enumerate(outputs):
+        if type(output) is exp.Column and not output.is_star:
+            outputs[n] = exp.Alias(this=output, alias=output.this.copy())
 
 
 def _read_answer_columns(
