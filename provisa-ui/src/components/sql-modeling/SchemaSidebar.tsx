@@ -19,6 +19,8 @@ import { Tip } from "../Tip";
 import { SplitHandle } from "../list/SplitHandle";
 import { useResizableSize } from "../../hooks/useResizableSize";
 
+/** The width of the tab that folds and opens the tree (px). */
+const TAB_WIDTH = 13;
 /** The least and the most the tree is wide (px). */
 const PANE_MIN = 160;
 const PANE_MAX = 640;
@@ -84,6 +86,8 @@ export function SchemaSidebar({
         flexShrink: 0,
         // Open, the splitter is the divider.
         borderInlineEnd: sidebarOpen ? undefined : "1px solid var(--border)",
+        // Folded, the tab has a strip of its own, so it covers none of the controls beside it.
+        paddingInlineEnd: sidebarOpen ? undefined : TAB_WIDTH,
         position: "relative",
       }}
       data-testid="schema-sidebar"
@@ -102,14 +106,17 @@ export function SchemaSidebar({
           radius={0}
           style={{
             position: "absolute",
-            insetInlineEnd: -13,
+            insetInlineEnd: sidebarOpen ? -TAB_WIDTH : 0,
             top: "50%",
             transform: "translateY(-50%)",
             // Over the editor beside the tree, and under the splitter (App.css .schema-sidebar): the
             // splitter must win at the divider's middle, where the tab's inner edge meets it
             // (REQ-2277).
             zIndex: 30,
-            width: 13,
+            width: TAB_WIDTH,
+            // An icon button's own least width is twice this: the half past the dialog's edge, with
+            // the arrow, was cut while the tree was folded.
+            minWidth: TAB_WIDTH,
             height: 40,
             background: "var(--surface)",
             border: "1px solid var(--border)",

@@ -199,6 +199,7 @@ for (const width of [1280, 1900]) {
       // At 1280 she leaves too little for the schema pane: it is folded, and its control opens it.
       if (width === 1280) {
         await expect(tree).toHaveCount(0);
+        await expectNoneCut(dialog, ["schema-sidebar-toggle"]);
         await toggle.click();
         await expect(tree).toBeVisible();
         await expectNoneCut(dialog, MODELING_CONTROLS);
