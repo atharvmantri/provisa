@@ -15,12 +15,14 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import duckdb
+import psycopg2
 import pytest
 
 from provisa.api_source import engine_cache
 from provisa.api_source.engine_cache import CacheLocation, create_and_insert, ensure_cache_schema
 from provisa.executor.session import EngineSession, StoreBrokerSession
 from provisa.federation.materialize_broker import get_broker
+from provisa.federation.pg_backend import PgBackend
 
 ODD_VALUE = "it's a\\b; DROP TABLE keep_me; --"
 ODD_COLUMN = 'na"me'
@@ -120,6 +122,53 @@ def test_statement_text_is_rendered_by_the_dialect(dialect, column, column_sql, 
             None,
         ),
     ]
+
+
+@pytest.mark.parametrize(
+    ("dialect", "named"),
+    [
+        ("postgres", '"odd schema"'),  # takes the schema alone: a catalog is a syntax error
+        ("trino", 'provisa_admin."odd schema"'),
+        ("duckdb", 'provisa_admin."odd schema"'),
+    ],
+)
+def test_the_cache_schema_is_named_as_the_dialect_takes_it(dialect, named):
+    session = _RecordingSession(dialect)
+    ensure_cache_schema(session, CacheLocation("provisa_admin", "odd schema", "relational"))
+    assert session.executed == [(f"CREATE SCHEMA IF NOT EXISTS {named}", None)]
+
+
+@pytest.mark.parametrize(
+    ("dialect", "written"), [("postgres", "DOUBLE PRECISION"), ("trino", "DOUBLE")]
+)
+def test_a_number_column_has_the_dialects_own_type(dialect, written):
+    session = _RecordingSession(dialect)
+    loc = CacheLocation("provisa_admin", "api_cache", "relational")
+    create_and_insert(session, loc, "r_0123", [], [_col("at", "number")])
+    assert session.executed == [
+        (f'CREATE TABLE IF NOT EXISTS provisa_admin.api_cache."r_0123" ("at" {written})', None)
+    ]
+
+
+class _PsycopgCursor:
+    """psycopg2's cursor: fetching from a statement that returned no rows is an error."""
+
+    description: list | None = None
+
+    def execute(self, sql: str) -> None:
+        self.description = [("n",)] if sql.startswith("SELECT") else None
+
+    def fetchall(self) -> list:
+        if self.description is None:
+            raise psycopg2.ProgrammingError("no results to fetch")
+        return [(1,)]
+
+
+def test_a_statement_with_no_rows_gives_none_on_the_postgres_engine():
+    connection = SimpleNamespace(cursor=_PsycopgCursor)
+    session = PgBackend._cache_session(connection, dialect="postgres")
+    ensure_cache_schema(session, CacheLocation("provisa", "api_cache", "relational"))
+    assert session.execute("SELECT 1").fetchall() == [(1,)]
 
 
 async def test_promotion_target_is_a_quoted_schema_qualified_name(monkeypatch):

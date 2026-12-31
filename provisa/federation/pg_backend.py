@@ -22,6 +22,7 @@ import psycopg2
 import psycopg2.errors
 
 from provisa.core.read_refusal import ReadRefused
+from provisa.executor.session import PsycopgSession
 from provisa.federation.native_backend import NativeEngineBackend
 from provisa.federation.pg_runtime import PgFederationRuntime
 
@@ -77,6 +78,8 @@ class PgBackend(NativeEngineBackend):
     #: REQ-913: the runtime takes each statement as written from its lowered tree, and writes
     #: it again from the tree for psycopg2's binding and for its describe and COPY wrappers.
     runtime_reads_tree = True
+
+    _cache_session = PsycopgSession
 
     #: REQ-1195: Postgres writes a result file in CSV (``COPY ... TO STDOUT``).
     local_result_formats = frozenset({"csv"})
