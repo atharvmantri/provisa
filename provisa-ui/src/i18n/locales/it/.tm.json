@@ -3770,7 +3770,7 @@
   "it/favorites.json::favorites.add": "Add to favorites",
   "it/favorites.json::favorites.added": "Added {{label}} to favorites",
   "it/favorites.json::favorites.copyFailed": "Some favorites kept in this browser were not saved to the server. They are kept here and tried again on your next visit. {{reason}}",
-  "it/favorites.json::favorites.empty": "No favorites yet. Add a query, view, metric, report or diagram with its star button.",
+  "it/favorites.json::favorites.empty": "No favorites yet. Press the star in SQL Explorer, Cypher or SPARQL, or on a diagram, to keep it here.",
   "it/favorites.json::favorites.kind.diagram": "Diagrams",
   "it/favorites.json::favorites.kind.metric": "Metrics",
   "it/favorites.json::favorites.kind.query": "Queries",

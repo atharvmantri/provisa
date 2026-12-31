@@ -155,13 +155,9 @@ export function FavoritesModal({ onClose }: { onClose: () => void }) {
             </Text>
           )}
           {favorites !== null && favorites.length === 0 && (
-            // REQ-2277 rule 16: the empty state's button opens SQL Explorer, one of the surfaces
-            // whose star keeps a query.
-            <EmptyState
-              testId="favorites-empty"
-              message={t("favorites.empty")}
-              action={{ label: t("sqlPage.title"), onClick: () => navigate("/sql") }}
-            />
+            // REQ-2277 rule 16 (amended 2026-12-30): a star can be pressed in several places, so
+            // the text names each and there is no button.
+            <EmptyState testId="favorites-empty" message={t("favorites.empty")} actedOnElsewhere />
           )}
           {groups.map((group) => (
             <Stack gap={4} key={group.kind} data-testid={`favorites-group-${group.kind}`}>

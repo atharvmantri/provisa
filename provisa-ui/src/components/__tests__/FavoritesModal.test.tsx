@@ -201,16 +201,13 @@ describe("Favorites", () => {
     await waitFor(() => expect(screen.queryByTestId("favorite-2")).toBeNull());
   });
 
-  it("says so when nothing is kept", async () => {
+  it("names every place that has a star, with no button, when nothing is kept", async () => {
+    // REQ-2277 rule 16, amended 2026-12-30.
     fetchFavorites.mockResolvedValue({ favorites: [] });
     renderFavorites();
-    expect(await screen.findByTestId("favorites-empty")).toBeTruthy();
-  });
-
-  it("offers SQL Explorer, where queries are kept, when nothing is kept", async () => {
-    fetchFavorites.mockResolvedValue({ favorites: [] });
-    renderFavorites();
-    fireEvent.click(await screen.findByTestId("favorites-empty-action"));
-    expect(await screen.findByTestId("where")).toHaveTextContent("/sql");
+    const empty = await screen.findByTestId("favorites-empty");
+    for (const place of ["SQL Explorer", "Cypher", "SPARQL", "diagram"])
+      expect(empty).toHaveTextContent(place);
+    expect(within(empty).queryByRole("button")).toBeNull();
   });
 });
