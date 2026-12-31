@@ -53,6 +53,50 @@ async function expectBeside(dialog: Locator, chat: Locator) {
   expect(sideways, "the dialog scrolls sideways").toBeLessThanOrEqual(0);
 }
 
+/** The SQL modeling dialog's controls, by test id. */
+const MODELING_CONTROLS = [
+  "sql-modeling-top-tab",
+  "sql-modeling-close",
+  "sql-modeling-nl-input",
+  "sql-modeling-nl-strict-toggle",
+  "sql-modeling-generate-sql",
+  "sql-modeling-run",
+  "sql-modeling-sample-mode",
+  "sql-modeling-sample-size",
+  "sql-modeling-role",
+  "sql-modeling-extract-joins",
+  "sql-modeling-tab-results",
+  "sql-modeling-tab-history",
+];
+
+/** Every control is drawn whole: inside each box that would clip it, its label not squeezed. */
+async function expectNoneCut(dialog: Locator, controls: string[]) {
+  const cutOff = () =>
+    dialog.evaluate((root, ids) => {
+      const cut: string[] = [];
+      for (const id of ids) {
+        const el = root.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+        if (el === null) {
+          cut.push(`${id} is not drawn`);
+          continue;
+        }
+        const b = el.getBoundingClientRect();
+        for (let up = el.parentElement; up !== null && root.contains(up); up = up.parentElement) {
+          if (getComputedStyle(up).overflowX === "visible") continue;
+          const u = up.getBoundingClientRect();
+          if (b.left < u.left - 1 || b.right > u.right + 1)
+            cut.push(`${id} spans ${b.left}-${b.right} in ${u.left}-${u.right}`);
+        }
+        for (const part of [el, ...el.querySelectorAll<HTMLElement>(".mantine-Button-label")])
+          if (part.tagName !== "INPUT" && part.scrollWidth > part.clientWidth + 1)
+            cut.push(`${id} needs ${part.scrollWidth} and has ${part.clientWidth}`);
+        if (id === "sql-modeling-nl-input" && b.width < 120) cut.push(`${id} is ${b.width} wide`);
+      }
+      return cut;
+    }, controls);
+  await expect.poll(cutOff).toEqual([]);
+}
+
 for (const width of [1280, 1900]) {
   test.describe(`at ${width}px`, () => {
     test.beforeEach(async ({ page }) => {
@@ -127,6 +171,42 @@ for (const width of [1280, 1900]) {
       await page.getByTestId("chat-panel-close").click();
       await expect(chat).toHaveCount(0);
       await shot(page, "picker-polly-closed");
+    });
+
+    test("the SQL modeling dialog cuts no control beside Polly", async ({ page }) => {
+      await page.goto("/relationships?sqlModeling=open");
+      const dialog = page.getByRole("dialog").filter({ has: page.getByTestId("sql-modeling-run") });
+      await expect(dialog).toBeVisible({ timeout: 90_000 });
+      const toggle = page.getByTestId("schema-sidebar-toggle");
+      const tree = page.getByTestId("schema-sidebar-handle");
+      await expectNoneCut(dialog, MODELING_CONTROLS);
+      await expect(tree).toBeVisible();
+      await shot(page, "modeling-polly-closed");
+
+      const chat = await openPolly(page);
+      await expectBeside(dialog, chat);
+      await expectNoneCut(dialog, MODELING_CONTROLS);
+      await shot(page, "modeling-polly-open");
+
+      const before = (await box(chat)).width;
+      await page.getByTestId("chat-panel-resize-handle").focus();
+      for (let i = 0; i < 20; i += 1) await page.keyboard.press("ArrowLeft");
+      await expect.poll(async () => (await box(chat)).width).toBeGreaterThan(before);
+      await expectBeside(dialog, chat);
+      await expectNoneCut(dialog, MODELING_CONTROLS);
+      await shot(page, "modeling-polly-widest");
+
+      // At 1280 she leaves too little for the schema pane: it is folded, and its control opens it.
+      if (width === 1280) {
+        await expect(tree).toHaveCount(0);
+        await toggle.click();
+        await expect(tree).toBeVisible();
+        await expectNoneCut(dialog, MODELING_CONTROLS);
+        await shot(page, "modeling-polly-widest-schema");
+        await page.getByTestId("chat-panel-close").click();
+        await expect(chat).toHaveCount(0);
+      }
+      await expect(tree).toBeVisible();
     });
   });
 }
