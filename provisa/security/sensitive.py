@@ -195,7 +195,8 @@ async def config_changes(conn: "Connection", config: Any) -> list[str]:
         if tag.sensitive != bool(stored is not None and stored["sensitive"]):
             out.append(f"tag {tag.id} (sensitive)")
         elif tag.sensitive and stored is not None:
-            if tag.copy_to_derived != stored["copy_to_derived"]:  # REQ-1375
+            stated = "copy_to_derived" in tag.model_fields_set  # left out, the stored one stands
+            if stated and tag.copy_to_derived != stored["copy_to_derived"]:  # REQ-1375
                 out.append(f"tag {tag.id} (copy_to_derived)")
         if tag.sensitive:
             ids.add(tag.id)

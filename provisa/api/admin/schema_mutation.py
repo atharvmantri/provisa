@@ -2755,7 +2755,7 @@ async def _refresh_config_tags() -> None:  # REQ-1373/1377
     """The DB is the source of truth for tags; mirror it into state.config for consumers
     (metadata export builder) that read the in-memory config."""
     from provisa.api.app import state
-    from provisa.core.models import Tag as TagModel, TagAssignment as TagAssignmentModel
+    from provisa.core.models import TagAssignment as TagAssignmentModel
     from provisa.core.repositories import tag as tag_repo
 
     if state.config is None:
@@ -2764,19 +2764,7 @@ async def _refresh_config_tags() -> None:  # REQ-1373/1377
     async with pool.acquire() as conn:
         tag_rows = await tag_repo.list_all(cast("Connection", conn))
         assignment_rows = await tag_repo.list_assignments(cast("Connection", conn))
-    state.config.tags = [
-        TagModel(
-            id=r["id"],
-            description=r["description"],
-            applies_to=list(r["applies_to"] or []),
-            is_system=bool(r["is_system"]),
-            derived=bool(r["derived"]),
-            reason_policy=r["reason_policy"],
-            expires_policy=r["expires_policy"],
-            param_policy=r["param_policy"],  # REQ-1467
-        )
-        for r in tag_rows
-    ]
+    state.config.tags = [tag_repo.as_model(r) for r in tag_rows]
     state.config.tag_assignments = [
         TagAssignmentModel(
             tag_id=r["tag_id"],

@@ -20,7 +20,7 @@ it. System-tag immutability is enforced at the mutation layer.
 # Requirements: REQ-1373, REQ-1375, REQ-1377
 
 import datetime as _dt
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from provisa.core import model_change, model_uri, nl_timestamp
 from provisa.core.ontology_exclusion import (
@@ -30,7 +30,7 @@ from provisa.core.ontology_exclusion import (
     technical_domains,
 )
 from provisa.core.registration_tags import MODEL, PERSON, SOURCE
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete as _delete, func, select, update
 
@@ -91,8 +91,28 @@ def _user_tag_row(row) -> dict:
     return {**dict(row._mapping), "derived": False}
 
 
+def as_model(row: Mapping[str, Any]) -> Tag:
+    """A tag :func:`list_all` reads, as the in-memory configuration holds it."""
+    return Tag(
+        id=row["id"],
+        description=row["description"],
+        applies_to=list(row["applies_to"] or []),
+        is_system=bool(row["is_system"]),
+        derived=bool(row["derived"]),
+        reason_policy=row["reason_policy"],
+        expires_policy=row["expires_policy"],
+        param_policy=row["param_policy"],  # REQ-1467
+        sensitive=bool(row["sensitive"]),  # REQ-1943
+        requires_citation=bool(row["requires_citation"]),  # REQ-2208
+        required=bool(row["required"]),
+        allowed_domains=list(row["allowed_domains"] or []),
+        copy_to_derived=row["copy_to_derived"],  # REQ-1375
+    )
+
+
 async def upsert(conn: "Connection", tag: Tag) -> None:  # REQ-1373, REQ-1919
-    """Create the tag, or replace its definition."""
+    """Create the tag, or replace its definition. One that leaves out whether the tag is copied to
+    derived columns, as a configuration file may, keeps what the stored tag says (REQ-1375)."""
     model_change.name("upsert", model_change.uri(model_uri.tag_uri, tag.id))  # REQ-1524
     # REQ-2248: a retired tag keeps its id; a save under it would bring it back.
     held = (await conn.execute_core(select(tags.c.retired).where(tags.c.id == tag.id))).fetchone()
@@ -125,7 +145,7 @@ async def upsert(conn: "Connection", tag: Tag) -> None:  # REQ-1373, REQ-1919
             "requires_citation",
             "required",
             "allowed_domains",
-            "copy_to_derived",
+            *(["copy_to_derived"] if "copy_to_derived" in tag.model_fields_set else []),
         ],
     )
 

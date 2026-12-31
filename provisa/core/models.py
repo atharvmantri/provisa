@@ -1388,6 +1388,13 @@ class Tag(BaseModel):  # REQ-1373, REQ-1375
     # REQ-1375: whether a column derived from one carrying the tag is given it (TAG_COPY_RULES).
     copy_to_derived: str = "never"
 
+    @field_validator("copy_to_derived")
+    @classmethod
+    def _known_copy_rule(cls, v: str) -> str:
+        if v not in TAG_COPY_RULES:
+            raise ValueError(f"copy_to_derived must be one of {TAG_COPY_RULES}")
+        return v
+
 
 # REQ-1375: the system tags are code-defined intrinsics — present in EVERY install, never
 # stored, seeded, edited, or deleted. Only user tags live in the tags table.

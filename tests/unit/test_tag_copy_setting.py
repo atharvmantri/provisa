@@ -33,6 +33,9 @@ from provisa.core.repositories import tag as tag_repo
 from provisa.security.sensitive import config_changes
 from tests.unit.gate_identity import grant
 
+#: The real one: the fixture puts it out of the saves' way.
+_REFRESH = schema_mutation._refresh_config_tags
+
 
 @pytest.fixture
 async def db(control_plane, monkeypatch):
@@ -133,3 +136,46 @@ async def test_a_configuration_changing_it_on_a_sensitive_tag_is_named(db):
     async with db.acquire() as conn:
         assert await config_changes(conn, config("never")) == ["tag secret (copy_to_derived)"]
         assert await config_changes(conn, config("any_use")) == []
+
+
+@pytest.mark.asyncio
+async def test_a_configuration_that_leaves_it_out_keeps_it(db):
+    from provisa.core.config_loader import apply_config, parse_config_dict
+
+    def config(**stated: str):
+        tags = [
+            {"id": "secret", "description": "Filed", "applies_to": ["column"], "sensitive": True},
+            {"id": "fresh", "description": "New", "applies_to": ["column"]},
+        ]
+        tags[0].update(stated)
+        return parse_config_dict(
+            {"sources": [], "domains": [], "tables": [], "roles": [], "tags": tags}
+        )
+
+    async def rule(conn, tag_id: str) -> tuple[str, str]:
+        tag = await tag_repo.get(conn, tag_id)
+        assert tag is not None
+        return tag["description"], tag["copy_to_derived"]
+
+    async with db.acquire() as conn:
+        assert await config_changes(conn, config()) == []
+        await apply_config(config(), conn)
+        assert await rule(conn, "secret") == ("Filed", "any_use")
+        assert await rule(conn, "fresh") == ("New", "never")
+        await apply_config(config(copy_to_derived="same_values"), conn)
+        assert await rule(conn, "secret") == ("Filed", "same_values")
+
+
+def test_a_configuration_naming_another_value_is_refused_by_name():
+    with pytest.raises(ValueError, match="copy_to_derived must be one of"):
+        Tag(id="mine", applies_to=["column"], copy_to_derived="sometimes")
+
+
+@pytest.mark.asyncio
+async def test_the_configuration_in_memory_holds_every_tag_as_stored(db, monkeypatch):
+    monkeypatch.setattr(schema_mutation, "_refresh_config_tags", _REFRESH)
+    held = SimpleNamespace(tags=[], tag_assignments=[])
+    monkeypatch.setattr(appmod.state, "config", held, raising=False)
+    await schema_mutation._refresh_config_tags()
+    [secret] = [t for t in held.tags if t.id == "secret"]
+    assert (secret.sensitive, secret.copy_to_derived) == (True, "any_use")
