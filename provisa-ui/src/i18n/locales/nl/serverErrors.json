@@ -229,9 +229,6 @@
       "no_answer_in_time": "Het model gaf binnen {{seconds}} seconden geen antwoord.",
       "empty_answer": "Het model gaf geen tekst terug."
     },
-    "config": {
-      "materialize_view_required": "Voor het materialiseren van een view, of het wijzigen van de query van een gematerialiseerde view, is het recht 'materialize_view' nodig in elk domein waartoe ze behoort of waaruit ze leest. Views: {{views}}. Domeinen: {{domains}}"
-    },
     "environments": {
       "in_use": "Naar {{env}} wordt nog verwezen door {{count}} item(s). Verwijder of wijzig elk daarvan en verwijder daarna opnieuw.",
       "owner_not_member": "{{user}} heeft omgeving {{env}} gemaakt, maar is geen lid van {{org}}; om erin als eigenaar te handelen is lidmaatschap vereist.",
@@ -641,13 +638,13 @@
       "trigger_table_unread": "Trigger {{trigger}}: hij staat op {{table}}, die uw rol {{role}} niet leest. Een agenttrigger handelt als u, dus staat hij op een tabel die u leest",
       "view_calls_agent": "Niet opgeslagen: de view {{view}} roept de agent {{agent}} aan, en een view roept geen agent aan. Vraag de agent in de instructie die de view leest.",
       "view_pivot_refused": "View '{{view}}' is niet opgeslagen. {{reason}}",
-      "materialize_view_required": "Voor het materialiseren van de view {{view}} is het recht 'materialize_view' nodig in elk domein waartoe ze behoort of waaruit ze leest: {{domains}}",
-      "metric_rewrites_materialized": "Het wijzigen van de metriek {{metric}} zou de query van de gematerialiseerde views {{views}} wijzigen; daarvoor is het recht 'materialize_view' nodig in elk domein waartoe ze behoren of waaruit ze lezen.",
       "view_sql_from_entity": "De SQL van view '{{view}}' wordt gegenereerd uit de entiteit '{{entity}}': wijzig de entiteit of maak een eigen view die deze leest",
       "view_sql_from_entities": "De SQL van view '{{view}}' wordt gegenereerd uit de entiteiten van de organisatie: wijzig de entiteit of maak een eigen view die deze leest",
       "view_sql_from_library": "De SQL van view '{{view}}' wordt gegenereerd uit de referentiebibliotheek: wijzig de documenten daarvan of maak een eigen view die deze leest",
       "view_sql_from_metrics": "De SQL van view '{{view}}' wordt gegenereerd uit de metrieken: wijzig die, of kies andere metrieken en dimensies, of maak een eigen view die deze leest",
-      "golden_record_materialized": "View '{{view}}' bevat de golden records van de entiteit '{{entity}}' en blijft daarom gematerialiseerd; verwijder de view om ze niet langer over te nemen"
+      "golden_record_materialized": "View '{{view}}' bevat de golden records van de entiteit '{{entity}}' en blijft daarom gematerialiseerd; verwijder de view om ze niet langer over te nemen",
+      "materialize_view_required": "Voor het materialiseren van de view {{view}} is het recht 'materialize_view' nodig in elk domein waartoe ze behoort of waaruit ze leest: {{domains}}",
+      "metric_rewrites_materialized": "Het wijzigen van de metriek {{metric}} zou de query van de gematerialiseerde views {{views}} wijzigen; daarvoor is het recht 'materialize_view' nodig in elk domein waartoe ze behoren of waaruit ze lezen."
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",
@@ -773,6 +770,8 @@
       "undefined_variable_property": "{{clause}} leest {{variable}}, die nergens in de opdracht wordt gebonden: een variabele wordt gebonden door een MATCH-patroon, WITH, UNWIND of CALL. Hier gebonden: {{bound}}. Bedoelde u {{suggestion}}? {{owner}} is gebonden aan :{{label}}, dat een eigenschap {{variable}} heeft.",
       "undefined_variable_properties": "{{clause}} leest {{variable}}, die nergens in de opdracht wordt gebonden: een variabele wordt gebonden door een MATCH-patroon, WITH, UNWIND of CALL. Hier gebonden: {{bound}}. Bedoelde u {{suggestions}}? Elk is gebonden aan een label met een eigenschap {{variable}}.",
       "non_finite_number": "Het antwoord bevat een getal dat JSON niet kan weergeven: {{column}} is {{value}}.",
+      "nested_too_deep": "De query is te diep genest om door deze engine te worden gepland. Elke hop van een pad voegt een niveau toe: geef het pad een hoplimiet, of een lagere.",
+      "too_many_stages": "De query heeft meer fasen dan deze engine in één query uitvoert. Elke hop van een pad voegt fasen toe: geef het pad een lagere hoplimiet of noem minder relatietypen.",
       "try_cast_needs_postgres_16": "toInteger, toFloat en toBoolean van een waarde die mogelijk niet converteert, vereisen PostgreSQL 16 of later op deze engine.",
       "relationship_unread": "Een relatie kon niet worden gelezen, dus de randen ervan worden niet getoond: {{statement}}: {{reason}}",
       "_modelPartKept": "De modelgegevens die deze instructie vóór de fout heeft geschreven, blijven behouden; wat ze in de grafsessie heeft geschreven, is ongedaan gemaakt."
@@ -1216,11 +1215,11 @@
     "agents": {
       "database_unavailable": "Het control plane is niet bereikbaar",
       "not_found": "Geen agent met de naam {{name}}",
-      "no_chat_page": "De agent {{name}} heeft geen chatpagina",
       "invalid": "De agent is ongeldig: {{reason}}",
       "unknown_reference": "De agent noemt een onderdeel ({{kind}}) dat niet bestaat: {{names}}",
       "change_not_permitted": "Dit zou de agent {{name}} wijzigen: daarvoor is {{right}} in {{domains}} nodig",
       "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}",
+      "no_chat_page": "De agent {{name}} heeft geen chatpagina",
       "approval_empty": "Zeg in uw eigen woorden wat hij mag doen zonder te vragen",
       "no_question": "Hier wacht geen vraag van dien aard op u",
       "question_names_no_change": "Deze vraag vraagt om geen wijziging",
@@ -1273,6 +1272,9 @@
       "term_not_offered": "Geen actieve term die u kunt kiezen heet {{type}}.",
       "separate_taken": "Er bestaat al een term met de naam {{name}}.",
       "bad_choice": "Kies een bestaande term, of een aparte, voor een type naam dat in tekst is gevonden."
+    },
+    "config": {
+      "materialize_view_required": "Voor het materialiseren van een view, of het wijzigen van de query van een gematerialiseerde view, is het recht 'materialize_view' nodig in elk domein waartoe ze behoort of waaruit ze leest. Views: {{views}}. Domeinen: {{domains}}"
     }
   }
 }
