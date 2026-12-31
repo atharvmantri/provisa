@@ -36,17 +36,21 @@ from provisa.transpiler.nested_reads import COMPUTES_ONCE
 #: walk (_t, _t2), a number of hops and, where a step is at several labels, which.
 _STEP = re.compile(r"_(?:near|far|met)_t\d*_(\d+)(?:_\d+)?")
 
+#: What it names what a step and those before it reached (gql.shortest_by_length.REACHED).
+_REACHED = re.compile(rf"{_STEP.pattern}_all")
+
 
 def _step_read(select: exp.Expr) -> str | None:
-    """The step ``select`` reads, where it reads one and nothing else."""
+    """The step, or the steps reached, ``select`` reads, where it reads one and nothing else."""
     source = select.args.get("from_")
     if source is None or select.args.get("joins") or not isinstance(source.this, exp.Table):
         return None
-    return source.this.name if _STEP.fullmatch(source.this.name) else None
+    name = source.this.name
+    return name if _STEP.fullmatch(name) or _REACHED.fullmatch(name) else None
 
 
 def _left_out(condition: exp.Expr) -> str | None:
-    """The earlier step ``condition`` leaves the nodes, or the pairs, of out."""
+    """The earlier step, or steps reached, ``condition`` leaves the nodes, or the pairs, of out."""
     if isinstance(condition, exp.Not) and isinstance(condition.this, exp.Exists):
         return _step_read(condition.this.this)
     return None
@@ -79,6 +83,23 @@ def _members(query: exp.Expr) -> list[exp.Expr]:
     if isinstance(query, exp.Union):
         return [*_members(query.this), *_members(query.expression)]
     return [query]
+
+
+def _each_step(held: exp.With) -> dict[str, set[str]]:
+    """Take the CTEs of what several steps reached off ``held``, and say which steps each was of:
+    a step's own name says itself."""
+    of: dict[str, set[str]] = {}
+    kept: list[exp.Expr] = []
+    for cte in held.expressions:
+        if _REACHED.fullmatch(cte.alias):
+            read = [str(_step_read(member)) for member in _members(cte.this)]
+            of[cte.alias] = set().union(*(of[name] for name in read))
+            continue
+        if _STEP.fullmatch(cte.alias):
+            of[cte.alias] = {cte.alias}
+        kept.append(cte)
+    held.set("expressions", kept)
+    return of
 
 
 def _fewest(answers: exp.Expr, to_itself: bool) -> exp.Select:
@@ -121,7 +142,11 @@ def each_step_read_once(said: str, tree: Any, target_dialect: str) -> Any:
         steps = {c.alias: c for c in held.expressions if _STEP.fullmatch(c.alias)}
         if not steps:
             continue
-        earlier = {name: _without_earlier(cte.this) for name, cte in steps.items()}
+        of = _each_step(held)
+        earlier = {
+            name: {step for read in _without_earlier(cte.this) for step in of[read]}
+            for name, cte in steps.items()
+        }
         for cte in held.expressions:
             read = [_step_read(member) for member in _members(cte.this)]
             if cte.alias in steps or not all(name in steps for name in read):

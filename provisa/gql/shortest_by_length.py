@@ -53,6 +53,9 @@ PLAIN_CTE = "plain_cte"
 #: On a check of whether a search stopped short (translator._cut_checks): the hops it searched.
 SEARCHED = "searched"
 
+#: Ends the name of a CTE of what a step and those before it reached (_Search.reached).
+REACHED = "_all"
+
 #: The reads one search's steps may be written in: the hops each takes, and for each hop the nearer
 #: steps it leaves out, so they grow by the square of the hop limit. This many take half a second to
 #: compile; a search of more is the recursive walk's, which names each relationship once.
@@ -213,6 +216,8 @@ class _Search:
     ctes: list[tuple[str, Any]] = dataclasses.field(default_factory=list)
     #: The hops into each step, by its CTE's name.
     into: dict[str, Any] = dataclasses.field(default_factory=dict)
+    #: The CTEs ``reached`` has written.
+    held: set[str] = dataclasses.field(default_factory=set)
 
     def reads(self, side: _Side, count: int) -> Iterator[int]:
         """What each of ``side``'s steps up to ``count`` reads, told before any is written."""
@@ -231,6 +236,23 @@ class _Search:
             self.into[side.step(n, label)] = hops
             nearer = 0 if self.trails else sum(label in side.at[before] for before in range(n))
             yield len(hops.rels) * (1 + nearer)
+
+    def reached(self, steps: list[str], keys: tuple[str, str]) -> str:
+        """The CTE of the ``keys`` of every row of ``steps``: the one there is, or those of all but
+        the last and the last's. What each step, and each length, leaves out is then one read, not
+        one of each before it: a search's reads grow by its hops, not by their square."""
+        if len(steps) == 1:
+            return steps[0]
+        name = f"{steps[-1]}{REACHED}"
+        if name not in self.held:
+            self.held.add(name)
+            before = self.reached(steps[:-1], keys)
+            rows = [
+                exp.select(*(_col(c, "_s") for c in keys)).from_(_read(cte, "_s"))
+                for cte in (before, steps[-1])
+            ]
+            self.ctes.append((name, _union(rows)))
+        return name
 
     def add(self, name: str, rows: Any, by: tuple[str, ...], keep: tuple[str, ...]) -> None:
         """``rows`` as the CTE ``name``: every one, or one for each value of ``by``."""
@@ -315,15 +337,16 @@ class _Search:
                 forward = self.edge(rel, hops, near, far, turned=True)
                 taken = concat(taken, forward, exp.Literal.string("|"))
             way.where(_untaken(taken, edge_key.copy()), copy=False)
-        for before in () if self.trails else range(n):
+        label = rel.target_label
+        before = [side.step(i, label) for i in range(n) if label in side.at[i]]
+        if before and not self.trails:
             # A node reached in fewer hops is on no shortest path at this many.
-            if rel.target_label in side.at[before]:
-                nearer = _none_in(
-                    side.step(before, rel.target_label),
-                    _eq(_col("end_id", "_s"), _col("end_id", "_a")),
-                    _eq(_col("cur_id", "_s"), _key(far, "_nxt")),
-                )
-                way.where(nearer, copy=False)
+            nearer = _none_in(
+                self.reached(before, ("end_id", "cur_id")),
+                _eq(_col("end_id", "_s"), _col("end_id", "_a")),
+                _eq(_col("cur_id", "_s"), _key(far, "_nxt")),
+            )
+            way.where(nearer, copy=False)
         if side.trail is not None:
             reached, edge = _hop_objects(
                 rel,
@@ -586,11 +609,12 @@ def shortest_by_length(
                         copy=False,
                     )
                 )
-                for shorter in found:
+                if found:
                     pair = (
                         _eq(_col("src_id", "_s"), _col("end_id", "_a")),
                         _eq(_col("cur_id", "_s"), _col("end_id", "_b")),
                     )
+                    shorter = search.reached(found, ("src_id", "cur_id"))
                     way.where(_none_in(shorter, *(() if one_pair else pair)), copy=False)
                 if named:
                     way.select(
