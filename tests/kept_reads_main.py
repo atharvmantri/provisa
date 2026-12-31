@@ -42,58 +42,6 @@ from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 from provisa.pgwire import _pipeline, served_plan
 from tests.settled_main import WithRoutes, epoch_moves, settled
 
-
-# Not for landing: what the look at sign-in saw, and who wrote what advances the access stamp.
-def _watch_the_look() -> None:
-    import re
-    import time
-    import traceback
-
-    import sqlalchemy as sa
-
-    from provisa.auth import access_watch, sign_in_turned_on
-    from tests.settled_main import _moves
-
-    writes = re.compile(
-        r"(INSERT INTO|UPDATE|DELETE FROM)\s+\S*(environments|user_\w+|local_users|simple_user_ids"
-        r"|superadmin_bootstrap|personal_access_tokens|config_stamp)",
-        re.IGNORECASE,
-    )
-
-    def _said(what: str) -> None:
-        _moves.append((time.time(), what))
-
-    @sa.event.listens_for(sa.engine.Engine, "before_cursor_execute")
-    def _wrote(_conn: Any, _cur: Any, sql: str, args: Any, _ctx: Any, _many: Any) -> None:
-        if writes.search(sql):
-            stack = "".join(traceback.format_stack(limit=14)[:-1])
-            _said(f"WRITE {sql[:200]} {args!r:.200}\n{stack}")
-
-    read = access_watch.AccessWatch._read
-
-    def _read(self: Any, conn: Any, schemas: list[str]) -> None:
-        began = time.time()
-        read(self, conn, schemas)
-        held = [self.stamps.current(p) for p in self._planes.values()]
-        _said(
-            f"READ from {began} of {schemas}: {[h and (h.platform, h.home, h.org) for h in held]}"
-        )
-
-    access_watch.AccessWatch._read = _read  # type: ignore[method-assign]
-    still = sign_in_turned_on.still_off
-
-    def _still_off(state: Any) -> bool:
-        held = access_watch.of(state).stamps.current(sign_in_turned_on._planes(state))
-        seen = sign_in_turned_on._seen
-        answer = still(state)
-        _said(f"LOOK {answer} held {held and held.platform} seen {seen and seen.stamp}")
-        return answer
-
-    sign_in_turned_on.still_off = _still_off
-
-
-_watch_the_look()
-
 #: Why the last read that was not kept was not.
 _last: list[str] = [""]
 

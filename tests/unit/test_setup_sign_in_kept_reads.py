@@ -16,23 +16,32 @@ without Python, on a real server."""
 from __future__ import annotations
 
 import asyncio
+import time
 import types
 from pathlib import Path
 
 import pytest
+import sqlalchemy as sa
 import yaml
 
 from provisa._encoders.token import BOUND_S
-from provisa.auth import sign_in_turned_on
+from provisa.api.kept_reads import TEND_S
+from provisa.auth import access_watch, sign_in_turned_on
 from provisa.core.database import Database, create_engine_from_url
+from provisa.core.schema_admin import local_users
+from tests.integration.mcp_pin import PRINCIPAL
+from tests.integration.worker_boot_harness import kept_reads_settled
 from tests.unit.test_http_graphql_adapter import (
     _AUTH,
+    _PYTHONS,
     _TRIPS,
     _ask,
+    _kept,
     _signed_in,
     _launched,
     _state,
     _stays_kept,
+    _watcher,
     postgres,  # noqa: F401
 )
 
@@ -75,3 +84,33 @@ def test_a_kept_read_asks_for_a_sign_in_once_setup_answered(server):
     # And this worker signs people in, by the configuration setup wrote.
     who = _signed_in(server, "newcomer", "analyst")
     assert _ask(server, query, variables, **who).status == 200
+
+
+def test_an_account_written_before_a_server_is_settled_ends_no_read_kept_after(server):
+    """The launcher writes one once the server is up (``WorkerBoot._seat``). The server's watcher is
+    held still meanwhile, as when that write falls between two of its looks."""
+    query, variables = _TRIPS
+    assert _ask(server, query, variables, **_PYTHONS).status == 200  # its stamps are watched
+    _watcher(server, reads=False)
+    engine = create_engine_from_url(server.url)
+    try:
+        with engine.begin() as conn:
+            wrote = conn.execute(
+                sa.update(local_users)
+                .where(local_users.c.id == PRINCIPAL)
+                .values(display_name="written again")
+            )
+            assert wrote.rowcount == 1
+    finally:
+        engine.dispose()
+    kept_reads_settled(server)
+    _kept(server, query, variables)
+    _watcher(server, reads=True)
+
+    # Longer than the watcher takes to read, and the look at the kept reads to compare.
+    until = time.monotonic() + access_watch.EVERY_S + TEND_S + 1.5
+    while time.monotonic() < until:
+        served = _state(server)["served"]
+        assert _ask(server, query, variables).status == 200
+        assert _state(server)["served"] == served + 1
+        time.sleep(0.02)
