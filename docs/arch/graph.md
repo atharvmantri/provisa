@@ -36,7 +36,7 @@ The row is the record. A server process keeps the arrays it last read or wrote o
 
 A projection stored as JSON, the form before the arrays, is refused with a word to project it again. Projecting under the same name replaces it.
 
-`gds.graph.project` and `gds.graph.project.cypher` read their queries as columns, so no row of a large read is held as a Python object. A query that returns nodes or relationships themselves is still read by rows.
+`gds.graph.project` and `gds.graph.project.cypher` read their queries as columns, and keep node ids and texts as positions in an array. How the answer arrives depends on the engine. PostgreSQL's comes in batches from a cursor, unless the server has to buffer that read (a role's own time limit, for one). DuckDB's comes as an Arrow table, whose ids and numbers never become Python rows. An engine whose driver gives rows holds them until the columns are made. A query that returns nodes or relationships themselves is read by rows.
 
 Only structure is read. Property projections, relationship weights and seed values are refused by name.
 
