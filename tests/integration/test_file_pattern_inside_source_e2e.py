@@ -522,6 +522,62 @@ def _kept_answers(srv) -> int:
     return httpx.get(f"{srv.base_url}/test/state", timeout=60).json()["served"]
 
 
+def _subscribe(srv, table: str) -> tuple[list[int] | None, str]:
+    """The answer to a subscription: refused before its stream opens, or the open stream's []."""
+    with httpx.stream(
+        "GET", f"{srv.base_url}/data/subscribe/{table}", headers=_HEADERS, timeout=60
+    ) as r:
+        return ([], "") if r.status_code == 200 else (None, r.read().decode())
+
+
+def _replaced(renewed: Path, packed: Path, beside: Path) -> None:
+    """A file and a folder replaced by links that lead out, and a Parquet file by a Brotli one."""
+    (renewed / "lf.csv").unlink()
+    (renewed / "lf.csv").symlink_to(beside / "ledger.csv")
+    (renewed / "ld" / "ledger.csv").unlink()
+    (renewed / "ld").rmdir()
+    (renewed / "ld").symlink_to(beside)
+    _packed(packed / "bp.parquet", 888, "brotli")
+
+
+def _put_back(renewed: Path, packed: Path) -> None:
+    (renewed / "lf.csv").unlink()
+    (renewed / "lf.csv").write_text("id,amount\n5,50\n")
+    (renewed / "ld").unlink()
+    (renewed / "ld").mkdir()
+    (renewed / "ld" / "ledger.csv").write_text("id,amount\n6,60\n")
+    _packed(packed / "bp.parquet", 3, "zstd")
+
+
+def _kept_reads_are_refused(srv, folders: tuple[Path, Path, Path], ids: dict, on_pg: bool) -> None:
+    """The reads a kept plan answers, with no view in the model: a stored view's refresh changes
+    the model, and drops every kept plan."""
+    renewed, packed, beside = folders
+    fields = _fields(srv)
+    # DuckDB keeps either; PostgreSQL one that states its most rows (kept_reads.most_rows).
+    given = ("(limit: 5)",) if on_pg else ("", "(limit: 5)")
+    reads = [(name, fields[name.replace("_", "")], how) for name in ids for how in given]
+    for name, field, how in reads:
+        for _ in range(30):
+            before = _kept_answers(srv)
+            got, text = _graphql_ids(srv, field, how)
+            # postgres_fdw sends the LIMIT of a connection's first reads to the adapter's server as
+            # ``5::bigint``, which that server does not parse: those reads fail, and are made again.
+            assert got == ids[name] or (on_pg and "08006" in text), (name, how, text)
+            if _kept_answers(srv) > before:
+                break
+        else:
+            assert on_pg, f"{name}{how}: no read of it was answered by a kept plan"
+    _replaced(renewed, packed, beside)
+    for _ in range(3):
+        for name, field, how in reads:
+            got, text = _graphql_ids(srv, field, how)
+            assert got is None and _REASONS[name] in text, (name, how, got, text)
+    _put_back(renewed, packed)
+    for name, wanted in ids.items():
+        _wait_ids(srv, name, wanted)
+
+
 def test_no_read_is_answered_from_a_file_replaced_while_the_server_runs(served, request):
     """However a statement reaches the engine: sent once, kept, prepared, through a view, through a
     stored view that went stale, from a replica, or as the view's own refresh."""
@@ -536,6 +592,8 @@ def test_no_read_is_answered_from_a_file_replaced_while_the_server_runs(served, 
     ids = {"lf": [5], "ld_ledger": [6], "bp": [3]}
     for name, wanted in {**ids, "a_1": [1]}.items():
         _wait_ids(srv, name, wanted)
+    on_pg = request.node.callspec.params["served"] == "pg"
+    _kept_reads_are_refused(srv, (renewed, packed, beside), ids, on_pg)
     views = {}
     for name in ids:
         body = "SELECT id, amount, row_number() OVER (ORDER BY id) AS n"
@@ -572,8 +630,6 @@ def test_no_read_is_answered_from_a_file_replaced_while_the_server_runs(served, 
         asks[f"graphql {name}"] = (table, lambda f=of: _graphql_ids(srv, f))
         asks[f"graphql limited {name}"] = (table, lambda f=of: _graphql_ids(srv, f, "(limit: 5)"))
         asks[f"prepared {name}"] = (table, lambda n=name: _prepared_ids(conn, n))
-    before = _kept_answers(srv)
-    on_pg = request.node.callspec.params["served"] == "pg"
     for ask, (table, read) in asks.items():
         # postgres_fdw sends a bounded read's LIMIT to the adapter's server as ``5::bigint``, which
         # that server does not parse: such a read is asked of here once it is to be refused.
@@ -582,15 +638,7 @@ def test_no_read_is_answered_from_a_file_replaced_while_the_server_runs(served, 
         for _ in range(4):
             got, text = read()
             assert got == ids[table], (ask, text)
-    if not on_pg:
-        assert _kept_answers(srv) > before, "no read was answered by a kept plan"
-
-    (renewed / "lf.csv").unlink()
-    (renewed / "lf.csv").symlink_to(beside / "ledger.csv")
-    (renewed / "ld" / "ledger.csv").unlink()
-    (renewed / "ld").rmdir()
-    (renewed / "ld").symlink_to(beside)
-    _packed(packed / "bp.parquet", 888, "brotli")
+    _replaced(renewed, packed, beside)
 
     refused: set[str] = set()
     refreshed: set[str] = set()
@@ -620,6 +668,9 @@ def test_no_read_is_answered_from_a_file_replaced_while_the_server_runs(served, 
                 ], answer
         time.sleep(1)
     conn.close()
+    for name in ids:
+        got, text = _subscribe(srv, name)
+        assert got is None and _REASONS[name] in text, (name, text)
     assert refreshed == {f"hand_{name}" for name in ids}
     unrefused = {a for a in asks if not a.split()[-1].startswith("hand_")} - refused
     assert not unrefused, unrefused

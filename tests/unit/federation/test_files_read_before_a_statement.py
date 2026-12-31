@@ -22,7 +22,7 @@ import pyarrow.parquet as pq
 import pytest
 import sqlglot
 
-from provisa.core.models import Source, SourceType
+from provisa.core.models import Column, Source, SourceType
 from provisa.federation import file_reads
 from provisa.federation import pgwire_replica as pr
 from provisa.federation.engine import (
@@ -51,6 +51,8 @@ def _state(**more):
             {"source_id": "crm", "schema_name": "public", "table_name": "a"},
         ],
         "replica_routes": ReplicaRoutes(),
+        "view_sql_map": {},
+        "schema_build_cache": {"tables": []},
     }
     return SimpleNamespace(**{**state, **more})
 
@@ -123,15 +125,35 @@ class _Ran(Exception):
     """The engine was given the statement."""
 
 
+#: What the engine's backend runs a statement with.
+_RUNS = {
+    "execute",
+    "execute_sync",
+    "execute_arrow",
+    "execute_stream",
+    "execute_read",
+    "kept_read",
+    "lent_read",
+    "describe_sync",
+    "ctas_redirect",
+    "write_result_file",
+    "refresh_live_relations",
+    "borrow_raw_pg_connection",
+}
+
+
 class _Backend:
-    """Stands in for the engine: whatever runs a statement on it says so."""
+    """The engine's own backend, but whatever runs a statement on it says so and runs none."""
 
     local_result_formats = frozenset({"parquet"})
 
     def __init__(self, real) -> None:
-        self.bound_physical = real.bound_physical
+        self._real = real
 
     def __getattr__(self, name):
+        if name not in _RUNS:
+            return getattr(self._real, name)
+
         def _run(*_a, **_k):
             raise _Ran(name)
 
@@ -314,3 +336,59 @@ def test_a_read_sent_to_a_lent_connection_is_kept_only_where_it_reads_no_file(
     else:
         with pytest.raises(kept_reads.Pythons, match="files it reads are asked of"):
             kept_reads.check_route(plan, ("int4",), state)
+
+
+async def _hot_table(rt: EngineRuntime, schema: str, table: str) -> None:
+    from provisa.cache.hot_tables import HotTableManager
+
+    manager = object.__new__(HotTableManager)
+
+    async def _reading(_table_id):
+        return object()
+
+    manager.reading = _reading  # type: ignore[method-assign] -- held: nothing refuses it
+    await manager.load_table(rt, 1, table, schema, "drop", "id", {"id": "integer"})
+
+
+def _registered(schema: str, table: str) -> SimpleNamespace:
+    column = Column(name="id", data_type="integer", visible_to=[])
+    return SimpleNamespace(table_name=table, schema_name=schema, columns=[column])
+
+
+async def _event_rows(rt: EngineRuntime, schema: str, table: str) -> None:
+    from provisa.events.source_loader import engine_table_rows
+
+    await engine_table_rows(rt, SimpleNamespace(id="drop"), _registered(schema, table))
+
+
+async def _event_keys(rt: EngineRuntime, schema: str, table: str) -> None:
+    from provisa.events.source_loader import SourceRowLoader
+
+    source = Source(id="drop", type=SourceType.files, path="/drop")
+    await SourceRowLoader(rt).load_keys(source, _registered(schema, table), ["id"], [(1,)])
+
+
+async def _replica_build(rt: EngineRuntime, schema: str, table: str) -> None:
+    from sqlglot import exp
+
+    from provisa.federation.replica_source import EngineTableSource
+
+    of = exp.table_(table, db=schema, catalog="drop", quoted=True)
+    read = EngineTableSource(rt, of, in_place=True, projection=[exp.column("id")], where=None)
+    async for _batch in read.batches(10):
+        pass
+
+
+@pytest.mark.parametrize("engine", ["duckdb", "pg"])
+@pytest.mark.parametrize("what", ["file", "folder", "brotli"])
+@pytest.mark.parametrize("read", [_hot_table, _event_rows, _event_keys, _replica_build])
+async def test_what_reads_a_source_for_itself_is_refused_too(source, engine, what, read):
+    rt = EngineRuntime(_ENGINES[engine](), _state())
+    rt._backend = _Backend(rt._backend)  # noqa: SLF001
+    rt.require = lambda _capability: None  # type: ignore[method-assign]
+    table = {"file": "lf", "folder": "ld__b", "brotli": "bp"}[what]
+    with pytest.raises(_Ran):
+        await read(rt, "drop", table)
+    source(what)
+    with pytest.raises((BrotliParquetRefused, file_reads.TableReadOutsideSource)):
+        await read(rt, "drop", table)
