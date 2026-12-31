@@ -645,7 +645,23 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
         if changes:
             raise ApiError(403, "import.sensitive_data_required", refusal(changes))
 
+    from provisa.api.admin.materialize_right import config_refusal
+
     async with state.model_db.acquire() as conn:
+        try:
+            unheld = await config_refusal(
+                conn, getattr(request.state, "identity", None), state, config
+            )
+        except ValueError as exc:  # its metrics do not compile, so applying it is refused too
+            raise ApiError(400, "import.invalid_config", f"config is not valid: {exc}") from exc
+        if unheld is not None:
+            raise ApiError(  # REQ-2516
+                403,
+                "import.materialize_view_required",
+                unheld.message,
+                views=unheld.views,
+                domains=unheld.domains,
+            )
         # REQ-1327/REQ-1337: an imported role passes what the role forms ask, and carries only
         # rights its importer holds.
         await require_roles_definable(conn, request, config)
@@ -665,6 +681,12 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
     )
     from provisa.core.repositories.key_size import KeyColumnUnsized
     from provisa.core.repositories.relationship import ColumnNotRegistered
+    from provisa.file_source.files_glob import (
+        FileColumnsDiffer,
+        FileGlobMatchesNothing,
+        FileOutsideSourceGlob,
+        FileTypesDiffer,
+    )
 
     async with state.model_db.acquire() as conn:
         held = await registered_identities(conn, config)
@@ -678,13 +700,18 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
     # Refused by name, as its dry run refuses it: the file turns domains off over tables outside
     # the default domain, or states no domain mode and places a table outside the one domain of an
     # org with domains off (REQ-1919), or relates a column that is not registered (REQ-2400), or
-    # carries a row rule or write grant the model does not answer (REQ-1676).
+    # carries a row rule or write grant the model does not answer (REQ-1676), or a file pattern
+    # that is no table of its source (REQ-788).
     except (
         PlacedOutsideOneDomain,
         TablesOutsideDefaultDomain,
         ColumnNotRegistered,
         RowRuleRefused,
         MetricNotCompiled,  # REQ-2438
+        FileColumnsDiffer,
+        FileGlobMatchesNothing,
+        FileOutsideSourceGlob,
+        FileTypesDiffer,
     ) as refused:
         raise ApiError(
             400, "import.refused", str(refused), refusal=type(refused).__name__

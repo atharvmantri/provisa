@@ -189,6 +189,15 @@ def _rebuild_schemas(*, if_stale: bool = False) -> Coroutine[Any, Any, bool]:
     return rebuild(if_stale=True) if if_stale else rebuild()
 
 
+def _generator_type(row: Any) -> Any:  # REQ-2281
+    """What generates the SQL of the registered table ``row``, None for any other table."""
+    from provisa.api.admin._generated_view import generator_of
+    from provisa.api.admin.types import ViewGeneratorType
+
+    by = generator_of(row)
+    return None if by is None else ViewGeneratorType(kind=by.kind, entity=by.name)
+
+
 def _compute_can_deploy_to_db(
     view_sql: str,
     all_tables: list,
@@ -538,6 +547,7 @@ async def _fetch_table_with_columns(
         user_can_deploy
         and row["source_id"] == DERIVED_SOURCE_ID
         and view_sql
+        and _generator_type(row) is None  # REQ-2281: not deployed (deploy_refusal)
         and all_tables is not None
     ):
         can_deploy = _compute_can_deploy_to_db(view_sql, all_tables)
@@ -604,6 +614,7 @@ async def _fetch_table_with_columns(
         read_wait=row["read_wait"],  # REQ-2224
         freshness_gate=row["freshness_gate"],  # REQ-860
         view_metrics=_view_metrics_type_from_row(row.get("view_metrics")),  # REQ-1318
+        generated_from=_generator_type(row),  # REQ-2281
         change_signal=row.get("change_signal"),
         probe_query=row.get("probe_query"),
         probe_type=row.get("probe_type"),

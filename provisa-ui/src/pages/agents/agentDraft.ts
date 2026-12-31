@@ -63,6 +63,14 @@ export const EMPTY_AGENT: AgentDefinition = {
   plan: [{ name: "answer", does: "model" }],
 };
 
+/** The fields an agent must have to exist (REQ-2465). */
+export type AgentEssential = "name" | "domain" | "roles";
+
+/** Whether one of them is not given yet. */
+export function lacksEssentials(agent: AgentDefinition): boolean {
+  return agent.name.trim() === "" || agent.domainId === "" || agent.roles.length === 0;
+}
+
 /** The agent as its form holds it: what the server adds to a definition it answers is dropped. */
 export function draftOf(agent: AgentDefinition): AgentDefinition {
   return Object.fromEntries(

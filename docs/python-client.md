@@ -86,7 +86,22 @@ df = client.flight_df("{ orders { id amount region } }")
 Flight connects to port 8815 by default. Override with `flight_port=`:
 
 ```python
-client = ProvisaClient("http://prod.example.com", flight_port=8815)
+client = ProvisaClient("https://prod.example.com", flight_port=8815)
+```
+
+#### Flight over TLS
+
+Your token travels on the Flight connection, so the client encrypts it whenever the server's URL is `https://`. It then dials `grpc+tls://` and checks the server's certificate and host name. An `http://` URL dials plain `grpc://`.
+
+If the certificate doesn't check out, or the Flight port isn't serving TLS, the call raises `pyarrow.flight.FlightUnavailableError`. The client never retries without TLS.
+
+`flight_tls=` overrides the choice made from the URL. Pass `False` when an https API sits in front of a plaintext Flight port on a private network, or `True` when only the Flight port serves TLS.
+
+A server whose certificate comes from a private authority, or is self-signed, needs that authority named before Python starts. HTTP and Flight read different variables:
+
+```bash
+export SSL_CERT_FILE=/path/to/ca.pem                       # HTTP requests
+export GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=/path/to/ca.pem    # Arrow Flight
 ```
 
 ### Catalog Exploration
@@ -103,6 +118,7 @@ tables_df = client.list_tables()
 | `token` | `None` | Bearer credential, either a provider token or a personal access token; omit for password auth |
 | `role` | `None` | Role to act as, sent as `X-Provisa-Role` and honored only when assigned to the user; omit to run as the identity's own role |
 | `flight_port` | `8815` | Arrow Flight gRPC port |
+| `flight_tls` | `None` | Whether Flight uses TLS; `None` follows `url`, so `https://` means TLS |
 
 ### Error Handling
 
@@ -150,7 +166,7 @@ df = provisa_client.query("SELECT region, amount FROM shop.orders")
 admin_view = provisa_client.query("SELECT region, amount FROM shop.orders", role="org_admin")
 ```
 
-`role=` acts as that role for one read, sent as `X-Provisa-Role`. The server honours it only for a role you hold. The read goes over Arrow Flight; set `transport` to `http` to send it to `/data/query` instead. `await provisa_client.aquery(...)` is the awaitable form.
+`role=` acts as that role for one read, sent as `X-Provisa-Role`. The server honours it only for a role you hold. The read goes over Arrow Flight, [encrypted when the URL is `https://`](#flight-over-tls); set `transport` to `http` to send it to `/data/query` instead, as an https deployment whose Flight port is plaintext needs. `await provisa_client.aquery(...)` is the awaitable form.
 
 The connection is read from the first place that names each setting:
 
@@ -222,7 +238,7 @@ GraphQL responses carry the data under a root field name; `query_df()` extracts 
 df = client.flight_df("SELECT * FROM events")
 ```
 
-Arrow preserves column types. Integers stay integers and timestamps stay timestamps, which JSON can't promise. When the schema matters, that alone is reason to prefer Flight.
+For a SQL or GraphQL query, Arrow preserves column types. Integers stay integers and timestamps stay timestamps, which JSON can't promise. When the schema matters, that alone is reason to prefer Flight. A Cypher result has column types of its own: see [Export large Cypher results with Arrow Flight](cypher-over-flight.md#what-each-value-looks-like-in-arrow).
 
 Flight connects on port 8815 by default. Pass `flight_port=` to the `ProvisaClient` constructor if your server uses a different port.
 
@@ -420,4 +436,4 @@ with adbc_connect("http://localhost:8001", user="alice", password="secret") as c
         table = cur.fetch_arrow_table()
 ```
 
-ADBC connects to the Flight server on port 8815 by default. Pass `port=` to reach a Flight server bound to a non-default port.
+ADBC connects to the Flight server on port 8815 by default. Pass `port=` to reach a Flight server bound to a non-default port. It chooses TLS from the URL as `ProvisaClient` does, with the same `flight_tls=` override: see [Flight over TLS](#flight-over-tls).

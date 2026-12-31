@@ -232,7 +232,8 @@
     "environments": {
       "in_use": "{{env}} ainda é referenciado por {{count}} item(ns). Remova ou altere cada um e exclua novamente.",
       "owner_not_member": "{{user}} criou o ambiente {{env}}, mas não é membro de {{org}}; atuar nele como proprietário exige ser membro.",
-      "token_addresses_another": "Este token foi emitido para o ambiente {{token_env}} e não pode agir sobre {{env}}."
+      "token_addresses_another": "Este token foi emitido para o ambiente {{token_env}} e não pode agir sobre {{env}}.",
+      "materialize_view_required": "Materializar uma view, ou alterar a consulta de uma view materializada, exige o direito 'materialize_view' em cada domínio a que ela pertence ou que lê. Views: {{views}}. Domínios: {{domains}}"
     },
     "front_door": {
       "coordinator_waking": "O ambiente está iniciando. Ficará pronto em cerca de cinco minutos.",
@@ -636,7 +637,14 @@
       "trigger_agent_required": "Gatilho {{trigger}}: um gatilho de agente indica o agente que ele inicia",
       "trigger_table_unread": "Gatilho {{trigger}}: está em {{table}}, que sua função {{role}} não lê. Um gatilho de agente age como você, então deve estar em uma tabela que você lê",
       "view_calls_agent": "Não salvo: a visão {{view}} chama o agente {{agent}}, e uma visão não chama nenhum agente. Pergunte ao agente na instrução que lê a visão.",
-      "view_pivot_refused": "A view '{{view}}' não foi salva. {{reason}}"
+      "view_pivot_refused": "A view '{{view}}' não foi salva. {{reason}}",
+      "view_sql_from_entity": "O SQL da exibição '{{view}}' é gerado a partir da entidade '{{entity}}': altere a entidade ou crie uma exibição própria que a leia",
+      "view_sql_from_entities": "O SQL da exibição '{{view}}' é gerado a partir das entidades da organização: altere a entidade ou crie uma exibição própria que a leia",
+      "view_sql_from_library": "O SQL da exibição '{{view}}' é gerado a partir da biblioteca de referência: altere os documentos dela ou crie uma exibição própria que a leia",
+      "view_sql_from_metrics": "O SQL da exibição '{{view}}' é gerado a partir das suas métricas: altere-as, mude as métricas e dimensões que a compõem ou crie uma exibição própria que a leia",
+      "golden_record_materialized": "A exibição '{{view}}' contém os registros mestres da entidade '{{entity}}', por isso continua materializada; remova a exibição para deixar de adotá-los",
+      "materialize_view_required": "Materializar a view {{view}} exige o direito 'materialize_view' em cada domínio a que ela pertence ou que lê: {{domains}}",
+      "metric_rewrites_materialized": "Alterar a métrica {{metric}} mudaria a consulta das views materializadas {{views}}, o que exige o direito 'materialize_view' em cada domínio a que pertencem ou que leem."
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",
@@ -762,6 +770,8 @@
       "undefined_variable_property": "{{clause}} lê {{variable}}, que nada na instrução vincula: uma variável é vinculada por um padrão MATCH, WITH, UNWIND ou CALL. Vinculadas aqui: {{bound}}. Você quis dizer {{suggestion}}? {{owner}} está vinculada a :{{label}}, que tem uma propriedade {{variable}}.",
       "undefined_variable_properties": "{{clause}} lê {{variable}}, que nada na instrução vincula: uma variável é vinculada por um padrão MATCH, WITH, UNWIND ou CALL. Vinculadas aqui: {{bound}}. Você quis dizer {{suggestions}}? Cada uma está vinculada a um rótulo com uma propriedade {{variable}}.",
       "non_finite_number": "A resposta contém um número que o JSON não consegue representar: {{column}} é {{value}}.",
+      "nested_too_deep": "A consulta está aninhada a uma profundidade grande demais para este motor planejar. Cada salto de um caminho acrescenta um nível: dê ao caminho um limite de saltos, ou um menor.",
+      "too_many_stages": "A consulta tem mais etapas do que este motor executa em uma consulta. Cada salto de um caminho acrescenta etapas: dê ao caminho um limite de saltos menor ou indique menos tipos de relacionamento.",
       "try_cast_needs_postgres_16": "toInteger, toFloat e toBoolean de um valor que pode não ser convertido exigem PostgreSQL 16 ou posterior neste motor.",
       "relationship_unread": "Não foi possível ler um relacionamento, então suas arestas não são exibidas: {{statement}}: {{reason}}",
       "_modelPartKept": "Os dados do modelo que esta instrução gravou antes de falhar são mantidos; o que ela gravou na sessão de grafo foi desfeito."
@@ -1028,7 +1038,8 @@
     "import": {
       "include_outside_upload": "{{path}} está fora do projeto enviado; um projeto lê apenas os seus próprios arquivos.",
       "filter_value_refused": "{{value}} não pode ser um valor em um filtro de permissão: um valor é uma string, um número, true, false, null, uma lista destes ou uma variável de sessão.",
-      "filter_operator_refused": "{{operator}} não é um operador com o qual um filtro de permissão possa ser convertido."
+      "filter_operator_refused": "{{operator}} não é um operador com o qual um filtro de permissão possa ser convertido.",
+      "materialize_view_required": "Materializar uma view, ou alterar a consulta de uma view materializada, exige o direito 'materialize_view' em cada domínio a que ela pertence ou que lê. Views: {{views}}. Domínios: {{domains}}"
     },
     "relationship": {
       "name_taken": "O nome '{{name}}' já é usado pelo relacionamento '{{held_by}}'. Dê outro nome a este.",
@@ -1261,6 +1272,9 @@
       "term_not_offered": "Nenhum termo em serviço que você possa escolher se chama {{type}}.",
       "separate_taken": "Já existe um termo chamado {{name}}.",
       "bad_choice": "Escolha um termo existente, ou um separado, para um tipo de nome encontrado no texto."
+    },
+    "config": {
+      "materialize_view_required": "Materializar uma view, ou alterar a consulta de uma view materializada, exige o direito 'materialize_view' em cada domínio a que ela pertence ou que lê. Views: {{views}}. Domínios: {{domains}}"
     }
   }
 }

@@ -46,12 +46,15 @@ refresh it asked for runs in the background.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import time
-from collections.abc import AsyncGenerator, Iterable
+import uuid
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from provisa.core.models import SourceType
@@ -326,6 +329,8 @@ def read_as_empty(tree: exp.Expr, no_rows: NoRows) -> exp.Expr:
     surface."""
     import sqlglot.expressions as exp
 
+    from provisa.compiler.join_groups import put_in_place
+
     for node in list(tree.find_all(exp.Table)):
         columns = no_rows.columns.get(node.name)
         if columns is None:
@@ -340,7 +345,7 @@ def read_as_empty(tree: exp.Expr, no_rows: NoRows) -> exp.Expr:
                 for name, type_ in columns
             )
         ).where(exp.false())
-        node.replace(empty.subquery(exp.to_identifier(node.alias_or_name, quoted=True)))
+        put_in_place(node, empty.subquery(exp.to_identifier(node.alias_or_name, quoted=True)))
     return tree
 
 
@@ -1664,15 +1669,157 @@ def _row_stale(
 
 
 async def _tombstone_keys(
-    conn: Any, table: Any, pk_columns: list[str], keys: list[tuple[Any, ...]]
+    conn: Any, table: Any, pk_columns: list[str], keys: list[tuple[Any, ...]], fetched_at: datetime
 ) -> None:
+    """Delete the cached rows of ``keys`` landed before the fetch begun at ``fetched_at`` said they
+    are gone. What that fetch itself landed, or a later one, is left."""
+    from provisa.federation.materialize_exec import _ROW_CACHED_AT, LAND_BATCH_ROWS
+
+    for start in range(0, len(keys), LAND_BATCH_ROWS):
+        await conn.execute_core(
+            table.delete()
+            .where(_named(table, pk_columns, keys[start : start + LAND_BATCH_ROWS]))
+            .where(table.c[_ROW_CACHED_AT] < fetched_at)
+        )
+
+
+def _named(table: Any, pk_columns: list[str], keys: list[tuple[Any, ...]]) -> Any:
+    """The rows of ``table`` holding one of ``keys``."""
     from sqlalchemy import tuple_
 
-    if not keys:
-        return
-    pk_cols = [table.c[c] for c in pk_columns]
-    cond = pk_cols[0].in_([k[0] for k in keys]) if len(pk_cols) == 1 else tuple_(*pk_cols).in_(keys)
-    await conn.execute_core(table.delete().where(cond))
+    pk = [table.c[c] for c in pk_columns]
+    return pk[0].in_([k[0] for k in keys]) if len(pk) == 1 else tuple_(*pk).in_(keys)
+
+
+def _same_form(key: Iterable[Any]) -> tuple[Any, ...]:
+    """A key as it is compared with the store's own: a source may give a numeric as a float where
+    the store gives a Decimal, or a uuid as an object where the store gives its text."""
+    return tuple(
+        Decimal(str(v)) if isinstance(v, float) else str(v) if isinstance(v, uuid.UUID) else v
+        for v in key
+    )
+
+
+async def _land_unless_newer(
+    conn: Any,
+    table: Any,
+    pk_columns: list[str],
+    rows: list[dict],
+    *,
+    fetched_at: datetime,
+    reap_horizon: int,
+) -> None:
+    """Upsert ``rows``, which a fetch begun at ``fetched_at`` returned, but a row the cache holds
+    from a fetch begun later: that copy is the newer one, and the record of what the later fetch
+    brought counts on it (REQ-1865)."""
+    from sqlalchemy import select
+
+    from provisa.federation.materialize_exec import (
+        _ROW_CACHED_AT,
+        LAND_BATCH_ROWS,
+        land_rows,
+        lock_landing,
+    )
+
+    async with conn.transaction():
+        await lock_landing(conn, table)
+        for start in range(0, len(rows), LAND_BATCH_ROWS):
+            batch = rows[start : start + LAND_BATCH_ROWS]
+            keys = [tuple(row.get(c) for c in pk_columns) for row in batch]
+            newer = await conn.execute_core(
+                select(*[table.c[c] for c in pk_columns])
+                .where(_named(table, pk_columns, keys))
+                .where(table.c[_ROW_CACHED_AT] > fetched_at)
+            )
+            kept = {_same_form(row) for row in newer.fetchall()}
+            await land_rows(
+                conn,
+                table,
+                pk_columns,
+                [row for row, key in zip(batch, keys, strict=True) if _same_form(key) not in kept],
+                resolved_cache_ttl=reap_horizon,
+                now=fetched_at,
+            )
+
+
+async def replace_fetched(
+    conn: Any,
+    table: Any,
+    pk_columns: list[str],
+    *,
+    selected: list[Any],
+    batches: Callable[[], Iterable[list[dict]]],
+    asked: list[tuple[Any, ...]],
+    record: Any,
+    recorded: list[tuple[str, str]],
+    fetched_at: datetime,
+    reap_horizon: int,
+) -> list[tuple[Any, ...]]:
+    """``store_connection._replace_fetched`` on a store written through SQLAlchemy, inside the
+    caller's transaction: put the rows one fetch, begun at ``fetched_at``, returned (``batches``,
+    read twice) in the place of the cached rows it asked for (``selected``, each a condition), or
+    change nothing and answer the keys of those it did not return, which are to be ``asked`` for by
+    key first: a fetch by one value never takes away a row that now holds another."""
+    from sqlalchemy import or_, select
+
+    from provisa.federation.materialize_exec import _ROW_CACHED_AT, lock_landing
+    from provisa.federation.row_filter import record_fetched
+
+    await lock_landing(conn, table)
+    known = {_same_form(key) for key in asked}
+    for batch in batches():
+        known.update(_same_form(row.get(c) for c in pk_columns) for row in batch)
+    pk = [table.c[c] for c in pk_columns]
+    not_newer = table.c[_ROW_CACHED_AT] <= fetched_at
+    left: dict[tuple[Any, ...], None] = {}
+    for condition in selected:
+        held = await conn.execute_core(select(*pk).where(condition).where(not_newer))
+        rows = map(tuple, held.fetchall())
+        left.update((key, None) for key in rows if _same_form(key) not in known)
+    # A row with no key cannot be asked for by it: what the fetch returned stands for it.
+    unasked = [key for key in left if None not in key]
+    if unasked:
+        return unasked
+    for condition in selected:
+        keyless = or_(*(c.is_(None) for c in pk))
+        await conn.execute_core(table.delete().where(condition).where(keyless).where(not_newer))
+    await _tombstone_keys(conn, table, pk_columns, asked, fetched_at)
+    for batch in batches():
+        await _land_unless_newer(
+            conn, table, pk_columns, batch, fetched_at=fetched_at, reap_horizon=reap_horizon
+        )
+    await record_fetched(conn, record, recorded, fetched_at)
+    return []
+
+
+async def land_whole(
+    state: Any,
+    loader: Any,
+    source: Any,
+    table: Any,
+    pk_columns: list[str],
+    land: Callable[[list[Any], list[tuple[Any, ...]]], Awaitable[list[tuple[Any, ...]]]],
+    *,
+    asked: list[tuple[Any, ...]],
+) -> None:
+    """Land a fetch with ``land(refetched, asked)``, which changes nothing and answers the keys of
+    the cached rows the fetch did not return while there are any (REQ-1865): each may hold another
+    value now, which another record counts on, so the source is asked for it by key -- with no lock
+    of the store held -- and the fetch is landed with what it says. ``refetched`` are Arrow tables,
+    ``asked`` every key asked for by itself so far."""
+    from provisa.api.org_runtime import refuse_moved
+    from provisa.core import request_deadline
+    from provisa.federation.region_rows import admit_rows, fetch_predicate
+
+    refetched: list[Any] = []
+    while left := await land(refetched, asked):
+        request_deadline.check()
+        rows = await loader.load_keys_arrow(
+            source, table, pk_columns, left, admit=fetch_predicate(state, table)
+        )
+        refuse_moved(state, [source.id])  # REQ-1914: its rows of another place are not kept
+        refetched.append(admit_rows(state, table, rows))
+        asked = [*asked, *left]
 
 
 def _join_key_column(join: Any, target_alias: str) -> tuple[str, Any] | None:
@@ -1722,18 +1869,56 @@ def resolve_landing_args_for(source: Any, table: Any, dialect: str | None) -> An
     return resolve_landing_args(source, table, platform=dialect)
 
 
-def _key_probe(select: exp.Select, pending: dict[str, tuple[Any, Any, str]]) -> list[str]:
+@dataclass(frozen=True)
+class _PendingJoin:
+    """A row-level table whose rows are not fetched yet, as :func:`_key_probe` reads it."""
+
+    join: Any
+    key: Any  #: the column it is joined to
+    alias: str  #: the name to answer the key's values under
+    numeric: bool  #: whether its own join column is a number
+    same_type: Callable[[], bool]  #: whether both columns of the join are known to be of one type
+
+
+def _compares_numbers(term: exp.Expr, own: set[tuple[str, str]], params: list[Any]) -> bool:
+    """Whether ``term`` only compares the columns ``own`` (relation, column) with numbers, and so
+    reads the same of any column equal to them, whatever its type."""
+    import numbers
+
+    import sqlglot.expressions as exp
+
+    logic = (exp.And, exp.Or, exp.Not, exp.Paren, exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
+    parts = (*logic, exp.In, exp.Between, exp.Is, exp.Null, exp.Neg, exp.Identifier)
+
+    def reads_number(node: Any) -> bool:
+        if isinstance(node, exp.Column):
+            return (node.table, node.name) in own
+        if isinstance(node, exp.Literal):
+            return not node.is_string
+        if isinstance(node, exp.Parameter):
+            at = node.this
+            value = params[int(at.this) - 1] if isinstance(at, exp.Literal) else None
+            return isinstance(value, numbers.Number) and not isinstance(value, bool)
+        return isinstance(node, parts)
+
+    return all(reads_number(node) for node in term.walk())
+
+
+def _key_probe(
+    select: exp.Select, pending: dict[str, _PendingJoin], params: list[Any]
+) -> list[str]:
     """Make ``select``, a copy of a statement, ask for the join keys alone of the row-level tables
-    ``pending`` (replica -> its join, the column it is joined to, the name to answer under), and
-    return the ones it asks for: each whose key is on a relation wholly here. A key on a table
-    that is itself still pending, or joined after one, waits for the next pass: some of its rows
-    may be cached already, and their keys are not all of them.
+    ``pending`` (by replica), ``params`` the values it binds, and return the ones it asks for: each
+    whose key is on a relation wholly here. A key on a table that is itself still pending, or
+    joined after one, waits for the next pass: some of its rows may be cached already, and their
+    keys are not all of them.
 
     Nothing of a pending table may be here yet, so nothing it would decide may hide a key: its
     join is an outer one, as is each later join on a column of it, and a condition that reads any
     of them is left out, with the statement's grouping, order and limit. A condition on the join
     column alone (``o.customer_id = 5``) is asked of the column it equals instead (``c.id = 5``),
-    so it still narrows the keys. What is left asks for no key too few; one too many is a fetch,
+    so it still narrows the keys, where it means the same there: the two are of one type, or it
+    compares numbers (``o.code LIKE '5%'`` cannot be asked of a number equal to the code). What is left asks for no key too few; one too many is a fetch,
     and the statement itself still filters what it reads."""
     import sqlglot.expressions as exp
 
@@ -1743,11 +1928,21 @@ def _key_probe(select: exp.Select, pending: dict[str, tuple[Any, Any, str]]) -> 
     #: An absent table's join column -> the column it equals. Not of an outer join, whose
     #: unmatched rows hold NULL there.
     equals: dict[tuple[str, str], Any] = {}
+    joined_by: dict[tuple[str, str], _PendingJoin] = {}
 
     def as_equal(node: Any) -> Any:
         if isinstance(node, exp.Column) and (node.table, node.name) in equals:
             return equals[(node.table, node.name)].copy()
         return node
+
+    def carried(term: Any) -> Any:
+        own = {(c.table, c.name) for c in term.find_all(exp.Column)} & set(equals)
+        if not own:
+            return term
+        same = all(joined_by[c].same_type() for c in own) or (
+            all(joined_by[c].numeric for c in own) and _compares_numbers(term, own, params)
+        )
+        return term.copy().transform(as_equal) if same else term
 
     def reads_absent(node: Any) -> bool:
         # An unqualified column of the statement's own may be an absent table's.
@@ -1759,35 +1954,74 @@ def _key_probe(select: exp.Select, pending: dict[str, tuple[Any, Any, str]]) -> 
         )
 
     for join in select.args.get("joins") or []:
-        first = any(join is p for p, _key, _name in pending.values())
-        if not first and not reads_absent(join):
+        first = next((p for p in pending.values() if p.join is join), None)
+        # USING and NATURAL name columns of the left side without saying whose: an absent table's
+        # may be one of them.
+        natural = (join.method or "").upper() == "NATURAL"
+        merged = bool(absent) and (natural or bool(join.args.get("using")))
+        if not first and not merged and not reads_absent(join):
             continue
         alias = join.this.alias_or_name
         side = (join.side or "").upper()
         on = _join_key_column(join, alias) if first and not side else None
-        if on is not None:
+        if first and on is not None:
             equals[(alias, on[0])] = on[1].copy()
+            joined_by[(alias, on[0])] = first
         absent.add(alias)
         if first or side != "FULL":
             join.set("side", "FULL" if side == "RIGHT" and not first else "LEFT")
             join.set("kind", None)
-        if join.args.get("on") is None and not join.args.get("using"):
+        if join.args.get("on") is None and not join.args.get("using") and not natural:
             join.set("on", exp.true())  # a cross join, or one on a value it takes from the left
     where = select.args.get("where")
     if where is not None:
-        terms = [c.copy().transform(as_equal) for c in _flatten_and(where.this)]
+        terms = [carried(c) for c in _flatten_and(where.this)]
         kept = [c for c in terms if not reads_absent(c)]
         select.set("where", exp.Where(this=exp.and_(*kept)) if kept else None)
     for clause in ("group", "having", "qualify", "windows", "order", "limit", "offset", "locks"):
         select.set(clause, None)
     asked = {
-        name: exp.alias_(key.copy(), alias)
-        for name, (_join, key, alias) in pending.items()
-        if not reads_absent(key)
+        name: exp.alias_(p.key.copy(), p.alias)
+        for name, p in pending.items()
+        if not reads_absent(p.key)
     }
     select.set("expressions", list(asked.values()))
     select.set("distinct", exp.Distinct())
     return list(asked)
+
+
+def _pending_join(
+    select: exp.Select,
+    join: Any,
+    key: Any,
+    table: Any,
+    column: str,
+    registered: Callable[[str], list[Any]],
+) -> _PendingJoin:
+    """``join`` of ``select``, which reads the row-level ``table`` by its ``column``, joined to
+    ``key``. ``registered`` gives the registered tables a name of the statement may be of: the
+    type of ``key`` is known where each of them holds the column at one type."""
+    from provisa.compiler.aggregate_gen import _is_numeric
+    from provisa.compiler.governed_relation import base_table, read_through
+
+    own = next(c.data_type for c in table.columns if c.name == column)
+
+    def same_type() -> bool:
+        items = [select.args["from_"].this, *(j.this for j in select.args.get("joins") or [])]
+        item = next((i for i in items if i.alias_or_name == key.table), None)
+        read = base_table(item)
+        if read is None:
+            return False
+        relation = read_through(item)
+        name = key.name if relation is None else relation.column(key.name)
+        types = {
+            next((c.data_type for c in t.columns if c.name == name), None)
+            for t in registered(read.name)
+        }
+        return own is not None and types == {own}
+
+    alias = _pushdown_alias(table)
+    return _PendingJoin(join, key, alias, own is not None and _is_numeric(own), same_type)
 
 
 def _probe_values(probe: exp.Expr, params: list[Any]) -> list[Any]:
@@ -1862,7 +2096,7 @@ async def pushdown_row_materialize(
     )
     from provisa.api.org_runtime import refuse_moved
     from provisa.events.source_loader import SourceRowLoader
-    from provisa.federation.registry_view import registered_sources
+    from provisa.federation.registry_view import registered_sources, registered_tables
 
     engine = getattr(state, "federation_engine", None)
     backend = getattr(getattr(engine, "engine", None), "backend", None)
@@ -1903,7 +2137,10 @@ async def pushdown_row_materialize(
         read = base_table(join.this)  # REQ-039: a governed relation is read as its table
         return read.name if read is not None else ""
 
-    all_joins = {joined(j): j for j in tree.find_all(exp.Join) if joined(j) in tables_by_name}
+    # The statement's own joins: one inside a subquery or a CTE reads relations the probe's SELECT
+    # does not, and planning never counts it as bound by pushdown.
+    own_joins = tree.args.get("joins") or []
+    all_joins = {joined(j): j for j in own_joins if joined(j) in tables_by_name}
     if not all_joins:
         return set()
 
@@ -1937,6 +2174,23 @@ async def pushdown_row_materialize(
             resolve_landing_args_for(source, table, backend.dialect).columns,
         )
 
+    registered = await registered_tables(state)
+
+    def names_of(name: str) -> list[Any]:
+        # A table stands in the physical tree at its own name, or at its replica's.
+        return [
+            t
+            for t in registered
+            if name == t.table_name
+            or name
+            == backend.replica_address(
+                state,
+                source_id=t.source_id,
+                schema_name=t.schema_name,
+                table_name=t.table_name,
+            ).table
+        ]
+
     landed_this_call: set[str] = set()
     keyless: set[str] = set()  # asked for, and joined to no value: nothing to fetch
     remaining = set(all_joins)
@@ -1954,7 +2208,7 @@ async def pushdown_row_materialize(
 
         pass_tree = tree.copy()
         probe_tree = RoutinesHead(this=pass_tree) if headed else pass_tree
-        joins_by_name = {joined(j): j for j in pass_tree.find_all(exp.Join)}
+        joins_by_name = {joined(j): j for j in pass_tree.args.get("joins") or []}
         key_cols: dict[str, tuple[str, Any]] = {}
         skip: set[str] = set()
         for name in still_pending:
@@ -1975,9 +2229,17 @@ async def pushdown_row_materialize(
         asked = _key_probe(
             pass_tree,
             {
-                name: (joins_by_name[name], other_expr, _pushdown_alias(tables_by_name[name]))
-                for name, (_target_col, other_expr) in key_cols.items()
+                name: _pending_join(
+                    pass_tree,
+                    joins_by_name[name],
+                    other_expr,
+                    tables_by_name[name],
+                    target_col,
+                    names_of,
+                )
+                for name, (target_col, other_expr) in key_cols.items()
             },
+            params or [],
         )
         if not asked:
             break
@@ -2075,21 +2337,30 @@ async def pushdown_row_materialize(
             )
             refuse_moved(state, [source.id])  # REQ-1914: its rows of another place are not kept
             fetched = admit_rows(state, table, fetched)
-            await _land_joined_rows(
-                engine,
-                backend,
+            await land_whole(
                 state,
-                schema,
-                cache_name,
-                cache_tables[name],
+                loader,
+                source,
+                table,
                 [real_pk],
-                args.columns,
-                fetched,
-                by=target_col,
-                values=stale_or_missing,
-                recorded=[whole[v] for v in stale_or_missing] if whole else [],
-                fetched_at=now,
-                reap_horizon=reap_horizon,
+                functools.partial(
+                    _land_joined_rows,
+                    engine,
+                    backend,
+                    state,
+                    schema,
+                    cache_name,
+                    cache_tables[name],
+                    [real_pk],
+                    args.columns,
+                    fetched,
+                    by=target_col,
+                    values=stale_or_missing,
+                    recorded=[whole[v] for v in stale_or_missing] if whole else [],
+                    fetched_at=now,
+                    reap_horizon=reap_horizon,
+                ),
+                asked=[] if whole else [(v,) for v in stale_or_missing],
             )
             landed_this_call.add(name)
             made_progress = True
@@ -2306,58 +2577,51 @@ async def _land_joined_rows(
     pk_columns: list[str],
     columns: list[tuple[str, str]],
     data: Any,
+    refetched: list[Any],
+    asked: list[tuple[Any, ...]],
     *,
     by: str,
     values: list[Any],
     recorded: list[tuple[str, str]],
     fetched_at: datetime,
     reap_horizon: int,
-) -> None:
+) -> list[tuple[Any, ...]]:
     """Land the rows a join's fetch returned (``data``, Arrow) for ``values`` of the column ``by``,
-    in ONE store transaction (REQ-1865): the cache's rows holding one of the values are deleted (a
-    row the source no longer has under its value goes), the fetched rows are upserted by
-    ``pk_columns``, stamped landed at ``fetched_at`` and reapable after ``reap_horizon``, the
-    longest TTL any reader accepts (REQ-1907), and each of ``recorded``
+    in ONE store transaction (REQ-1865), or change nothing and answer the keys of the cached rows
+    holding one of the values that it did not return. :func:`land_whole` asks for those by key:
+    ``asked``, with ``refetched`` the rows the source has of them. One the source no longer has
+    goes, the fetched rows are upserted by ``pk_columns``, stamped landed at ``fetched_at`` and
+    reapable after ``reap_horizon``, the longest TTL any reader accepts (REQ-1907), and each of ``recorded``
     (``row_filter.value_fetch``) is recorded as fetched whole. On a DuckDB store the rows stay
     columnar, never per-row events (~3M keyed rows spent ~45s as Python rows live). A declared
     column the fetch did not return lands NULL. Stamps are naive UTC: the DuckDB store's TIMESTAMP
     carries no zone and every reader treats it as UTC."""
     if _is_duckdb_store(backend, state):
-        import pyarrow as pa
-
-        from provisa.core.cache_ttl import expires_after
         from provisa.federation.materialize_exec import _ROW_CACHED_AT, _ROW_EXPIRES_AT
 
-        n = data.num_rows
-        landed_at = fetched_at.replace(tzinfo=None)
-        stamp = pa.timestamp("us")
-        arrays = [data.column(c) if c in data.column_names else pa.nulls(n) for c, _ in columns]
-        arrays += [
-            pa.array([landed_at] * n, stamp),
-            pa.array([expires_after(landed_at, reap_horizon)] * n, stamp),
-        ]
         full = list(columns) + [(_ROW_CACHED_AT, "timestamp"), (_ROW_EXPIRES_AT, "timestamp")]
         runtime = _duckdb_runtime(backend, state)
         runtime.ensure_materialize_attached()  # REQ-1901: resolves runtime._store_broker
-        runtime._store_broker.replace_joined_rows(
+        return runtime._store_broker.replace_joined_rows(
             schema,
             name,
             full,
             pk_columns,
             by=by,
             values=values,
-            data=pa.Table.from_arrays(arrays, names=[c for c, _ in full]),
+            parts=[
+                stamped_rows(part, columns, fetched_at, reap_horizon) for part in (data, *refetched)
+            ],
+            asked=asked,
             recorded=recorded,
-            fetched_at=landed_at,
+            fetched_at=fetched_at.replace(tzinfo=None),
         )
-        return
-    from provisa.federation.materialize_exec import LAND_BATCH_ROWS, land_rows, lock_landing
+    from provisa.federation.materialize_exec import LAND_BATCH_ROWS
     from provisa.federation.replica_guard import require_store_replica_table
     from provisa.federation.row_filter import (
         _ensure_record_table,
         _record_table,
         _store_dialect,
-        record_fetched,
     )
 
     dsn = engine.engine.materialize_store()
@@ -2366,19 +2630,47 @@ async def _land_joined_rows(
         await require_store_replica_table(conn, schema, name, action="write the row-level replica")
         async with conn.transaction():
             await _ensure_record_table(conn, schema, record)
-            await lock_landing(conn, cache_table)
-            for start in range(0, len(values), LAND_BATCH_ROWS):
-                asked = cache_table.c[by].in_(values[start : start + LAND_BATCH_ROWS])
-                await conn.execute_core(cache_table.delete().where(asked))
-            await land_rows(
+            rows = [part.to_pylist() for part in (data, *refetched)]
+            return await replace_fetched(
                 conn,
                 cache_table,
                 pk_columns,
-                data.to_pylist(),
-                resolved_cache_ttl=reap_horizon,
-                now=fetched_at,
+                selected=[
+                    cache_table.c[by].in_(values[start : start + LAND_BATCH_ROWS])
+                    for start in range(0, len(values), LAND_BATCH_ROWS)
+                ],
+                batches=lambda: rows,
+                asked=asked,
+                record=record,
+                recorded=recorded,
+                fetched_at=fetched_at,
+                reap_horizon=reap_horizon,
             )
-            await record_fetched(conn, record, recorded, fetched_at)
+
+
+def stamped_rows(
+    rows: Any, columns: list[tuple[str, str]], fetched_at: datetime, reap_horizon: int
+) -> Any:
+    """The Arrow table or batch ``rows`` with the replica's own columns in order (a declared column the
+    source did not return lands NULL) and the row cache's stamps: landed at ``fetched_at``,
+    reapable after ``reap_horizon``."""
+    import pyarrow as pa
+
+    from provisa.core.cache_ttl import expires_after
+    from provisa.federation.materialize_exec import _ROW_CACHED_AT, _ROW_EXPIRES_AT
+
+    n = rows.num_rows
+    landed_at = fetched_at.replace(tzinfo=None)
+    stamp = pa.timestamp("us")
+    names = rows.schema.names
+    arrays = [rows.column(names.index(c)) if c in names else pa.nulls(n) for c, _ in columns]
+    arrays += [
+        pa.array([landed_at] * n, stamp),
+        pa.array([expires_after(landed_at, reap_horizon)] * n, stamp),  # REQ-2031: -1 never
+    ]
+    return type(rows).from_arrays(
+        arrays, names=[c for c, _ in columns] + [_ROW_CACHED_AT, _ROW_EXPIRES_AT]
+    )
 
 
 async def reap_row_cache(
@@ -2462,9 +2754,11 @@ async def _land_row_cache(
     columns: list[tuple[str, str]],
     rows: list[dict],
     reap_horizon: int,
+    fetched_at: datetime,
 ) -> None:
-    """Upsert fetched rows, stamped landed-at now and ``_row_expires_at`` now + ``reap_horizon``
-    (the reaper's horizon; freshness is judged per reader off ``_row_cached_at``, REQ-1907)."""
+    """Upsert the rows a fetch begun at ``fetched_at`` returned, stamped landed then and
+    ``_row_expires_at`` ``reap_horizon`` later (the reaper's horizon; freshness is judged per reader
+    off ``_row_cached_at``, REQ-1907). A row landed by a fetch begun after it is left as it is."""
     if not rows:
         return
     if _is_duckdb_store(backend, state):
@@ -2480,7 +2774,7 @@ async def _land_row_cache(
 
         # Naive UTC: a stamp with a zone is stored in the zone of the machine the store is on, and
         # read back as UTC it would be hours old, or hours ahead.
-        now = datetime.now(UTC).replace(tzinfo=None)
+        now = fetched_at.replace(tzinfo=None)
         expires_at = expires_after(now, reap_horizon)  # REQ-2031: -1 never
         stamped = [{**r, _ROW_CACHED_AT: now, _ROW_EXPIRES_AT: expires_at} for r in rows]
         full_columns = list(columns) + [
@@ -2491,14 +2785,14 @@ async def _land_row_cache(
             schema, name, full_columns, pk_columns, [_UpsertEvent(r) for r in stamped]
         )
         return
-    from provisa.federation.materialize_exec import land_rows
-
     dsn = engine.engine.materialize_store()
     from provisa.federation.replica_guard import require_store_replica_table
 
     async with _row_cache_connection(dsn, schema, name) as conn:
         await require_store_replica_table(conn, schema, name, action="write the row-level replica")
-        await land_rows(conn, cache_table, pk_columns, rows, resolved_cache_ttl=reap_horizon)
+        await _land_unless_newer(
+            conn, cache_table, pk_columns, rows, fetched_at=fetched_at, reap_horizon=reap_horizon
+        )
 
 
 async def _tombstone_row_cache(
@@ -2510,20 +2804,23 @@ async def _tombstone_row_cache(
     cache_table: Any,
     pk_columns: list[str],
     keys: list[tuple[Any, ...]],
+    fetched_at: datetime,
 ) -> None:
     if not keys:
         return
     if _is_duckdb_store(backend, state):
         runtime = _duckdb_runtime(backend, state)
         runtime.ensure_materialize_attached()  # REQ-1901: resolves runtime._store_broker
-        runtime._store_broker.tombstone_row_cache(schema, name, pk_columns, keys)
+        runtime._store_broker.tombstone_row_cache(
+            schema, name, pk_columns, keys, fetched_at.replace(tzinfo=None)
+        )
         return
     dsn = engine.engine.materialize_store()
     from provisa.federation.replica_guard import require_store_replica_table
 
     async with _row_cache_connection(dsn, schema, name) as conn:
         await require_store_replica_table(conn, schema, name, action="write the row-level replica")
-        await _tombstone_keys(conn, cache_table, pk_columns, keys)
+        await _tombstone_keys(conn, cache_table, pk_columns, keys, fetched_at)
 
 
 async def ensure_rows_resident(
@@ -2648,6 +2945,8 @@ async def ensure_rows_resident(
             # a key it does not admit is tombstoned below like one the source no longer has.
             from provisa.federation.region_rows import admit_row_dicts, fetch_predicate
 
+            # The rows are as of no earlier than this: a fetch begun later has the newer copy.
+            fetched_at = datetime.now(UTC)
             fetched = await loader.load_keys(
                 source, table, pk_columns, still_needed, admit=fetch_predicate(state, table)
             )
@@ -2679,9 +2978,18 @@ async def ensure_rows_resident(
                 args.columns,
                 fetched,
                 reap_horizon,
+                fetched_at,
             )
             await _tombstone_row_cache(
-                engine, backend, state, schema, name, cache_table, pk_columns, tombstoned
+                engine,
+                backend,
+                state,
+                schema,
+                name,
+                cache_table,
+                pk_columns,
+                tombstoned,
+                fetched_at,
             )
 
             results.append((source.id, table.table_name, len(fetched)))

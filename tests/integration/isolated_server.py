@@ -308,6 +308,11 @@ class IsolatedServer:
 
     # A deadline for a loaded machine, not a retry: test lanes run side by side, and a server that
     # is booting rather than broken still says why in its stderr when the deadline passes.
+    @property
+    def engine(self) -> str:
+        """The federation engine the server runs on."""
+        return self._engine
+
     def start(self, *, timeout: float = 300.0) -> None:
         self._cfg_path = self._write_config()
         if not self._owns_plane:
