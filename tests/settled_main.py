@@ -35,7 +35,7 @@ from provisa.api import build_after_answer, column_drift
 from provisa.core import model_epochs
 
 #: Where each move of the model's epochs came from, the latest last: what ended the kept reads.
-_moves: collections.deque[tuple[float, str]] = collections.deque(maxlen=50)
+_moves: collections.deque[tuple[float, str]] = collections.deque(maxlen=600)
 _moved = model_epochs.moved
 
 

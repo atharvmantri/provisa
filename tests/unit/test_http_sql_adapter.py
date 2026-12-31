@@ -259,50 +259,22 @@ READS: dict[str, tuple[str, list[Any] | None]] = {
 _JOINED = {"a join"}
 
 
-def test_what_ends_a_kept_read_soon_after_the_start(server, records):
+@pytest.mark.parametrize("launch", range(6))
+def test_what_ends_a_kept_read_soon_after_the_start(postgres, launch):  # noqa: F811
     """Not for landing: it says what ended the kept reads of a fresh server's first seconds."""
-    query, variables = READS["rows"]
-    said: list[str] = []
-    began = time.time()
-
-    def stamps() -> dict[str, Any]:
-        engine = sa.create_engine(server.url, poolclass=sa.pool.NullPool)
-        with engine.connect() as conn:
-            found = conn.execute(
-                sa.text(
-                    "SELECT table_schema FROM information_schema.tables "
-                    "WHERE table_name = 'config_stamp'"
-                )
-            ).scalars()
-            return {
-                s: sorted(
-                    tuple(row)
-                    for row in conn.execute(sa.text(f'SELECT kind, stamp FROM "{s}".config_stamp'))
-                )
-                for s in list(found)
-            }
-
-    _query_log(server, True)
-    last: dict[str, Any] = {}
-    flipped = False
-    _ask(server, query, variables, **_PYTHONS)
-    while (at := time.time() - began) < 20:
-        if at > 8 and not flipped:
-            _query_log(server, False)
-            flipped = True
-            said.append(f"{at:.2f} not audited")
-        before = _state(server)
-        _ask(server, query, variables)
-        after = _state(server)
-        now = stamps()
-        if now != last:
-            said.append(f"{at:.2f} stamps {now}")
-            last = now
-        if after["served"] == before["served"]:
-            said.append(f"{at:.2f} Python's: {before} {after}")
-        time.sleep(0.03)
-    with _connect(server) as sock:
-        moves = json.loads(_send(sock, "GET", "/test/moves", b"", {}).body)
+    sql, params = READS["rows"]
+    with _launched(postgres, f"provisa_probe_{launch}", setup=_SETUP, tables=_TABLES) as boot:
+        began = time.time()
+        said: list[str] = []
+        while (at := time.time() - began) < 7:
+            before = _state(boot)
+            _ask(boot, sql, params)
+            after = _state(boot)
+            if after["served"] == before["served"]:
+                said.append(f"{at:.2f} Python's {after['generation']} {after['kept']}")
+            time.sleep(0.03)
+        with _connect(boot) as sock:
+            moves = json.loads(_send(sock, "GET", "/test/moves", b"", {}).body)
     said += [f"MOVE {when - began:.2f}\n{where}" for when, where in moves]
     raise AssertionError("\n".join(said))
 
