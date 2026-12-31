@@ -8050,7 +8050,7 @@ Dynamic JSON:API OpenAPI 3.1 spec generator accessible at /data/jsonapi/openapi.
 
 **Status:** ✅ complete · **Priority:** MUST · **Type:** structural
 
-Bolt relationships receive durable integer IDs via a `rel_ids` Postgres table (BIGSERIAL id, composite_id "Type:startPk-endPk" UNIQUE, rel_type, properties JSONB), mirroring the `node_ids` design. The `register_rel_ids` function upserts edges and replaces composite identities with integer IDs.
+Bolt relationships receive durable integer IDs via a `rel_ids` Postgres table (BIGSERIAL id, composite_id "Type:startPk-endPk" UNIQUE, rel_type, properties JSONB), mirroring the `node_ids` design. The `register_rel_ids` function upserts edges and replaces composite identities with integer IDs. (Amended 2026-12-30, maintainer: "yes", to no longer storing the copy of the properties; replaces properties JSONB above) THE NUMBER ALONE IS KEPT: rel_ids and node_ids hold the number, the composite id and the relationship type or label, and no property values. A read of nodes and relationships already numbered writes nothing there. The numbers do not change. Two sessions that set different properties of one node at once both keep their change, by the source database's own locking; Provisa adds no concurrency check.
 
 **Use case:** Bolt clients require stable relationship identity across browser sessions and multiple query paths (Bolt native, REST cypher, REST impute); numeric IDs enable efficient indexing and relationship traversal.
 

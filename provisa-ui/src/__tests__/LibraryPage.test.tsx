@@ -73,6 +73,9 @@ import { scopeChange } from "../components/admin/referenceScope";
 import { NAV_BAR } from "../components/navGroups";
 import { entityHref, sectionMark } from "../lib/entityHref";
 
+// A name is a link for a viewer who may open its page (EntityLink); this one may open none.
+vi.mock("../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
+
 const URL_DOC = {
   id: 3,
   title: "Client onboarding policy",
