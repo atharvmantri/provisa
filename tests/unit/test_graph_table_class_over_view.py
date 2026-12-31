@@ -191,24 +191,6 @@ async def test_the_rule_holds_whichever_rows_answer_the_view(
         ({"rules": {PARTY: "name = '***'"}, "masks": {CUSTOMERS: "***"}}, {"***"}),
         ({"rules": {PARTY: "name IS NOT NULL"}, "hidden": {CLIENTS: {"name"}}}, set()),
         ({"rules": {PARTY: "_source_table <> 'sales.clients'"}}, set()),
-        (
-            {
-                "rules": {
-                    PARTY: "EXISTS (SELECT 1 FROM sales.orders n0 WHERE n0.taken_by = 7 "
-                    "AND n0.cust_no = 1 AND name = 'Ada')"
-                }
-            },
-            {"Ada"},
-        ),
-        (
-            {
-                "rules": {
-                    PARTY: "EXISTS (SELECT 1 FROM sales.clients n0 WHERE n0.name = 'Ada' "
-                    "AND ontology.party.name = n0.name)"
-                }
-            },
-            {"Ada"},
-        ),
     ],
     ids=[
         "a rule on each",
@@ -219,8 +201,6 @@ async def test_the_rule_holds_whichever_rows_answer_the_view(
         "what the mask under it shows",
         "a column of the view hidden",
         "the table a row comes from",
-        "a rule that reads a table",
-        "a rule that reads the view",
     ],
 )
 async def test_the_edge_finds_what_the_class_alone_holds(engine, serve, stored, rights, names):
@@ -232,6 +212,21 @@ async def test_the_edge_finds_what_the_class_alone_holds(engine, serve, stored, 
     found = {name for name, _id in await _rows(engine, _SHAPES["in reverse"][0])}
     assert found == names
     assert found <= {name for (name,) in await _rows(engine, "SELECT name FROM ontology.party")}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored", [None, MVStatus.FRESH], ids=str)
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "EXISTS (SELECT 1 FROM sales.orders n0 WHERE n0.cust_no = 1 AND name = 'Ada')",
+        "EXISTS (SELECT 1 FROM sales.clients n0 WHERE n0.id = 1 AND ontology.party.name = n0.name)",
+    ],
+    ids=["a table", "the view itself"],
+)
+async def test_the_rule_may_read_a_relation(engine, serve, stored, rule):
+    serve(stored=stored, rules={PARTY: rule})
+    assert await _rows(engine, _SHAPES["in reverse"][0]) == [("Ada", 100), ("Ada", 101)]
 
 
 @pytest.mark.asyncio
