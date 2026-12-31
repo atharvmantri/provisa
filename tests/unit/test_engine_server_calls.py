@@ -176,3 +176,10 @@ def test_an_empty_struct_is_a_value_where_the_engine_answers_it():
     ):
         (said,) = _said(sql, engine)
         assert said.startswith("V009 Function"), (sql, said)
+
+
+@pytest.mark.parametrize("name", ["url", "remote", "numbers", "stats"])
+def test_a_relation_of_the_model_is_not_judged_by_a_functions_name(name):
+    for engine in ("duckdb", "clickhouse"):
+        sql = f"SELECT id FROM sales.{name}(as_recorded => '2026-10-04T23:00:00')"
+        assert not any(v.startswith("V007") for v in _said(sql, engine)), (name, engine)

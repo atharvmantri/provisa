@@ -409,6 +409,16 @@ def refused_calls(
     return [*refused.values(), *refused_operators(tree)]
 
 
+def _of_the_model(call: exp.Anonymous, name: Written) -> bool:
+    """Whether ``call`` stands as a relation of a schema no function of a server is in
+    (``fin.payments(as_recorded => ...)``): a table's name is judged by V006, whatever it is."""
+    return (
+        name.schema is not None
+        and name.schema.name.lower() not in {*_OWN_SCHEMAS, _DUCKDBS_SCHEMA}
+        and _read_as_relation(call)
+    )
+
+
 def _reads_the_server(
     call: exp.Anonymous, name: str, dialect: Callable[[], str], of_the_catalog: bool
 ) -> bool:
@@ -490,7 +500,7 @@ def _refused_call(
     low = name.name.lower()
     if low in commands.transforms and name.schema is None and not name.quoted:
         return None
-    if _reads_the_server(call, low, dialect, of_the_catalog):
+    if not _of_the_model(call, name) and _reads_the_server(call, low, dialect, of_the_catalog):
         return not_served(low, "server")
     if _read_as_relation(call):
         # V006 compares a command's name in any case: one quoted as another name is no command.
