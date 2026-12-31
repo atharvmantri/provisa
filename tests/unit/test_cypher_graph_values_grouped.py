@@ -203,6 +203,25 @@ PATTERNS = {
 }
 
 
+#: What ClickHouse answers of these when no aggregate is beside it either, or beside a plain column:
+#: it has no form of a path's JSON_ARRAY or a map's to_json, no correlated join (an OPTIONAL MATCH),
+#: and no LATERAL (an aggregate over several relationships). Its cases are the rest.
+CLICKHOUSE_KINDS = [k for k in KINDS if k not in ("path", "map")]
+CLICKHOUSE_PATTERNS = ["foreign key", "junction", "no type"]
+
+
+def _cases(kinds_returned: list[tuple[str, ...]]) -> list:
+    """Each engine, pattern and kinds returned together, as one test."""
+    return [
+        pytest.param(engine, pattern, kinds, id="-".join((engine, pattern, *kinds)))
+        for engine in ENGINES
+        for pattern in PATTERNS
+        for kinds in kinds_returned
+        if engine != "clickhouse"
+        or (pattern in CLICKHOUSE_PATTERNS and set(kinds) <= set(CLICKHOUSE_KINDS))
+    ]
+
+
 def _rows(pattern: str) -> list[Row]:
     columns, _ = PATTERNS[pattern]
     # A relationship holds its junction's other columns as its properties, a foreign key's none.
@@ -236,37 +255,52 @@ def test_a_relationship_beside_an_aggregate(ask):
     )
 
 
-@pytest.mark.parametrize("pattern", PATTERNS)
-@pytest.mark.parametrize("kind", KINDS)
-def test_each_kind_is_grouped_by(ask, pattern, kind):
-    assert _groups(ask, pattern, (kind,)) == _expected(pattern, (kind,))
+_KINDS_ALONE = _cases([(kind,) for kind in KINDS])
 
 
-@pytest.mark.parametrize("pattern", PATTERNS)
-@pytest.mark.parametrize("kinds", combinations(KINDS, 2), ids="-".join)
+@pytest.mark.parametrize(("ask", "pattern", "kinds"), _KINDS_ALONE, indirect=["ask"])
+def test_each_kind_is_grouped_by(ask, pattern, kinds):
+    assert _groups(ask, pattern, kinds) == _expected(pattern, kinds)
+
+
+_KIND_PAIRS = _cases(list(combinations(KINDS, 2)))
+
+
+@pytest.mark.parametrize(("ask", "pattern", "kinds"), _KIND_PAIRS, indirect=["ask"])
 def test_each_pair_of_kinds_is_grouped_by(ask, pattern, kinds):
     assert _groups(ask, pattern, kinds) == _expected(pattern, kinds)
 
 
-@pytest.mark.parametrize("pattern", PATTERNS)
-def test_every_kind_at_once_is_grouped_by(ask, pattern):
+_KINDS_AT_ONCE = _cases([tuple(KINDS), tuple(CLICKHOUSE_KINDS)])
+
+
+@pytest.mark.parametrize(("ask", "pattern", "kinds"), _KINDS_AT_ONCE, indirect=["ask"])
+def test_every_kind_at_once_is_grouped_by(ask, pattern, kinds):
     """The statement of the docs' Arrow table as it was first written."""
-    assert _groups(ask, pattern, tuple(KINDS)) == _expected(pattern, tuple(KINDS))
+    assert _groups(ask, pattern, kinds) == _expected(pattern, kinds)
 
 
-@pytest.mark.parametrize("pattern", ["junction", "several relationships", "no type"])
-@pytest.mark.parametrize(
-    ("returned", "value"),
-    [
-        ("startNode(r)", lambda e: ("node", e[0])),
-        ("endNode(r)", lambda e: ("node", e[1])),
-        ("nodes(path)", lambda e: (("node", e[0]), ("node", e[1]))),
-        ("relationships(path)", lambda e: (_rel(e),)),
-        ("length(path)", lambda _e: 1),
-        ("type(r)", lambda _e: "MOVES"),
-    ],
-)
-def test_a_function_of_a_graph_value_is_grouped_by(ask, pattern, returned, value):
+FUNCTIONS: dict[str, Callable[[Row], Any]] = {
+    "startNode(r)": lambda e: ("node", e[0]),
+    "endNode(r)": lambda e: ("node", e[1]),
+    "nodes(path)": lambda e: (("node", e[0]), ("node", e[1])),
+    "relationships(path)": lambda e: (_rel(e),),
+    "length(path)": lambda _e: 1,
+    "type(r)": lambda _e: "MOVES",
+}
+_FUNCTIONS_READ = [
+    (engine, pattern, returned)
+    for engine in ENGINES
+    for pattern in ("junction", "several relationships", "no type")
+    for returned in FUNCTIONS
+    if engine != "clickhouse" or "path" not in returned
+]
+
+
+@pytest.mark.parametrize(("ask", "pattern", "returned"), _FUNCTIONS_READ, indirect=["ask"])
+def test_a_function_of_a_graph_value_is_grouped_by(ask, pattern, returned):
+    """startNode(r), nodes(path) and the like are keys of their own."""
+    value = FUNCTIONS[returned]
     columns, match = PATTERNS[pattern]
     got = ask(_label_map(columns), f"{match} RETURN {returned} AS of, count(*) AS n")
     assert Counter({_plain(of): n for of, n in got}) == Counter(map(value, _rows(pattern)))
@@ -283,8 +317,16 @@ def test_a_grouped_relationship_is_ordered_by_its_property(ask, pattern):
     assert [(_plain(r), n) for r, n in got] == [(_rel(e), 1) for e in held]
 
 
-@pytest.mark.parametrize("pattern", PATTERNS)
-@pytest.mark.parametrize("kinds", [("rel",), ("path",), ("node", "rel"), ("rel", "path")])
+#: ClickHouse names a CTE's column of a joined table ``p.id``, which a node a WITH carries from a
+#: junction is not read by, with no aggregate either: its case of one is the foreign key's.
+_CARRIED = [
+    case
+    for case in _cases([("rel",), ("path",), ("node", "rel"), ("rel", "path")])
+    if case.id not in ("clickhouse-junction-node-rel", "clickhouse-no type-node-rel")
+]
+
+
+@pytest.mark.parametrize(("ask", "pattern", "kinds"), _CARRIED, indirect=["ask"])
 def test_a_with_groups_by_a_graph_value(ask, pattern, kinds):
     names = {"rel": "r", "path": "path", "node": "p"}
     columns, match = PATTERNS[pattern]
@@ -298,7 +340,15 @@ def test_a_with_groups_by_a_graph_value(ask, pattern, kinds):
     ) == _expected(pattern, kinds)
 
 
-@pytest.mark.parametrize("start", ["MATCH (a:People)", "MATCH (a:People) OPTIONAL MATCH (a)"])
+_EACH_WAY = [
+    (engine, start)
+    for engine in ENGINES
+    for start in ("MATCH (a:People)", "MATCH (a:People) OPTIONAL MATCH (a)")
+    if engine != "clickhouse" or "OPTIONAL" not in start
+]
+
+
+@pytest.mark.parametrize(("ask", "start"), _EACH_WAY, indirect=["ask"])
 @pytest.mark.parametrize("kinds", [("boss",), ("pair",)])
 def test_a_relationship_met_from_both_ends_is_one_group(ask, start, kinds):
     """An undirected hop meets a relationship once from each end: one relationship, two rows."""

@@ -3320,16 +3320,21 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         if name in self._varlen_rel_vars and not carried:
             return _columns_read(self._varlen_rel_value(name))
         if name in self._path_vars:
-            return _columns_read(self._build_path_object(name))
+            path = self._build_path_object(name)
+            # Null where an OPTIONAL MATCH matched none, whatever its columns hold there: its value
+            # alone puts those rows in one group.
+            return [path] if isinstance(path, exp.Case) else _columns_read(path)
         if name not in self._rel_var_types:
             return None
         if name not in self._rel_var_endpoints:
             return []
         value = self._carried_rel_value(name) if carried else self._rel_value(name)
-        if name not in self._rel_var_forward_when:
+        absent = self._temporal_context().relationship_absent(name)
+        if name not in self._rel_var_forward_when and absent is None:
             return _columns_read(value)
-        # Matched either way, one relationship is met from both its ends, whose columns then differ:
-        # its value alone is the same (graph_rewriter._grouped_below_json compares it).
+        # Matched either way, one relationship is met from both its ends, whose columns then differ;
+        # one an OPTIONAL MATCH did not match is null, whatever its near end is. The value alone is
+        # the same (graph_rewriter._grouped_below_json compares it).
         via = self._rel_var_via.get(name)
         kind = self._temporal_context().relationship_type(name)
         assert kind is not None  # a pattern of named types binds it

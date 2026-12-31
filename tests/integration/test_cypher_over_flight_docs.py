@@ -189,9 +189,10 @@ def test_every_kind_of_value_is_returned_beside_a_collect(instance):
     for row in rows:
         node, rel, path = (json.loads(row[k]) for k in ("node", "rel", "path"))
         assert rel["endNode"] == node
-        assert [n["properties"]["id"] for n in path["nodes"]] == [rel["start"], row["int"]]
+        inquiry = rel["startNode"]["properties"]["id"]
+        assert [n["properties"]["id"] for n in path["nodes"]] == [inquiry, row["int"]]
         # A relationship is one inquiry's: each group holds that one.
-        assert json.loads(row["list"]) == [rel["start"]]
+        assert json.loads(row["list"]) == [inquiry]
         assert json.loads(row["map"]) == {"name": row["string"]}
         assert (row["bool"], row["date"]) == (True, "2026-01-02")
 
