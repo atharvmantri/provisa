@@ -27,6 +27,7 @@ from tests.helpers import build_through_a_stand_in_pipeline, hold_registered_tab
 
 from provisa.federation.engine import build_duckdb_engine
 from provisa.federation.execution_auth import run_as_system
+from provisa.federation.replica_address import ReplicaRoutes
 from provisa.federation.runtime import EngineRuntime
 from provisa.mv.bitemporal import BitemporalSpec
 from provisa.mv.models import MVDefinition
@@ -71,9 +72,17 @@ def engine(store, monkeypatch):
     monkeypatch.setenv("PROVISA_MATERIALIZE_URL", store.dsn())
     build_through_a_stand_in_pipeline(monkeypatch)
     hold_registered_tables(monkeypatch, "src")
-    runtime = EngineRuntime(
-        build_duckdb_engine(), SimpleNamespace(config=None, engine_conn_kwargs={})
+    state = SimpleNamespace(
+        config=None,
+        engine_conn_kwargs={},
+        source_types={},
+        source_catalogs={},
+        tables=[],
+        replica_routes=ReplicaRoutes(),
+        view_sql_map={},
+        schema_build_cache={"tables": []},
     )
+    runtime = EngineRuntime(build_duckdb_engine(), state)
     duck = runtime.engine.backend._store_runtime()  # noqa: SLF001
     columns = ", ".join(f'{value} AS "{name}"' for name, value in _VALUES.items())
     duck.connection.execute(f"CREATE TABLE src AS SELECT 1 AS id, {columns}")
