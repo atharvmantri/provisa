@@ -151,6 +151,19 @@ describe("the steps of an agent being edited", () => {
     expect(plan).toEqual([CHURN, SUMMARY]);
   });
 
+  it("shows each step's own number after a move, and the first row of a step picked anew", async () => {
+    const PRICES: AgentStep = { ...SALES, name: "prices" };
+    edit({ ...SALES, limit: 5 }, { ...PRICES, limit: 10 }, CHURN);
+    type("agent-step-0-limit-value", "7");
+    press("Move sales down");
+    expect(plan.map((s) => "limit" in s && s.limit)).toEqual([10, 7, false]);
+    expect(screen.getByTestId("agent-step-0-limit-value")).toHaveValue("10");
+    expect(screen.getByTestId("agent-step-1-limit-value")).toHaveValue("7");
+    type("agent-step-2-argument-above-row", "3");
+    await pick("agent-step-2-argument-above", "prices");
+    expect(screen.getByTestId("agent-step-2-argument-above-row")).toHaveValue("1");
+  });
+
   it("names a step again where later steps take a value from it", () => {
     edit(SALES, CHURN);
     const name = screen.getByTestId("agent-step-0-name");

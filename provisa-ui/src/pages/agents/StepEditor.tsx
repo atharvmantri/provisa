@@ -64,7 +64,8 @@ function startOf(origin: string): StepGiven {
 }
 
 /** A number of a value. Emptied, the value stays as it was until a digit is typed, and the field
- *  shows it again when it is left. */
+ *  shows it again when it is left. What is typed shows only while it stands for this value: another
+ *  step moved here, or another step picked, shows its own. */
 function TypedNumber({
   label,
   value,
@@ -78,19 +79,20 @@ function TypedNumber({
   onChange: (value: number) => void;
   testId: string;
 }) {
-  const [shown, setShown] = useState<number | string>(value);
+  const [typed, setTyped] = useState<{ text: number | string; value: number }>();
   return (
     <FormField size="short">
       <NumberInput
         label={label}
         min={min}
         allowDecimal={min === undefined}
-        value={shown}
+        value={typed?.value === value ? typed.text : value}
         onChange={(v) => {
-          setShown(v);
-          if (v !== "" && (min === undefined || Number(v) >= min)) onChange(Number(v));
+          const kept = v === "" || (min !== undefined && Number(v) < min);
+          setTyped({ text: v, value: kept ? value : Number(v) });
+          if (!kept) onChange(Number(v));
         }}
-        onBlur={() => setShown(value)}
+        onBlur={() => setTyped(undefined)}
         data-testid={testId}
       />
     </FormField>
