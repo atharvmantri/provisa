@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 8bbabacb-c233-44ce-8c84-1b1371adeeaa
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -34,19 +35,27 @@ def test_imports_the_module():
 """
 
 
-def test_a_module_an_inner_run_imports_first_is_the_one_a_later_patch_reaches(
-    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
-):
-    # As in a worker no test of which has imported it yet.
+@pytest.fixture
+def _a_later_test(monkeypatch: pytest.MonkeyPatch):
+    """Named before ``pytester`` in a test, so it starts before pytester does and ends after it has
+    put everything back: it begins as in a worker no test of which has imported the module yet,
+    and ends as the next test there."""
     monkeypatch.delitem(sys.modules, "provisa.core.boot_lock", raising=False)
     monkeypatch.delattr(provisa.core, "boot_lock", raising=False)
+    yield
+    assert hasattr(provisa.core, "boot_lock"), "the inner run did not import the module"
+    monkeypatch.setattr("provisa.core.boot_lock.expected_workers", lambda: 4)
+    assert pg_pool_max_connections("orders-pg", 8) == 2
+
+
+def test_a_module_an_inner_run_imports_first_is_the_one_a_later_patch_reaches(
+    _a_later_test, pytester: pytest.Pytester
+):
     pytester.makepyfile(test_inner=_IMPORTS_IT)
 
     result = pytester.runpytest_inprocess("-p", "no:cacheprovider", "-p", "no:xdist")
 
     result.assert_outcomes(passed=1)
-    monkeypatch.setattr("provisa.core.boot_lock.expected_workers", lambda: 4)
-    assert pg_pool_max_connections("orders-pg", 8) == 2
 
 
 def test_an_inner_runs_own_files_are_not_kept(pytester: pytest.Pytester):
