@@ -174,7 +174,7 @@ See [docs/python-client.md](python-client.md) for the full reference including D
 
 ### Cypher
 
-The same calls take Cypher. [Export large Cypher results with Arrow Flight](cypher-over-flight.md) covers the notebook magic, the raw ticket a query with parameters needs, reading batch by batch, and what a node or a path looks like in Arrow.
+The same calls take Cypher. [Export large Cypher results with Arrow Flight](cypher-over-flight.md) covers the notebook magic, query parameters, raw tickets, reading batch by batch, and what a node or a path looks like in Arrow.
 
 ### Python (raw PyArrow)
 
