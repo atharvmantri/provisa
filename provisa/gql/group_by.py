@@ -45,6 +45,23 @@ def _group_keys(expr: CypherExpr) -> list[CypherExpr]:
     return [expr]
 
 
+def _columns_read(value: exp.Expression) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Each column ``value`` is built from, once; ``value`` itself where it reads rows of its own
+    (a subquery), whose columns are not this statement's."""
+    if value.find(exp.Subquery, exp.Select, exp.Lambda) is not None:
+        return [value]
+    return list(dict.fromkeys(c.copy() for c in value.find_all(exp.Column)))
+
+
+def _grouping(keys: list[exp.Expression]) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """``keys`` as a GROUP BY names them, each once. A literal tells no two rows apart, and in a
+    GROUP BY an engine reads a number as a position of the select list and PostgreSQL refuses any
+    other: it is left out, and where nothing else is left the rows are one group, or none where
+    there are no rows, by a constant that is an expression."""
+    told = [k for k in keys if not isinstance(k, (exp.Literal, exp.Boolean, exp.Null))]
+    return list(dict.fromkeys(told)) or [exp.cast(exp.Literal.number(1), "INT")]
+
+
 class GroupByMixin:  # REQ-653
     """Mixin for _Translator: builds implicit GROUP BY for aggregating queries."""
 
@@ -82,9 +99,12 @@ class GroupByMixin:  # REQ-653
             )
         return self._parse_expr(expr)
 
-    def _group_by_exprs_for_item(self, expr: CypherExpr) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    def _group_by_exprs_for_item(
+        self, expr: CypherExpr, carried: bool = False
+    ) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The keys an item groups by: a node or an edge a union of every relationship carries is
-        its value column, an edge's own properties beside it, as the WITH carries them."""
+        its value column, an edge's own properties beside it, as the WITH carries them.
+        ``carried``: the item is a WITH's."""
         is_union_value = getattr(self, "_is_union_value", None)
         if isinstance(expr, Variable) and is_union_value is not None and is_union_value(expr.name):
             var_table = getattr(self, "_var_table", {})
@@ -98,6 +118,10 @@ class GroupByMixin:  # REQ-653
                 keys.append(self._edge_properties(expr.name, held_in))
                 keys.append(self._edge_type(expr.name, held_in))
             return keys
+        if isinstance(expr, Variable) and not self._is_term(expr):
+            of_graph = self._grouped_graph_value(expr.name, carried)
+            if of_graph is not None:
+                return of_graph
         held = (
             getattr(self, "_var_table", {}).get(expr.name) if isinstance(expr, Variable) else None
         )
@@ -111,18 +135,21 @@ class GroupByMixin:  # REQ-653
             # REQ-2135: the keys the statement names.
             return [self._parse_expr(key) for key in return_clause.group_by]
         items = return_clause.items
-        if not any(_has_aggregate(item.expression) for item in items):
+        grouped = [i.expression for i in items if not _has_aggregate(i.expression)]
+        if not grouped or len(grouped) == len(items):
             return []
-        return [
-            group_key
-            for item in items
-            if not _has_aggregate(item.expression)
-            for key in _group_keys(item.expression)
-            for group_key in self._group_by_exprs_for_item(key)
-        ]
+        return _grouping(
+            [
+                group_key
+                for expr in grouped
+                for key in _group_keys(expr)
+                for group_key in self._group_by_exprs_for_item(key)
+            ]
+        )
 
     def _build_group_by_for_with(self, items: list[ReturnItem]) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__  # REQ-347
-        if not any(_has_aggregate(item.expression) for item in items):
+        aggregated = sum(_has_aggregate(item.expression) for item in items)
+        if aggregated in (0, len(items)):
             return []
         # A node the WITH carries beside another goes on as its columns (_carried_columns), not
         # its row: it groups by those same columns, as a star is no grouping key.
@@ -141,8 +168,11 @@ class GroupByMixin:  # REQ-653
                 )
                 continue
             for key in _group_keys(expr):
-                keys.extend(self._group_by_exprs_for_item(key))
-        return keys
+                keys.extend(self._group_by_exprs_for_item(key, carried=True))
+        return _grouping(keys)
+
+    def _grouped_graph_value(self, name: str, carried: bool) -> list[exp.Expression] | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        raise NotImplementedError
 
     def _is_term(self, expr: CypherExpr) -> bool:
         raise NotImplementedError

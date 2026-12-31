@@ -84,7 +84,7 @@ from provisa.gql.shortest_by_length import reads_itself
 from provisa.gql.shortest_per_pair import free_names
 from provisa.gql.select_builder import ELEMENTS_BUILT, SelectBuilderMixin
 from provisa.gql.correlated_call import CorrelatedCallMixin, union_imports
-from provisa.gql.group_by import GroupByMixin, _has_aggregate
+from provisa.gql.group_by import GroupByMixin, _columns_read, _has_aggregate
 from provisa.gql.readings import (
     OptionalStep,
     ReadingsMixin,
@@ -3303,6 +3303,39 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             self._rel_var_endpoints[name], self._rel_var_forward_when.get(name), value
         )
 
+    def _carried_rel_value(self, name: str) -> exp.Expression:
+        """The typed relationship ``name`` as a WITH carries it: null where an OPTIONAL MATCH
+        matched none."""
+        value = self._typed_rel_value(name)
+        absent = self._temporal_context().relationship_absent(name)
+        if absent is None:
+            return value
+        return exp.Case(ifs=[exp.If(this=absent, true=exp.Null())], default=value)
+
+    def _grouped_graph_value(self, name: str, carried: bool) -> list[exp.Expression] | None:
+        """The grouping keys of the relationship or path ``name``, which is no column of the rows:
+        the columns its value is built from, which tell it apart and which the select list, and
+        an ORDER BY of a property of it, read. None for any other variable. ``carried``: a WITH
+        carries it."""
+        if name in self._varlen_rel_vars and not carried:
+            return _columns_read(self._varlen_rel_value(name))
+        if name in self._path_vars:
+            return _columns_read(self._build_path_object(name))
+        if name not in self._rel_var_types:
+            return None
+        if name not in self._rel_var_endpoints:
+            return []
+        value = self._carried_rel_value(name) if carried else self._rel_value(name)
+        if name not in self._rel_var_forward_when:
+            return _columns_read(value)
+        # Matched either way, one relationship is met from both its ends, whose columns then differ:
+        # its value alone is the same (graph_rewriter._grouped_below_json compares it).
+        via = self._rel_var_via.get(name)
+        kind = self._rel_var_type_exprs.get(name)
+        of_value = [c for c in _columns_read(value) if isinstance(c, exp.Column)]
+        read = [] if via is None else [c for c in of_value if c.table == via[0]]
+        return [value, *read, *([] if kind is None else _columns_read(kind))]
+
     def _is_graph_element(self, name: str) -> bool:
         """Whether ``name`` is a node, relationship or path of the query."""
         return self._temporal_context().resolve_element_value(name) is not None
@@ -3439,12 +3472,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 # every relationship carries (its own properties beside it): a later pattern
                 # matches it again by it (translator_every_rel).
                 key = alias or bare
-                value = self._typed_rel_value(bare)
-                absent = self._temporal_context().relationship_absent(bare)
-                if absent is not None:
-                    # One an OPTIONAL MATCH matched none of goes on as null.
-                    none = exp.If(this=absent, true=exp.Null())
-                    value = exp.Case(ifs=[none], default=value)
+                value = self._carried_rel_value(bare)
                 exprs.append(exp.alias_(value, key, quoted=True))
                 exprs.append(
                     exp.alias_(
