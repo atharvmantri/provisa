@@ -812,7 +812,7 @@ describe("TagsTab", () => {
       expect(screen.getByTestId("tags-sensitive")).toBeChecked();
       fireEvent.click(screen.getByTestId("tags-save"));
       await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-      expect(updateSpy.mock.calls[0][0].copyToDerived).toBe(true);
+      expect(updateSpy.mock.calls[0][0].sensitive).toBe(true);
     } finally {
       mockTags = held;
     }
